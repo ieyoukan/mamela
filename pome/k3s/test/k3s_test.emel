@@ -1,12 +1,29 @@
 import Lib
 import Mamela
 
+## What `body` declares with k3s on the node `name`.
+fn on(name: String, body: fn(use Lib.Server + Lib.Agent + Lib.Manifests) -> ()) -> String {
+  Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      with ext = nodes.Extend(Mamela.Node(name:), ["NodeK3s", "NodeK3sManifest"]) {
+        Lib.machine(ext, body)
+      }
+    }),
+  )
+}
+
 @test
 fn a_server_and_an_agent() {
   s = Mamela.Node(name: "s")
-  a = Mamela.Node(name: "a")
   json = Mamela.to_json(
-    Mamela.empty() |> Lib.server(s, "v1.33.5+k3s1", "00") |> Lib.agent(a, s, "v1.33.5+k3s1", "00"),
+    Mamela.declare(|nodes, _providers| {
+      with server = nodes.Extend(s, ["NodeK3s"]) {
+        Lib.machine(server, |k3s| k3s.server("v1.33.5+k3s1", "00"))
+      }
+      with agent = nodes.Extend(Mamela.Node(name: "a"), ["NodeK3s"]) {
+        Lib.machine(agent, |k3s| k3s.agent(s, "v1.33.5+k3s1", "00"))
+      }
+    }),
   )
   assert json.contains(
     "{\"kind\":\"NodeK3s\",\"name\":\"s/k3s\",\"spec\":{\"node\":\"s\",\"role\":\"server\",\"sha256\":\"00\",\"version\":\"v1.33.5+k3s1\"}}",
@@ -18,10 +35,7 @@ fn a_server_and_an_agent() {
 
 @test
 fn a_manifest_on_the_server() {
-  s = Mamela.Node(name: "s")
-  json = Mamela.to_json(
-    Mamela.empty() |> Lib.manifest(s, "argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"),
-  )
+  json = on("s", |k3s| k3s.manifest("argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"))
   assert json.contains(
     "{\"kind\":\"NodeK3sManifest\",\"name\":\"s/manifest/argocd\",\"spec\":{\"content\":\"kind: Namespace\\nmetadata:\\n  name: argocd\\n\",\"name\":\"argocd\",\"node\":\"s\"}}",
   )
@@ -30,25 +44,21 @@ fn a_manifest_on_the_server() {
 @test
 fn a_pinned_server_and_agent_leave_their_sha256_to_mamela_sum() {
   s = Mamela.Node(name: "s")
-  a = Mamela.Node(name: "a")
-  json = Mamela.to_json(
-    Mamela.empty()
-      |> Lib.server_pinned(s, "v1.33.5+k3s1")
-      |> Lib.agent_pinned(a, s, "v1.33.5+k3s1"),
-  )
-  assert json.contains(
+  server = on("s", |k3s| k3s.server_pinned("v1.33.5+k3s1"))
+  agent = on("a", |k3s| k3s.agent_pinned(s, "v1.33.5+k3s1"))
+  assert server.contains(
     "{\"kind\":\"NodeK3s\",\"name\":\"s/k3s\",\"spec\":{\"node\":\"s\",\"role\":\"server\",\"version\":\"v1.33.5+k3s1\"}}",
   )
-  assert json.contains(
+  assert agent.contains(
     "{\"kind\":\"NodeK3s\",\"name\":\"a/k3s\",\"spec\":{\"node\":\"a\",\"role\":\"agent\",\"server\":\"s\",\"version\":\"v1.33.5+k3s1\"}}",
   )
-  assert !json.contains("sha256")
+  assert !server.contains("sha256")
+  assert !agent.contains("sha256")
 }
 
 @test
 fn a_manifest_from_a_file_of_the_pome() {
-  s = Mamela.Node(name: "s")
-  json = Mamela.to_json(Mamela.empty() |> Lib.manifest_from(s, "argocd", "manifests/argocd.yaml"))
+  json = on("s", |k3s| k3s.manifest_from("argocd", "manifests/argocd.yaml"))
   assert json.contains(
     "{\"kind\":\"NodeK3sManifest\",\"name\":\"s/manifest/argocd\",\"spec\":{\"contentFrom\":\"manifests/argocd.yaml\",\"name\":\"argocd\",\"node\":\"s\"}}",
   )
