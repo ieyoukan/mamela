@@ -5,12 +5,8 @@ import Mamela
 fn a_server_and_an_agent() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      cluster = with server = nodes.Extend(Mamela.Node(name: "s"), ["NodeK3s"]) {
-        Lib.machine(server, |k3s| k3s.server("v1.33.5+k3s1", "00"))
-      }
-      with agent = nodes.Extend(Mamela.Node(name: "a"), ["NodeK3s"]) {
-        Lib.machine(agent, |k3s| k3s.agent(cluster, "v1.33.5+k3s1", "00"))
-      }
+      cluster = Lib.machine(nodes, Mamela.Node(name: "s"), |k3s| k3s.server("v1.33.5+k3s1", "00"))
+      Lib.machine(nodes, Mamela.Node(name: "a"), |k3s| k3s.agent(cluster, "v1.33.5+k3s1", "00"))
     }),
   )
   assert json.contains(
@@ -25,12 +21,11 @@ fn a_server_and_an_agent() {
 fn a_manifest_on_the_server() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      with ext = nodes.Extend(Mamela.Node(name: "s"), ["NodeK3s", "NodeK3sManifest"]) {
-        Lib.machine(
-          ext,
-          |k3s| k3s.manifest("argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"),
-        )
-      }
+      Lib.machine(
+        nodes,
+        Mamela.Node(name: "s"),
+        |k3s| k3s.manifest("argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"),
+      )
     }),
   )
   assert json.contains(
@@ -43,10 +38,10 @@ fn a_pinned_server_and_agent_leave_their_sha256_to_mamela_sum() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
       cluster = with server = nodes.Extend(Mamela.Node(name: "s"), ["NodeK3s"]) {
-        Lib.machine(server, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
+        Lib.machine_on(server, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
       }
       with agent = nodes.Extend(Mamela.Node(name: "a"), ["NodeK3s"]) {
-        Lib.machine(agent, |k3s| k3s.agent_pinned(cluster, "v1.33.5+k3s1"))
+        Lib.machine_on(agent, |k3s| k3s.agent_pinned(cluster, "v1.33.5+k3s1"))
       }
     }),
   )
@@ -63,9 +58,11 @@ fn a_pinned_server_and_agent_leave_their_sha256_to_mamela_sum() {
 fn a_manifest_from_a_file_of_the_pome() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      with ext = nodes.Extend(Mamela.Node(name: "s"), ["NodeK3s", "NodeK3sManifest"]) {
-        Lib.machine(ext, |k3s| k3s.manifest_from("argocd", "manifests/argocd.yaml"))
-      }
+      Lib.machine(
+        nodes,
+        Mamela.Node(name: "s"),
+        |k3s| k3s.manifest_from("argocd", "manifests/argocd.yaml"),
+      )
     }),
   )
   assert json.contains(

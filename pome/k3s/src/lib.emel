@@ -6,12 +6,15 @@
 ## declared running on the node's machine: `Mamela.running(m, "k3s")` (the effect
 ## `Mamela.Services`), or Mamela warns (MAM-GRAPH-0202).
 ##
-## Mamela's Pome knows no k3s (ADR 0006). `main` gives this Pome the k3s kinds on one node, and no
-## other kind, with an extension, writing the kinds itself (ADR 0017):
+## Mamela's Pome knows no k3s (ADR 0006). `main` gives this Pome the root capability `nodes`, and it
+## opens its own kinds on one node with it, and no other kind (ADR 0017, 0018):
 ##
-##     with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) {
-##       cluster = K3s.machine(ext, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
-##     }
+##     cluster = K3s.machine(nodes, server, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
+##     K3s.machine(nodes, agent, |k3s| k3s.agent_pinned(cluster, "v1.33.5+k3s1"))
+##
+## A Pome given a root capability is one the operator trusts: `[trusted_pomes]` pins it by its hash in
+## Pome.lock (ADR 0018). For a Pome the operator does not trust, `main` opens the extension itself and
+## gives it that (`with ext = nodes.Extend(node, ["NodeK3s"]) { K3s.machine_on(ext, ...) }`).
 ##
 ## and a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
 ## it is given, and `Manifests` has the server apply manifests with cluster-admin rights, which within
@@ -22,8 +25,7 @@ import Mamela.{Node}
 import Dynamic.{Dynamic, Text}
 
 ## The kinds of this Pome: `NodeK3s` (a server or an agent) and `NodeK3sManifest` (a manifest on a
-## server). `main` writes the kinds it gives in `nodes.Extend`; an extension without
-## `NodeK3sManifest` runs k3s and applies no manifest.
+## server), which `machine` opens on its node.
 pub const KINDS = ["NodeK3s", "NodeK3sManifest"]
 
 ## A k3s cluster: its server's node, as declaring the server gives it. An agent joins only a cluster
@@ -139,10 +141,28 @@ fn manifest_of(ext: use Mamela.Extension, name: String, content: (String, Dynami
   )
 }
 
-## Opens k3s on the extension's node for `body`, with `ext`, the extension `main` opened for this
-## Pome (`nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"])`). Give a recipe only the effects it
-## needs.
-pub fn machine[A](ext: use Mamela.Extension, body: fn(use Server + Agent + Manifests) -> A) -> A {
+## Opens k3s on `node` for `body`, with the root capability `nodes` of `Mamela.run`: this Pome opens
+## its own kinds there (`nodes.Extend(node, KINDS)`), and declares nothing else. Give a recipe only
+## the effects it needs.
+pub fn machine[A](
+  nodes: use Mamela.AnyNode,
+  node: Node,
+  body: fn(use Server + Agent + Manifests) -> A,
+) -> A {
+  with ext = nodes.Extend(node, KINDS) {
+    with role = Role(ext) {
+      body(role)
+    }
+  }
+}
+
+## Opens k3s for `body` with `ext`, an extension `main` opened itself for a node
+## (`nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"])`): the form for an operator who does not trust
+## this Pome with `nodes`.
+pub fn machine_on[A](
+  ext: use Mamela.Extension,
+  body: fn(use Server + Agent + Manifests) -> A,
+) -> A {
   with role = Role(ext) {
     body(role)
   }
