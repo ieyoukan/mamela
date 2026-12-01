@@ -1,0 +1,10 @@
+[pome]
+name = "example.invalid/service-other-node"
+version = "0.1.0"
+emela = "0.29.0"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../../../pome/mamela" }

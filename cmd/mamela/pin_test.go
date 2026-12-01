@@ -32,7 +32,7 @@ version = "0.1.0"
 emela = "0.29.0"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.4.2"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 
 [replace]
 "github.com/ieyoukan/mamela/pome/mamela" = { path = "`+filepath.Join(root, "pome/mamela")+`" }
@@ -42,17 +42,18 @@ emela = "0.29.0"
 	if sum != "" {
 		artifact = `Mamela.artifact_of("/usr/local/bin/app", "` + url + `", "` + sum + `")`
 	}
-	os.WriteFile(filepath.Join(dir, "src", "main.emel"), []byte(`import Std.Console.{SystemConsole}
-import Mamela
+	os.WriteFile(filepath.Join(dir, "src", "main.emel"), []byte(`import Mamela
 import Mamela.{Node}
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty()
-      |> Mamela.provided("test", "TestVM", "web", [])
-      |> Mamela.artifact_with(Node(name: "web"), `+artifact+`)
-      |> Mamela.print
-  }
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("test") {
+      p.provided("TestVM", "web", [], [])
+    }
+    with m = nodes.Machine(Node(name: "web")) {
+      m.artifact(`+artifact+`)
+    }
+  })
 }
 `), 0o644)
 	return repo, dir

@@ -1,0 +1,30 @@
+# Type-checks, then makes emela 0.29.0 fail with an internal error: a machine's capability (all its
+# effects) given to a handler's init that takes fewer. Mamela says how to write it instead.
+import Mamela
+import Mamela.{Node}
+
+effect Web {
+  fn site() -> ()
+}
+
+handler Nginx(m: use Mamela.Packages + Mamela.Services): Web {
+  init(m: use Mamela.Packages + Mamela.Services) {
+    Self(m:)
+  }
+
+  fn site() {
+    self.m.package("nginx")
+    Mamela.running(self.m, "nginx")
+    ()
+  }
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with web = nodes.Machine(Node(name: "web")) {
+      with n = Nginx(web) {
+        n.site()
+      }
+    }
+  })
+}

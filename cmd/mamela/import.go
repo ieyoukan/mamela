@@ -217,7 +217,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 	}
 	fmt.Fprintf(stdout, "\nwrote %s and recorded %d resources to adopt. Next:\n\n", path, len(adoptions))
-	fmt.Fprintf(stdout, "  1. In the declaration: import Imported, and add |> Imported.imported to its graph.\n")
+	fmt.Fprintf(stdout, "  1. In the declaration: import Imported, and call Imported.imported with each provider's capability (see its comment).\n")
 	fmt.Fprintf(stdout, "  2. mamela plan %s       each shows as to adopt (MAM-PLAN-0114); nothing changes them\n", dir)
 	fmt.Fprintf(stdout, "  3. Adopt each (it becomes Mamela's; read what it sends first, without --confirm):\n")
 	for _, a := range adoptions {

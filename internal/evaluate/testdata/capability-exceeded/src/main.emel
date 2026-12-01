@@ -1,0 +1,15 @@
+# A recipe given only files declares a package: the compiler stops it (E4401).
+import Mamela
+import Mamela.{Node}
+
+fn site(m: use Mamela.Files) {
+  m.package("curl")
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with web = nodes.Machine(Node(name: "web")) {
+      site(web)
+    }
+  })
+}

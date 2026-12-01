@@ -48,7 +48,7 @@ func TestNewProviderPassesItsTests(t *testing.T) {
 		}
 	}
 	src, err := os.ReadFile(filepath.Join(dir, "pome/src/lib.emel"))
-	if err != nil || !strings.Contains(string(src), "pub fn acme_cloud_thing(graph: Mamela.Graph, r: AcmeCloudThing)") {
+	if err != nil || !strings.Contains(string(src), "pub fn declare_acme_cloud_thing(p: use Mamela.Provided, r: AcmeCloudThing) -> AcmeCloudThingRef") {
 		t.Fatalf("the generated Pome: %v\n%s", err, src)
 	}
 }

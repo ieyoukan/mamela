@@ -238,6 +238,14 @@ func TestEvaluateRejects(t *testing.T) {
 		{dir: "not-json", graph: graph.CodeInvalidJSON},
 		{dir: "two-documents", graph: graph.CodeTrailingData},
 		{dir: "invalid-graph", graph: graph.CodeInvalidName},
+		// What a declaration may declare (ADR 0017): a recipe that goes beyond the capabilities it
+		// is given does not compile, and what only shows when it runs is a defect.
+		{dir: "capability-exceeded", code: CodeBuildFailed, detail: "E4401"},
+		{dir: "capability-by-name", code: CodeBuildFailed, detail: "E4301"},
+		{dir: "service-forged", code: CodeBuildFailed, detail: "E2105"},
+		{dir: "service-other-node", code: CodeProgramDefect, detail: "the service ssh of node a is named on node b"},
+		{dir: "extension-kind", code: CodeProgramDefect, detail: "the kind NodeUser is not one that main gave the extension"},
+		{dir: "compiler-crash", code: CodeBuildFailed, detail: "internal error in monomorphisation", hint: "give it to a function instead"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dir, func(t *testing.T) {

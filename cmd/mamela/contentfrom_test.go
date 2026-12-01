@@ -79,10 +79,9 @@ func tarballOf(t *testing.T, dir string) []byte {
 	return buf.Bytes()
 }
 
-// homelabWith is the homelab declaration with more on its machine.
+// homelabWith is the homelab declaration with more on its machine (m, opened by nodes.Machine).
 func homelabWith(more string) string {
-	return `import Std.Console.{SystemConsole}
-import Mamela
+	return `import Mamela
 import Ec2.{Instance}
 
 fn main() {
@@ -95,12 +94,16 @@ fn main() {
     root_device: "/dev/sda1",
     disk_gib: 10,
   )
-  with SystemConsole {
-    Mamela.empty()
-      |> Ec2.instance(app)
-      ` + more + `
-      |> Mamela.print
-  }
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("ec2-example") {
+      Ec2.provider(p, |ec2| {
+        with m = nodes.Machine(ec2.launch(app)) {
+          ` + more + `
+          ()
+        }
+      })
+    }
+  })
 }
 `
 }
@@ -127,8 +130,8 @@ func TestTheAPIPlansADeclarationThatTakesItsFiles(t *testing.T) {
 		}}}}
 	ctx := context.Background()
 
-	fromFiles := homelabWith(`|> Mamela.file_from(Ec2.node(app), "/etc/motd", "files/motd")
-      |> Mamela.systemd_service_from(Ec2.node(app), "app", "files/app.service")`)
+	fromFiles := homelabWith(`m.file_from(Mamela.file_from_of("/etc/motd", "files/motd"))
+          Mamela.systemd_service_from(m, "app", "files/app.service")`)
 	tree, err := client.Tree(ctx, declarationTree(t, fromFiles, map[string]string{"infra/files/motd": motd, "infra/files/app.service": appUnit}))
 	if err != nil {
 		t.Fatal(err)
@@ -144,8 +147,8 @@ func TestTheAPIPlansADeclarationThatTakesItsFiles(t *testing.T) {
 	}
 
 	// The same texts written in: the same revision.
-	inline := homelabWith(`|> Mamela.file(Ec2.node(app), "/etc/motd", "hello\n")
-      |> Mamela.systemd_service(Ec2.node(app), "app", "[Unit]\nDescription=app\n\n[Service]\nExecStart=/usr/local/bin/app\n")`)
+	inline := homelabWith(`m.file(Mamela.file_of("/etc/motd", "hello\n"))
+          Mamela.systemd_service(m, "app", "[Unit]\nDescription=app\n\n[Service]\nExecStart=/usr/local/bin/app\n")`)
 	other, err := client.Tree(ctx, declarationTree(t, inline, map[string]string{}))
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +173,7 @@ func TestTheAPIPlansADeclarationThatTakesItsFiles(t *testing.T) {
 	} {
 		main := fromFiles
 		if c.files == nil {
-			main = homelabWith(`|> Mamela.file_from(Ec2.node(app), "/etc/motd", "../motd")`)
+			main = homelabWith(`m.file_from(Mamela.file_from_of("/etc/motd", "../motd"))`)
 			c.files = map[string]string{"motd": motd}
 		}
 		tree, err := client.Tree(ctx, declarationTree(t, main, c.files))
@@ -196,7 +199,7 @@ func TestTheAPIPlansADeclarationThatTakesItsFiles(t *testing.T) {
 // the texts, and not where they came from.
 func TestEvalSaysWhereATextCameFrom(t *testing.T) {
 	tools := toolchainDir(t)
-	repo := declarationRepo(t, homelabWith(`|> Mamela.systemd_service_from(Ec2.node(app), "app", "files/app.service")`),
+	repo := declarationRepo(t, homelabWith(`Mamela.systemd_service_from(m, "app", "files/app.service")`),
 		map[string]string{"infra/files/app.service": appUnit})
 	code, stdout, stderr := runCLI("eval", "--toolchain", tools, filepath.Join(repo, "infra"))
 	if code != 0 || !strings.Contains(stdout, "file /etc/systemd/system/app.service (63 bytes, 0644 root:root) on app-server (content from files/app.service)") {

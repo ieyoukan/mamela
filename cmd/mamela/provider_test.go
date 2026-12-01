@@ -106,7 +106,7 @@ func TestProviderPome(t *testing.T) {
 		t.Fatalf("generate: %d\n%s", code, out)
 	}
 	src, _ := os.ReadFile(filepath.Join(dir, "src/lib.emel"))
-	if !strings.Contains(string(src), "pub fn kv_item(graph: Mamela.Graph, r: KvItem) -> Mamela.Graph {") ||
+	if !strings.Contains(string(src), "pub fn declare_kv_item(p: use Mamela.Provided, r: KvItem) -> KvItemRef {") ||
 		!strings.Contains(string(src), "## An item of the key-value API") {
 		t.Fatalf("generated:\n%s", src)
 	}

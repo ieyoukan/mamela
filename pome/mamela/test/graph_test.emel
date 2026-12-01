@@ -2,26 +2,41 @@ import Lib
 import Dynamic
 import Dynamic.Number
 
+## A machine of a provider's kind, as a provider's Pome declares one.
+fn machine(p: use Lib.Provided, name: String, network: Lib.Network) -> Lib.Node {
+  p.provided("TestVM", name, [("network", Lib.network_spec(network))], [])
+  Lib.Node(name:)
+}
+
+## What `body` declares of the provider "test".
+fn test_provider(providers: use Lib.AnyProvider, body: fn(use Lib.Provided) -> ()) {
+  with p = providers.Provider("test") {
+    body(p)
+  }
+}
+
 fn app() -> Lib.Node {
   Lib.Node(name: "app-server")
 }
 
-## A machine of a provider's kind, as a provider's Pome declares one.
-fn machine(graph: Lib.Graph, name: String, network: Lib.Network) -> Lib.Graph {
-  Lib.provided(graph, "test", "TestVM", name, [("network", Lib.network_spec(network))])
-}
-
 @test
 fn empty_graph() {
-  assert Lib.to_json(Lib.empty()) == "{\"resources\":[],\"schema\":\"mamela-graph/v1\"}"
+  g = Lib.declare(|_nodes, _providers| ())
+  assert Lib.to_json(g) == "{\"resources\":[],\"schema\":\"mamela-graph/v1\"}"
 }
 
 @test
 fn machine_package_and_service() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.package(app(), "nginx")
-    |> Lib.service(app(), "nginx", True, True)
+  g = Lib.declare(|nodes, providers| {
+    test_provider(providers, |p| {
+      app = machine(p, "app-server", Lib.Dhcp)
+      with m = nodes.Machine(app) {
+        m.package("nginx")
+        m.service("nginx", True, True)
+        ()
+      }
+    })
+  })
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -36,34 +51,46 @@ fn machine_package_and_service() {
 
 @test
 fn same_graph_same_text() {
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp)
-  assert Lib.to_json(g) == Lib.to_json(g)
+  declare = || Lib.declare(|_nodes, providers| {
+    test_provider(providers, |p| {
+      machine(p, "app-server", Lib.Dhcp)
+      ()
+    })
+  })
+  assert Lib.to_json(declare()) == Lib.to_json(declare())
 }
 
 @test
 fn large_integers_are_written_as_integers() {
   # The Go side rejects floats and exponents, so integers must stay plain digits.
-  g = Lib.empty()
-    |> Lib.provided(
-      "test",
-      "TestVM",
-      "big",
-      [("memoryMiB", Dynamic.Number(Number.from_int(1048576)))],
-    )
+  g = Lib.declare(|_nodes, providers| {
+    test_provider(providers, |p| {
+      p.provided("TestVM", "big", [("memoryMiB", Dynamic.Number(Number.from_int(1048576)))], [])
+      ()
+    })
+  })
   assert Lib.to_json(g).contains("\"memoryMiB\":1048576")
 }
 
 @test
 fn text_is_escaped() {
   # Names are validated on the Go side; the JSON must still stay well-formed for any text.
-  g = Lib.empty() |> Lib.package(app(), "a\"b\\c\n\u{1}日本語")
+  g = Lib.declare(|nodes, _providers| {
+    with m = nodes.Machine(app()) {
+      m.package("a\"b\\c\n\u{1}日本語")
+    }
+  })
   assert Lib.to_json(g).contains("\"package\":\"a\\\"b\\\\c\\n\\u0001日本語\"")
 }
 
 @test
 fn provided_resources_make_a_v2_graph() {
-  g = Lib.empty()
-    |> Lib.provided("kv-example", "KVItem", "web", [("value", Dynamic.Text("v1"))])
+  g = Lib.declare(|_nodes, providers| {
+    with p = providers.Provider("kv-example") {
+      p.provided("KVItem", "web", [("value", Dynamic.Text("v1"))], [])
+      ()
+    }
+  })
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -76,15 +103,14 @@ fn provided_resources_make_a_v2_graph() {
 
 @test
 fn a_resource_after_others() {
-  g = Lib.empty()
-    |> Lib.provided("test", "Cluster", "c", [])
-    |> Lib.provided_after(
-      "test",
-      "Service",
-      "web",
-      [],
-      [Lib.Ref(kind: "Cluster", name: "c"), Lib.Ref(kind: "Group", name: "g")],
-    )
+  g = Lib.declare(|_nodes, providers| {
+    test_provider(providers, |p| {
+      cluster = p.provided("Cluster", "c", [], [])
+      group = p.provided("Group", "g", [], [])
+      p.provided("Service", "web", [], [cluster, group])
+      ()
+    })
+  })
   json = Lib.to_json(g)
   assert json.contains(
     "{\"after\":[\"Cluster c\",\"Group g\"],\"kind\":\"Service\",\"name\":\"web\",\"provider\":\"test\",\"spec\":{}}",
@@ -94,8 +120,11 @@ fn a_resource_after_others() {
 
 @test
 fn a_resource_on_a_node() {
-  g = Lib.empty()
-    |> Lib.on_node(app(), "NodeK3s", "app-server/k3s", [("role", Dynamic.Text("server"))])
+  g = Lib.declare(|nodes, _providers| {
+    with ext = nodes.Extend(app(), ["NodeK3s"]) {
+      ext.on_node("NodeK3s", "#{ext.node().name}/k3s", [("role", Dynamic.Text("server"))])
+    }
+  })
   assert Lib.to_json(g).contains(
     "{\"kind\":\"NodeK3s\",\"name\":\"app-server/k3s\",\"spec\":{\"node\":\"app-server\",\"role\":\"server\"}}",
   )
@@ -108,17 +137,27 @@ fn static_network() {
     gateway: "192.0.2.1",
     dns: ["192.0.2.1", "198.51.100.1"],
   )
-  json = Lib.to_json(Lib.empty() |> machine("db", network))
-  assert json.contains(
+  g = Lib.declare(|_nodes, providers| {
+    test_provider(providers, |p| {
+      machine(p, "db", network)
+      ()
+    })
+  })
+  assert Lib.to_json(g).contains(
     "\"network\":{\"address\":\"192.0.2.10/24\",\"dns\":[\"192.0.2.1\",\"198.51.100.1\"],\"gateway\":\"192.0.2.1\",\"mode\":\"static\"}",
   )
 }
 
 @test
 fn mamelet_release_is_declared() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.mamelet(app(), "0.9.1", "ab")
+  g = Lib.declare(|nodes, providers| {
+    test_provider(providers, |p| {
+      app = machine(p, "app-server", Lib.Dhcp)
+      with m = nodes.Machine(app) {
+        m.mamelet("0.9.1", "ab")
+      }
+    })
+  })
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -130,95 +169,121 @@ fn mamelet_release_is_declared() {
   assert Lib.to_json(g) == expected
 }
 
+## The JSON of what `body` declares on the machine app-server.
+fn on_app(
+  body: fn(
+    use Lib.Files + Lib.Artifacts + Lib.Users + Lib.AptRepos + Lib.AptUpgrades + Lib.Services,
+  ) -> (),
+) -> String {
+  Lib.to_json(
+    Lib.declare(|nodes, _providers| {
+      with m = nodes.Machine(app()) {
+        body(m)
+      }
+    }),
+  )
+}
+
 @test
 fn an_artifact_with_the_defaults() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.artifact(
-      app(),
-      "/usr/local/bin/tool",
-      "https://example.com/tool",
-      "1212121212121212121212121212121212121212121212121212121212121212",
+  json = on_app(|m| {
+    m.artifact(
+      Lib.artifact_of(
+        "/usr/local/bin/tool",
+        "https://example.com/tool",
+        "1212121212121212121212121212121212121212121212121212121212121212",
+      ),
     )
-  assert Lib.to_json(g).contains(
+  })
+  assert json.contains(
     "{\"kind\":\"NodeArtifact\",\"name\":\"app-server/artifact/usr/local/bin/tool\",\"spec\":{\"group\":\"root\",\"mode\":\"0755\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/usr/local/bin/tool\",\"sha256\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"url\":\"https://example.com/tool\"}}",
   )
 }
 
 @test
 fn an_artifact_from_an_archive_with_its_owner_and_restart() {
-  a = Lib.Artifact(
-    extract: "node_exporter-1.8.2.linux-amd64/node_exporter",
-    mode: "0750",
-    group: "prometheus",
-    restart: ["node_exporter"],
-    ..Lib.artifact_of(
-      "/usr/local/bin/node_exporter",
-      "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
-      "3434343434343434343434343434343434343434343434343434343434343434",
-    ),
-  )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.artifact_with(app(), a)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| {
+    m.artifact(
+      Lib.Artifact(
+        extract: "node_exporter-1.8.2.linux-amd64/node_exporter",
+        mode: "0750",
+        group: "prometheus",
+        restart: [m.unit("node_exporter")],
+        ..Lib.artifact_of(
+          "/usr/local/bin/node_exporter",
+          "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
+          "3434343434343434343434343434343434343434343434343434343434343434",
+        ),
+      ),
+    )
+  })
+  assert json.contains(
     "{\"kind\":\"NodeArtifact\",\"name\":\"app-server/artifact/usr/local/bin/node_exporter\",\"spec\":{\"extract\":\"node_exporter-1.8.2.linux-amd64/node_exporter\",\"group\":\"prometheus\",\"mode\":\"0750\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/usr/local/bin/node_exporter\",\"restart\":[\"node_exporter\"],\"sha256\":\"3434343434343434343434343434343434343434343434343434343434343434\",\"url\":\"https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz\"}}",
   )
 }
 
 @test
 fn a_file_with_the_defaults() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.file(app(), "/etc/motd", "hello\n")
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.file(Lib.file_of("/etc/motd", "hello\n")))
+  assert json.contains(
     "{\"kind\":\"NodeFile\",\"name\":\"app-server/file/etc/motd\",\"spec\":{\"content\":\"hello\\n\",\"group\":\"root\",\"mode\":\"0644\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/etc/motd\"}}",
   )
 }
 
 @test
 fn a_file_with_its_mode_owner_and_restart() {
-  f = Lib.File(
-    mode: "0640",
-    owner: "www-data",
-    group: "www-data",
-    restart: ["nginx", "php-fpm"],
-    ..Lib.file_of("/etc/nginx/conf.d/app.conf", "server {}\n"),
-  )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.file_with(app(), f)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| {
+    m.file(
+      Lib.File(
+        mode: "0640",
+        owner: "www-data",
+        group: "www-data",
+        restart: [m.unit("nginx"), m.unit("php-fpm")],
+        ..Lib.file_of("/etc/nginx/conf.d/app.conf", "server {}\n"),
+      ),
+    )
+  })
+  assert json.contains(
     "{\"kind\":\"NodeFile\",\"name\":\"app-server/file/etc/nginx/conf.d/app.conf\",\"spec\":{\"content\":\"server {}\\n\",\"group\":\"www-data\",\"mode\":\"0640\",\"node\":\"app-server\",\"owner\":\"www-data\",\"path\":\"/etc/nginx/conf.d/app.conf\",\"restart\":[\"nginx\",\"php-fpm\"]}}",
   )
 }
 
 @test
 fn an_nginx_site_checked_and_reloaded() {
-  f = Lib.File(
-    check: Some(Lib.Nginx),
-    reload: ["nginx"],
-    ..Lib.file_of("/etc/nginx/conf.d/app.conf", "server {}\n"),
-  )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.file_with(app(), f)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| {
+    m.file(
+      Lib.File(
+        check: Some(Lib.Nginx),
+        reload: [m.unit("nginx")],
+        ..Lib.file_of("/etc/nginx/conf.d/app.conf", "server {}\n"),
+      ),
+    )
+  })
+  assert json.contains(
     "{\"kind\":\"NodeFile\",\"name\":\"app-server/file/etc/nginx/conf.d/app.conf\",\"spec\":{\"check\":\"nginx\",\"content\":\"server {}\\n\",\"group\":\"root\",\"mode\":\"0644\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/etc/nginx/conf.d/app.conf\",\"reload\":[\"nginx\"]}}",
   )
 }
 
 @test
 fn a_file_from_the_pome_checked_and_reloaded() {
-  f = Lib.FileFrom(
-    check: Some(Lib.Nginx),
-    reload: ["nginx"],
-    ..Lib.file_from_of("/etc/nginx/nginx.conf", "files/nginx.conf"),
-  )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.file_from_with(app(), f)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| {
+    m.file_from(
+      Lib.FileFrom(
+        check: Some(Lib.Nginx),
+        reload: [m.unit("nginx")],
+        ..Lib.file_from_of("/etc/nginx/nginx.conf", "files/nginx.conf"),
+      ),
+    )
+  })
+  assert json.contains(
     "{\"kind\":\"NodeFile\",\"name\":\"app-server/file/etc/nginx/nginx.conf\",\"spec\":{\"check\":\"nginx\",\"contentFrom\":\"files/nginx.conf\",\"group\":\"root\",\"mode\":\"0644\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/etc/nginx/nginx.conf\",\"reload\":[\"nginx\"]}}",
   )
 }
 
 @test
 fn a_user_with_the_defaults() {
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.user(app(), "deploy")
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.user(Lib.user_of("deploy")))
+  assert json.contains(
     "{\"kind\":\"NodeUser\",\"name\":\"app-server/user/deploy\",\"spec\":{\"name\":\"deploy\",\"node\":\"app-server\",\"system\":false}}",
   )
 }
@@ -234,26 +299,24 @@ fn a_user_with_its_groups_keys_and_how_it_is_made() {
     authorized_keys: Some(["ssh-ed25519 AAAAC3Nza alice@laptop"]),
     ..Lib.user_of("deploy"),
   )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.user_with(app(), u)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.user(u))
+  assert json.contains(
     "{\"kind\":\"NodeUser\",\"name\":\"app-server/user/deploy\",\"spec\":{\"authorizedKeys\":[\"ssh-ed25519 AAAAC3Nza alice@laptop\"],\"groups\":[\"www-data\",\"adm\"],\"home\":\"/srv/deploy\",\"name\":\"deploy\",\"node\":\"app-server\",\"shell\":\"/bin/sh\",\"system\":true,\"uid\":990}}",
   )
 }
 
 @test
 fn an_apt_repo_of_one_uri_and_suite() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.apt_repo(
-      app(),
-      "docker",
-      "https://download.docker.com/linux/ubuntu",
-      "noble",
-      ["stable"],
-      "https://download.docker.com/linux/ubuntu/gpg",
-      "0000000000000000000000000000000000000000000000000000000000000000",
-    )
-  assert Lib.to_json(g).contains(
+  r = Lib.apt_repo_of(
+    "docker",
+    "https://download.docker.com/linux/ubuntu",
+    "noble",
+    ["stable"],
+    "https://download.docker.com/linux/ubuntu/gpg",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+  )
+  json = on_app(|m| m.apt_repo(r))
+  assert json.contains(
     "{\"kind\":\"NodeAptRepo\",\"name\":\"app-server/apt-repo/docker\",\"spec\":{\"components\":[\"stable\"],\"keySha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"keyUrl\":\"https://download.docker.com/linux/ubuntu/gpg\",\"name\":\"docker\",\"node\":\"app-server\",\"suites\":[\"noble\"],\"uris\":[\"https://download.docker.com/linux/ubuntu\"]}}",
   )
 }
@@ -272,60 +335,60 @@ fn a_flat_apt_repo_with_its_architectures() {
       "1111111111111111111111111111111111111111111111111111111111111111",
     ),
   )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.apt_repo_with(app(), r)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.apt_repo(r))
+  assert json.contains(
     "{\"kind\":\"NodeAptRepo\",\"name\":\"app-server/apt-repo/flat\",\"spec\":{\"architectures\":[\"amd64\",\"arm64\"],\"components\":[],\"keySha256\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"keyUrl\":\"https://deb.example.org/key.asc\",\"name\":\"flat\",\"node\":\"app-server\",\"suites\":[\"./\"],\"uris\":[\"http://deb.example.org/repo\",\"https://mirror.example.org/repo\"]}}",
   )
 }
 
 @test
 fn the_security_and_point_release_upgrades_of_a_debian_machine() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.apt_upgrades(app(), ["Debian-Security:", "Debian:"])
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.apt_upgrades(["Debian-Security:", "Debian:"]))
+  assert json.contains(
     "{\"kind\":\"NodeAptUpgrades\",\"name\":\"app-server/apt-upgrades\",\"spec\":{\"node\":\"app-server\",\"origins\":[\"Debian-Security:\",\"Debian:\"]}}",
   )
 }
 
 @test
 fn the_security_upgrades_of_a_debian_machine() {
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.debian_security_upgrades(app())
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| Lib.debian_security_upgrades(m))
+  assert json.contains(
     "{\"kind\":\"NodeAptUpgrades\",\"name\":\"app-server/apt-upgrades\",\"spec\":{\"node\":\"app-server\",\"origins\":[\"Debian-Security:\"]}}",
   )
 }
 
 @test
 fn a_pinned_artifact_leaves_its_sha256_to_mamela_sum() {
-  a = Lib.Artifact(
-    extract: "node_exporter-1.8.2.linux-amd64/node_exporter",
-    restart: ["node_exporter"],
-    ..Lib.artifact_pinned(
-      "/usr/local/bin/node_exporter",
-      "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
-    ),
-  )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.artifact_with(app(), a)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| {
+    m.artifact(
+      Lib.Artifact(
+        extract: "node_exporter-1.8.2.linux-amd64/node_exporter",
+        restart: [m.unit("node_exporter")],
+        ..Lib.artifact_pinned(
+          "/usr/local/bin/node_exporter",
+          "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
+        ),
+      ),
+    )
+  })
+  assert json.contains(
     "{\"kind\":\"NodeArtifact\",\"name\":\"app-server/artifact/usr/local/bin/node_exporter\",\"spec\":{\"extract\":\"node_exporter-1.8.2.linux-amd64/node_exporter\",\"group\":\"root\",\"mode\":\"0755\",\"node\":\"app-server\",\"owner\":\"root\",\"path\":\"/usr/local/bin/node_exporter\",\"restart\":[\"node_exporter\"],\"url\":\"https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz\"}}",
   )
-  assert !Lib.to_json(g).contains("sha256")
+  assert !json.contains("sha256")
 }
 
 @test
 fn a_pinned_apt_repo_leaves_the_sha256_of_its_key_to_mamela_sum() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.apt_repo_pinned(
-      app(),
-      "caddy",
-      "https://dl.cloudsmith.io/public/caddy/stable/deb/debian",
-      "any-version",
-      ["main"],
-      "https://dl.cloudsmith.io/public/caddy/stable/gpg.key",
-    )
-  assert Lib.to_json(g).contains(
+  r = Lib.apt_repo_of(
+    "caddy",
+    "https://dl.cloudsmith.io/public/caddy/stable/deb/debian",
+    "any-version",
+    ["main"],
+    "https://dl.cloudsmith.io/public/caddy/stable/gpg.key",
+    "",
+  )
+  json = on_app(|m| m.apt_repo(r))
+  assert json.contains(
     "{\"kind\":\"NodeAptRepo\",\"name\":\"app-server/apt-repo/caddy\",\"spec\":{\"components\":[\"main\"],\"keyUrl\":\"https://dl.cloudsmith.io/public/caddy/stable/gpg.key\",\"name\":\"caddy\",\"node\":\"app-server\",\"suites\":[\"any-version\"],\"uris\":[\"https://dl.cloudsmith.io/public/caddy/stable/deb/debian\"]}}",
   )
 }
@@ -343,17 +406,22 @@ fn a_pinned_apt_repo_record_with_its_architectures() {
       "",
     ),
   )
-  g = Lib.empty() |> machine("app-server", Lib.Dhcp) |> Lib.apt_repo_with(app(), r)
-  assert Lib.to_json(g).contains(
+  json = on_app(|m| m.apt_repo(r))
+  assert json.contains(
     "{\"kind\":\"NodeAptRepo\",\"name\":\"app-server/apt-repo/flat\",\"spec\":{\"architectures\":[\"amd64\"],\"components\":[],\"keyUrl\":\"https://deb.example.org/key.asc\",\"name\":\"flat\",\"node\":\"app-server\",\"suites\":[\"./\"],\"uris\":[\"https://deb.example.org/repo\"]}}",
   )
 }
 
 @test
 fn a_file_from_the_pome_with_the_defaults() {
-  g = Lib.empty()
-    |> machine("app-server", Lib.Dhcp)
-    |> Lib.file_from(app(), "/etc/motd", "files/motd")
+  g = Lib.declare(|nodes, providers| {
+    test_provider(providers, |p| {
+      app = machine(p, "app-server", Lib.Dhcp)
+      with m = nodes.Machine(app) {
+        m.file_from(Lib.file_from_of("/etc/motd", "files/motd"))
+      }
+    })
+  })
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -367,37 +435,45 @@ fn a_file_from_the_pome_with_the_defaults() {
 
 @test
 fn a_file_from_the_pome_with_its_mode_owner_and_restart() {
-  f = Lib.FileFrom(
-    mode: "0640",
-    owner: "www-data",
-    group: "www-data",
-    restart: ["nginx"],
-    ..Lib.file_from_of("/etc/nginx/conf.d/app.conf", "files/nginx/app.conf"),
-  )
-  g = Lib.empty() |> Lib.file_from_with(app(), f)
-  assert Lib.to_json(g)
+  assert on_app(|m| {
+    m.file_from(
+      Lib.FileFrom(
+        mode: "0640",
+        owner: "www-data",
+        group: "www-data",
+        restart: [m.unit("nginx")],
+        ..Lib.file_from_of("/etc/nginx/conf.d/app.conf", "files/nginx/app.conf"),
+      ),
+    )
+  })
     == "{\"resources\":[{\"kind\":\"NodeFile\",\"name\":\"app-server/file/etc/nginx/conf.d/app.conf\",\"spec\":{\"contentFrom\":\"files/nginx/app.conf\",\"group\":\"www-data\",\"mode\":\"0640\",\"node\":\"app-server\",\"owner\":\"www-data\",\"path\":\"/etc/nginx/conf.d/app.conf\",\"restart\":[\"nginx\"]}}],\"schema\":\"mamela-graph/v1\"}"
 }
 
 @test
 fn a_running_service() {
-  g = Lib.empty() |> Lib.running(app(), "nginx")
-  assert Lib.to_json(g) == Lib.to_json(Lib.empty() |> Lib.service(app(), "nginx", True, True))
-  assert Lib.to_json(g)
+  assert on_app(|m| {
+    Lib.running(m, "nginx")
+    ()
+  })
+    == on_app(|m| {
+      m.service("nginx", True, True)
+      ()
+    })
+  assert on_app(|m| {
+    Lib.running(m, "nginx")
+    ()
+  })
     == "{\"resources\":[{\"kind\":\"NodeService\",\"name\":\"app-server/nginx\",\"spec\":{\"enabled\":true,\"node\":\"app-server\",\"running\":true,\"service\":\"nginx\"}}],\"schema\":\"mamela-graph/v1\"}"
 }
 
 @test
 fn a_system_user() {
-  g = Lib.empty() |> Lib.system_user(app(), "node-exporter")
-  assert Lib.to_json(g)
+  assert on_app(|m| Lib.system_user(m, "node-exporter"))
     == "{\"resources\":[{\"kind\":\"NodeUser\",\"name\":\"app-server/user/node-exporter\",\"spec\":{\"name\":\"node-exporter\",\"node\":\"app-server\",\"system\":true}}],\"schema\":\"mamela-graph/v1\"}"
 }
 
 @test
 fn a_systemd_service_from_its_unit() {
-  g = Lib.empty()
-    |> Lib.systemd_service(app(), "app", "[Service]\nExecStart=/usr/local/bin/app\n")
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -406,13 +482,15 @@ fn a_systemd_service_from_its_unit() {
       "],\"schema\":\"mamela-graph/v1\"}",
     ],
   )
-  assert Lib.to_json(g) == expected
+  assert on_app(|m| {
+    Lib.systemd_service(m, "app", "[Service]\nExecStart=/usr/local/bin/app\n")
+    ()
+  })
+    == expected
 }
 
 @test
 fn a_systemd_service_from_a_file_of_the_pome() {
-  g = Lib.empty()
-    |> Lib.systemd_service_from(app(), "node-exporter", "files/node-exporter.service")
   expected = String.concat(
     [
       "{\"resources\":[",
@@ -421,5 +499,37 @@ fn a_systemd_service_from_a_file_of_the_pome() {
       "],\"schema\":\"mamela-graph/v1\"}",
     ],
   )
-  assert Lib.to_json(g) == expected
+  assert on_app(|m| {
+    Lib.systemd_service_from(m, "node-exporter", "files/node-exporter.service")
+    ()
+  })
+    == expected
+}
+
+## A recipe given part of a machine declares only through it, on the machine's node.
+fn web_site(m: use Lib.Files + Lib.Services) {
+  m.file(
+    Lib.File(
+      reload: [m.unit("nginx")],
+      ..Lib.file_of("/etc/nginx/sites-enabled/default", "server {}\n"),
+    ),
+  )
+  Lib.running(m, "nginx")
+}
+
+@test
+fn a_recipe_declares_on_the_machine_it_is_given() {
+  g = Lib.declare(|nodes, _providers| {
+    with a = nodes.Machine(Lib.Node(name: "a")) {
+      web_site(a)
+    }
+    with b = nodes.Machine(Lib.Node(name: "b")) {
+      b.package("nginx")
+    }
+  })
+  json = Lib.to_json(g)
+  assert json.contains("\"name\":\"a/file/etc/nginx/sites-enabled/default\"")
+  assert json.contains("\"name\":\"a/nginx\"")
+  assert json.contains("\"name\":\"b/nginx\"")
+  assert !json.contains("\"name\":\"b/file")
 }

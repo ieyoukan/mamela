@@ -29,9 +29,10 @@ type DeclareOptions struct {
 }
 
 // Declarations writes an Emela module (src/imported.emel) with one public function, imported,
-// that declares the imported resources with their providers' generated Pome functions: each
-// resource a binding of its type, a reference the binding it refers to, in an order where what is
-// referred to comes first. The output is deterministic.
+// that declares the imported resources through the effects of their kinds in their providers'
+// generated Pomes (one parameter for each provider, of the effects it needs), and gives back the
+// record Imported of their handles: each resource bound to its handle, a reference the binding it
+// refers to, in an order where what is referred to comes first. The output is deterministic.
 func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	var decls []*importDecl
 	byRef := map[string]*importDecl{} // "Kind name"
@@ -125,24 +126,62 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	if source == "" {
 		source = "another tool"
 	}
+	// One parameter for each provider's module: the effects of the kinds it declares.
+	var modules []string
+	effects := map[string][]string{}
+	for _, d := range order {
+		if !slices.Contains(modules, d.module) {
+			modules = append(modules, d.module)
+		}
+		typeName, _ := Names(d.kind.Kind)
+		e := lastSegment(d.module) + "." + plural(typeName)
+		if !slices.Contains(effects[d.module], e) {
+			effects[d.module] = append(effects[d.module], e)
+		}
+		if uses[d.module] == nil {
+			uses[d.module] = map[string]bool{}
+		}
+		uses[d.module][typeName+"Ref"] = true
+	}
+	slices.Sort(modules)
+	param := map[string]string{}
+	var params, opens, args []string
+	for _, m := range modules {
+		p := snake(strings.Split(m, ".")[0])
+		if reserved[p] || vars[p] || slices.Contains(args, p) {
+			p += "_resources"
+		}
+		param[m] = p
+		args = append(args, p)
+		slices.Sort(effects[m])
+		params = append(params, fmt.Sprintf("%s: use %s", p, strings.Join(effects[m], " + ")))
+		opens = append(opens, fmt.Sprintf("%s.provider(p, |%s| ...)", strings.Split(m, ".")[0], p))
+	}
 	fmt.Fprintf(&b, "## The resources imported from %s by `mamela import terraform`, declared as they are.\n", source)
-	b.WriteString("## It is yours now: edit it, and add `|> Imported.imported` to the declaration. Each resource\n")
-	b.WriteString("## becomes Mamela's only when a person adopts it (`mamela act --confirm <name> <adopt-op> ...`).\n\n")
-	b.WriteString("import Mamela\n")
+	b.WriteString("## It is yours now: edit it, and call it in the declaration with each provider's resources,\n")
+	fmt.Fprintf(&b, "## as `%s` give them (`old = Imported.imported(%s)`); what it gives back refers to them.\n", strings.Join(opens, ", "), strings.Join(args, ", "))
+	b.WriteString("## Each resource becomes Mamela's only when a person adopts it\n")
+	b.WriteString("## (`mamela act --confirm <name> <adopt-op> ...`).\n\n")
 	for _, m := range slices.Sorted(maps.Keys(uses)) {
 		names := slices.Sorted(maps.Keys(uses[m]))
 		fmt.Fprintf(&b, "import %s.{%s}\n", m, strings.Join(names, ", "))
 	}
-	b.WriteString("\npub fn imported(graph: Mamela.Graph) -> Mamela.Graph {\n")
+	b.WriteString("\n## What was imported, to refer to.\npub type Imported(\n")
 	for _, d := range order {
-		fmt.Fprintf(&b, "  %s = %s\n", d.v, exprs[d])
+		typeName, _ := Names(d.kind.Kind)
+		fmt.Fprintf(&b, "  %s: %sRef,\n", d.v, typeName)
 	}
-	b.WriteString("  graph")
+	b.WriteString(")\n")
+	fmt.Fprintf(&b, "\npub fn imported(%s) -> Imported {\n", strings.Join(params, ", "))
 	for _, d := range order {
 		_, fn := Names(d.kind.Kind)
-		fmt.Fprintf(&b, "\n    |> %s.%s(%s)", lastSegment(d.module), fn, d.v)
+		fmt.Fprintf(&b, "  %s = %s.%s(%s)\n", d.v, param[d.module], fn, exprs[d])
 	}
-	b.WriteString("\n}\n")
+	b.WriteString("  Imported(\n")
+	for _, d := range order {
+		fmt.Fprintf(&b, "    %s:,\n", d.v)
+	}
+	b.WriteString("  )\n}\n")
 	return []byte(b.String()), nil
 }
 

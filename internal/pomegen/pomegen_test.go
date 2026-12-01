@@ -59,13 +59,19 @@ func TestGenerate(t *testing.T) {
 		t.Fatal("not deterministic")
 	}
 	for _, want := range []string{
-		"pub type CloudVm(", "  network: CloudNetwork,", "  groups: List[CloudSecurityGroup],", "  size: CloudVmSize,",
+		"pub type CloudVm(", "  size: CloudVmSize,",
 		"  cpus: Option[Int],", "  tags: List[String],", "  type_: Option[String],",
-		"pub fn cloud_vm(graph: Mamela.Graph, r: CloudVm) -> Mamela.Graph {",
-		"pub fn cloud_vm_node(r: CloudVm) -> Mamela.Node {",
+		"pub fn declare_cloud_vm(p: use Mamela.Provided, r: CloudVm) -> CloudVmRef {",
+		"pub effect CloudVms {\n  ## Declares the CloudVM `r`, and gives back its handle, for what refers to it.\n  fn cloud_vm(r: CloudVm) -> CloudVmRef\n}",
+		"pub opaque type CloudVmRef(ref: Ref)",
+		"handler Provider(p: use Mamela.Provided): CloudNetworks + CloudSecurityGroups + CloudVms {",
+		"pub fn provider[A](p: use Mamela.Provided, body: fn(use CloudNetworks + CloudSecurityGroups + CloudVms) -> A) -> A {",
+		"  network: CloudNetworkRef,", "  groups: List[CloudSecurityGroupRef],",
+		"[(\"network\", Text(Mamela.ref_name(r.network.ref)))]",
+		"pub fn cloud_vm_node(h: CloudVmRef) -> Mamela.Node {",
 		"pub enum CloudVmSize {", "  Large2x", `Large2x -> Text("large-2x")`,
-		"pub type Rule(", "  from_network: Option[CloudNetwork],",
-		`Mamela.provided(graph, PROVIDER, "CloudNetwork", r.name, spec)`,
+		"pub type Rule(", "  from_network: Option[CloudNetworkRef],",
+		`CloudNetworkRef(ref: p.provided("CloudNetwork", r.name, spec, []))`,
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("no %q in:\n%s", want, src)
@@ -94,7 +100,7 @@ emela = "0.29.0"
 module = "Cloud"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.3.0"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 "github.com/emela-lang/x/dynamic" = "v0.5.1"
 
 [replace]

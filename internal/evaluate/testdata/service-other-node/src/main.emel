@@ -1,0 +1,15 @@
+# A file on node b names a service of node a to restart: a defect, since a file restarts the
+# services of its own node.
+import Mamela
+import Mamela.{Node}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    ssh = with a = nodes.Machine(Node(name: "a")) {
+      a.unit("ssh")
+    }
+    with b = nodes.Machine(Node(name: "b")) {
+      b.file(Mamela.File(restart: [ssh], ..Mamela.file_of("/etc/motd", "hello\n")))
+    }
+  })
+}

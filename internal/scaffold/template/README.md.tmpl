@@ -18,14 +18,23 @@ what your API manages.
 go test ./...   # the conformance suite (needs Mamela's toolchain: mamela toolchain install)
 ```
 
-A declaration uses it by importing the Pome:
+A declaration uses it by importing the Pome: `main` opens the provider with the root `providers` of
+`Mamela.run` and gives this Pome that provider only, and a recipe is given the effect of each kind it
+declares (`use <% .Module %>.<% .ThingType %>s`), whose comment says what each operation needs (ADR 0017
+of Mamela):
 
 ```emela
 import Mamela
 import <% .Module %>.{<% .ThingType %>}
 
-fn infrastructure() -> Mamela.Graph {
-  Mamela.empty() |> <% .Module %>.<% .ThingFn %>(<% .ThingType %>(name: "web", value: "v1", tags: []))
+fn main() {
+  Mamela.run(|_nodes, providers| {
+    with p = providers.Provider("<% .Provider %>") {
+      <% .Module %>.provider(p, |r| {
+        r.<% .ThingFn %>(<% .ThingType %>(name: "web", value: "v1", tags: []))
+      })
+    }
+  })
 }
 ```
 
