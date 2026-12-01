@@ -68,11 +68,9 @@ import Kv.{KvItem}
 
 fn main() {
   Mamela.run(|_nodes, providers| {
-    with p = providers.Provider("kv-example") {
-      Kv.provider(p, |kv| {
-`+body.String()+`        ()
-      })
-    }
+    Kv.provider(providers, |kv| {
+`+body.String()+`      ()
+    })
   })
 }
 `), 0o644)

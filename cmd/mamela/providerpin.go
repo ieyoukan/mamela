@@ -43,6 +43,36 @@ func runProviderPin(ctx context.Context, args []string, stdout, stderr io.Writer
 		}
 	}
 	found, pinned := false, true
+	// The Pomes that take a root capability, which the operator trusts by their hash (ADR 0018).
+	if _, err := external.LoadPackage(dir); err != nil && fs.NArg() == 1 {
+		t, err := tf.find()
+		if err != nil {
+			return report(stderr, err)
+		}
+		deps, err := external.Dependencies(dir, t.pomeCache)
+		if err != nil {
+			return report(stderr, err)
+		}
+		lines, err := cfg.TrustLines(deps)
+		if err != nil {
+			return report(stderr, err)
+		}
+		if len(lines) > 0 {
+			found = true
+			fmt.Fprintln(stdout, "# the Pomes that take a root capability (Mamela.AnyNode, Mamela.AnyProvider): trusted by their hash in Pome.lock (ADR 0018)")
+			fmt.Fprintln(stdout, "[trusted_pomes]")
+			for _, l := range lines {
+				if l.Want == "" {
+					fmt.Fprintf(stdout, "# %s\n", l.What)
+					pinned = false
+					continue
+				}
+				fmt.Fprintf(stdout, "%s = %q  # %s: %s\n", l.Key, l.Want, l.What, l.State())
+				pinned = pinned && l.State() == "pinned"
+			}
+			fmt.Fprintf(stdout, "# read each Pome first (its src/): a trusted Pome may declare anything\n\n")
+		}
+	}
 	for _, pkg := range pkgs {
 		if fs.NArg() == 2 && pkg.Provider != fs.Arg(1) {
 			continue

@@ -31,9 +31,9 @@ type DeclareOptions struct {
 }
 
 // Declarations writes an Emela module (src/imported.emel) with one public function, imported,
-// that declares the imported resources through their providers' generated Pomes (one parameter for
-// each provider: the `use Mamela.Provided` that main opened for it), and gives back the record
-// Imported of their handles: each resource bound to its handle, a reference the binding it
+// that declares the imported resources through their providers' generated Pomes (given the root
+// capability providers, with which each opens its own provider), and gives back the record Imported
+// of their handles: each resource bound to its handle, a reference the binding it
 // refers to, in an order where what is referred to comes first. The output is deterministic.
 func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	var decls []*importDecl
@@ -128,9 +128,8 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	if source == "" {
 		source = "another tool"
 	}
-	// One parameter for each provider: the provider that main opened (use Mamela.Provided). The
-	// function opens the provider Pome's generated kinds with it, so that main needs no import of
-	// them.
+	// One parameter: the root capability providers, with which each provider's generated Pome opens
+	// its own provider (a trusted Pome, ADR 0018), so that main needs no import of those Pomes.
 	var modules []string
 	for _, d := range order {
 		if !slices.Contains(modules, d.module) {
@@ -143,29 +142,17 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 		uses[d.module][typeName+"Ref"] = true
 	}
 	slices.Sort(modules)
-	param, scope := map[string]string{}, map[string]string{}
-	var params, args, opens []string
-	providerOf := map[string]string{}
-	for _, p := range all {
-		providerOf[p.Module] = p.Manifest.Provider
-	}
+	scope := map[string]string{}
 	for _, m := range modules {
-		p := snake(strings.Split(m, ".")[0])
-		if reserved[p] || vars[p] || slices.Contains(args, p) {
-			p += "_provider"
-		}
-		param[m], scope[m] = p, p+"_kinds"
-		args = append(args, p)
-		params = append(params, p+": use Mamela.Provided")
-		opens = append(opens, fmt.Sprintf("%s = providers.Provider(%q)", p, providerOf[m]))
+		scope[m] = snake(strings.Split(m, ".")[0]) + "_kinds"
 	}
-	fmt.Fprintf(&b, "## The resources imported from %s by `mamela import terraform`, declared as they are.\n", source)
-	b.WriteString("## It is yours now: edit it, and call it in the declaration with the provider main opens for each\n")
 	module := o.Module
 	if module == "" {
 		module = "Imported"
 	}
-	fmt.Fprintf(&b, "## (`with %s { old = %s.imported(%s) }`); what it gives back refers to them.\n", strings.Join(opens, ", "), module, strings.Join(args, ", "))
+	fmt.Fprintf(&b, "## The resources imported from %s by `mamela import terraform`, declared as they are.\n", source)
+	b.WriteString("## It is yours now: edit it, and call it in the declaration with the root capability `providers`\n")
+	fmt.Fprintf(&b, "## of `Mamela.run` (`old = %s.imported(providers)`); what it gives back refers to them.\n", module)
 	b.WriteString("## Each resource becomes Mamela's only when a person adopts it\n")
 	b.WriteString("## (`mamela act --confirm <name> <adopt-op> ...`).\n\n")
 	b.WriteString("import Mamela\n")
@@ -179,10 +166,10 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 		fmt.Fprintf(&b, "  %s: %sRef,\n", d.v, typeName)
 	}
 	b.WriteString(")\n")
-	fmt.Fprintf(&b, "\npub fn imported(%s) -> Imported {\n", strings.Join(params, ", "))
+	b.WriteString("\npub fn imported(providers: use Mamela.AnyProvider) -> Imported {\n")
 	indent := "  "
 	for _, m := range modules {
-		fmt.Fprintf(&b, "%s%s.provider(%s, |%s| {\n", indent, lastSegment(m), param[m], scope[m])
+		fmt.Fprintf(&b, "%s%s.provider(providers, |%s| {\n", indent, lastSegment(m), scope[m])
 		indent += "  "
 	}
 	for _, d := range order {

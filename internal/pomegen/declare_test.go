@@ -33,9 +33,9 @@ func TestDeclarations(t *testing.T) {
 		`    cloud_network_main = cloud_kinds.cloud_network(CloudNetwork(name: "main", cidr: "10.0.0.0/16"))`,
 		`rules: [Rule(port: 443, protocol: Tcp, from_network: Some(cloud_network_main)), Rule(port: 53, protocol: Udp, from_network: None)]`,
 		`groups: [cloud_security_group_web], size: Large2x, cpus: Some(2), public: True, tags: ["a \"b\" \#{c}"], type_: None))`,
-		"pub fn imported(cloud: use Mamela.Provided) -> Imported {\n  Cloud.provider(cloud, |cloud_kinds| {",
+		"pub fn imported(providers: use Mamela.AnyProvider) -> Imported {\n  Cloud.provider(providers, |cloud_kinds| {",
 		"pub type Imported(\n  cloud_network_main: CloudNetworkRef,\n  cloud_security_group_web: CloudSecurityGroupRef,\n  cloud_vm_app: CloudVmRef,\n)",
-		"`with cloud = providers.Provider(\"cloud\") { old = Imported.imported(cloud) }`",
+		"(`old = Imported.imported(providers)`)",
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("no %q in:\n%s", want, src)
@@ -123,11 +123,9 @@ import Imported
 
 fn main() {
   Mamela.run(|nodes, providers| {
-    with p = providers.Provider("cloud") {
-      old = Imported.imported(p)
-      with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
-        m.package("nginx")
-      }
+    old = Imported.imported(providers)
+    with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
+      m.package("nginx")
     }
   })
 }
@@ -162,7 +160,7 @@ func TestDeclarationsOfTwoModulesOfOneName(t *testing.T) {
 		t.Fatalf("two modules called Kinds: %v", err)
 	}
 	src, err := Declarations(im[:1], DeclareOptions{Module: "ImportedCloud"})
-	if err != nil || !strings.Contains(string(src), "old = ImportedCloud.imported(cloud)") {
+	if err != nil || !strings.Contains(string(src), "old = ImportedCloud.imported(providers)") {
 		t.Fatalf("a file of its own: %v\n%s", err, src)
 	}
 }

@@ -93,9 +93,7 @@ import Imported
 
 fn main() {
   Mamela.run(|_nodes, providers| {
-    with p = providers.Provider("kv-example") {
-      Imported.imported(p)
-    }
+    Imported.imported(providers)
   })
 }
 `), 0o644)

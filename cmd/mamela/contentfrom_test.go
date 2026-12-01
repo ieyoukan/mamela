@@ -95,14 +95,12 @@ fn main() {
     disk_gib: 10,
   )
   Mamela.run(|nodes, providers| {
-    with p = providers.Provider("ec2-example") {
-      Ec2.provider(p, |ec2| {
-        with m = nodes.Machine(ec2.launch(app)) {
-          ` + more + `
-          ()
-        }
-      })
-    }
+    Ec2.provider(providers, |ec2| {
+      with m = nodes.Machine(ec2.launch(app)) {
+        ` + more + `
+        ()
+      }
+    })
   })
 }
 `
@@ -233,7 +231,19 @@ func TestEvalSaysWhatAFileRestartsAndWarns(t *testing.T) {
 // the plan, once it runs the providers.
 func TestEvalRefusesAProviderNoPomeProvides(t *testing.T) {
 	tools := toolchainDir(t)
-	main := strings.Replace(homelabWith(`m.package("nginx")`), `providers.Provider("ec2-example")`, `providers.Provider("ec2-exampel")`, 1)
+	// A trusted Pome opens its own provider by its own name; main names one only when it declares
+	// a provider's resources itself.
+	main := `import Mamela
+
+fn main() {
+  Mamela.run(|_nodes, providers| {
+    with p = providers.Provider("ec2-exampel") {
+      p.provided("Ec2Instance", "app-server", [], [])
+      ()
+    }
+  })
+}
+`
 	repo := declarationRepo(t, main, map[string]string{})
 	code, stdout, stderr := runCLI("eval", "--toolchain", tools, filepath.Join(repo, "infra"))
 	for _, want := range []string{"MAM-GRAPH-0111", `providers.Provider("ec2-exampel")`, "ec2-example"} {

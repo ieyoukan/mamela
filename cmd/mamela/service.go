@@ -102,6 +102,11 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	if err != nil {
 		return nil, err
 	}
+	// The Pomes given a root capability are the ones the operator trusts (ADR 0018).
+	trustWarnings, err := checkTrust(dir, t, o.ProvidersFile)
+	if err != nil {
+		return nil, err
+	}
 	// The providers the declaration imports (its Pome's dependencies), running isolated.
 	rt, err := startProviders(ctx, dir, t, o.ProvidersFile)
 	if err != nil {
@@ -177,7 +182,7 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	out := &planned{Plan: p, Graph: res.Graph, Policy: pol, Site: site, Programs: rt.Programs(), Manifests: rt.Manifests(),
-		Warnings: rt.Warnings()} // a provider that is not pinned (MAM-PRV-0010, ADR 0015)
+		Warnings: append(rt.Warnings(), trustWarnings...)} // what is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018)
 	if site != nil && site.ControlPlane.Enabled() {
 		if w := mameletServedWarning(site, res.Graph); w != "" {
 			out.Warnings = append(out.Warnings, w)

@@ -6,11 +6,9 @@ import Kv.{KvItem}
 
 fn main() {
   Mamela.run(|_nodes, providers| {
-    with p = providers.Provider("kv-example") {
-      Kv.provider(p, |kv| {
-        kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
-        kv.kv_item(KvItem(name: "db", value: "v1", labels: []))
-      })
-    }
+    Kv.provider(providers, |kv| {
+      kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
+      kv.kv_item(KvItem(name: "db", value: "v1", labels: []))
+    })
   })
 }

@@ -106,12 +106,10 @@ import Kv.{KvItem}
 fn main() {
   with SystemConsole {
     Mamela.run(|_nodes, providers| {
-      with p = providers.Provider("kv-example") {
-        Kv.provider(p, |kv| {
-          `+items+`
-          ()
-        })
-      }
+      Kv.provider(providers, |kv| {
+        `+items+`
+        ()
+      })
     })
   }
 }

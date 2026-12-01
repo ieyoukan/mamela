@@ -54,7 +54,10 @@ type Config struct {
 	// StrictPins refuses a provider that is not pinned (MAM-PRV-0010), instead of running it with a
 	// warning as before pins existed.
 	StrictPins bool `toml:"strict_pins,omitempty"`
-	dir        string
+	// TrustedPomes are the Pomes the operator trusts with a root capability (ADR 0018), by source
+	// path: the content hash Pome.lock gives the trusted version ("h1:...").
+	TrustedPomes map[string]string `toml:"trusted_pomes,omitempty"`
+	dir          string
 	// shipped are the catalogs each provider's Pome ships (ADR 0008), by provider and name:
 	// catalog = "pome:<name>" names one.
 	shipped map[string]map[string][]byte
@@ -172,6 +175,11 @@ func LoadConfig(path string) (Config, error) {
 	for _, name := range slices.Sorted(maps.Keys(c.Provider)) {
 		if err := c.checkPinSettings(path, name); err != nil {
 			return c, err
+		}
+	}
+	for src, h := range c.TrustedPomes {
+		if !strings.HasPrefix(h, "h1:") || len(h) <= len("h1:") {
+			return Config{}, fmt.Errorf("%s: [trusted_pomes] %q = %q is not a content hash of Pome.lock (\"h1:...\", as `mamela provider pin` prints it)", path, src, h)
 		}
 	}
 	return c, nil

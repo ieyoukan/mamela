@@ -2,9 +2,9 @@
 ## provider (examples/ec2). The provider runs isolated; Mamela signs its requests, checks each one,
 ## and gives each instance its mamelet seed as user-data, which the provider never sees.
 ##
-## A declaration opens the provider with its root `providers` and gives this Pome that provider only:
-## `with p = providers.Provider("ec2-example") { Ec2.provider(p, |ec2| ...) }`. An instance is a node:
-## `launch` gives it back, to open `nodes.Machine` on.
+## A declaration gives it the root capability `providers` of `Mamela.run`, with which it opens its own
+## provider: `Ec2.provider(providers, |ec2| ...)`. An instance is a node: `launch` gives it back, to
+## open `nodes.Machine` on.
 
 import Mamela
 import Dynamic.{Dynamic, Text}
@@ -44,10 +44,14 @@ handler Provider(p: use Mamela.Provided): Instances {
   }
 }
 
-## Opens the provider's instances for `body`, with `p`, the provider that `main` opened for this Pome.
-pub fn provider[A](p: use Mamela.Provided, body: fn(use Instances) -> A) -> A {
-  with ec2 = Provider(p) {
-    body(ec2)
+## Opens the provider's instances for `body`, with the root capability `providers` of `Mamela.run`:
+## this Pome opens its own provider ("ec2-example") with it, and declares nothing else. A Pome given a
+## root capability is one the operator trusts (ADR 0018).
+pub fn provider[A](providers: use Mamela.AnyProvider, body: fn(use Instances) -> A) -> A {
+  with p = providers.Provider(PROVIDER) {
+    with ec2 = Provider(p) {
+      body(ec2)
+    }
   }
 }
 
