@@ -202,11 +202,29 @@ func TestEvalSaysWhereATextCameFrom(t *testing.T) {
 	repo := declarationRepo(t, homelabWith(`Mamela.systemd_service_from(m, "app", "files/app.service")`),
 		map[string]string{"infra/files/app.service": appUnit})
 	code, stdout, stderr := runCLI("eval", "--toolchain", tools, filepath.Join(repo, "infra"))
-	if code != 0 || !strings.Contains(stdout, "file /etc/systemd/system/app.service (63 bytes, 0644 root:root) on app-server (content from files/app.service)") {
+	if code != 0 || !strings.Contains(stdout, "file /etc/systemd/system/app.service (63 bytes, 0644 root:root) on app-server; restarts app (content from files/app.service)") {
 		t.Fatalf("code=%d\n%s\n%s", code, stdout, stderr)
 	}
 	code, stdout, stderr = runCLI("eval", "--json", "--toolchain", tools, filepath.Join(repo, "infra"))
 	if code != 0 || !strings.Contains(stdout, `"content":"[Unit]\nDescription=app\n\n[Service]\nExecStart=/usr/local/bin/app\n"`) || strings.Contains(stdout, "contentFrom") {
 		t.Fatalf("code=%d\n%s\n%s", code, stdout, stderr)
+	}
+}
+
+// mamela eval says what a file touches beyond itself (its check, and the services it reloads and
+// restarts), and the graph's warnings, while the declaration is written: not only in the plan.
+func TestEvalSaysWhatAFileRestartsAndWarns(t *testing.T) {
+	tools := toolchainDir(t)
+	repo := declarationRepo(t, homelabWith(`m.file(Mamela.File(check: Some(Mamela.Nginx), reload: [m.unit("nginx")], restart: [m.unit("ssh")], ..Mamela.file_of("/etc/motd", "hello\n")))`),
+		map[string]string{})
+	code, stdout, stderr := runCLI("eval", "--toolchain", tools, filepath.Join(repo, "infra"))
+	for _, want := range []string{
+		"file /etc/motd (6 bytes, 0644 root:root) on app-server; checked by nginx; reloads nginx; restarts ssh",
+		"warnings (the plan shows them with their resources):",
+		"MAM-GRAPH-0204 NodeFile app-server/file/etc/motd:",
+	} {
+		if code != 0 || !strings.Contains(stdout, want) {
+			t.Fatalf("no %q: code=%d\n%s\n%s", want, code, stdout, stderr)
+		}
 	}
 }

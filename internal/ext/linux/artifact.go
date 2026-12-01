@@ -98,7 +98,8 @@ var artifactKind = kind{
 			if s.Extract != "" {
 				from = s.Extract + " of " + s.URL
 			}
-			return fmt.Sprintf("artifact %s from %s (sha256 %s, %s %s:%s) on %s", s.Path, from, s.SHA256[:min(12, len(s.SHA256))], s.Mode, s.Owner, s.Group, s.Node)
+			return fmt.Sprintf("artifact %s from %s (sha256 %s, %s %s:%s) on %s%s", s.Path, from, s.SHA256[:min(12, len(s.SHA256))], s.Mode, s.Owner, s.Group, s.Node,
+				summaryAfterWrite("", nil, s.Restart))
 		},
 	},
 	claims:       func(r graph.Resource) (string, string, bool) { a := ArtifactOf(r); return a.Node, a.Path, true },

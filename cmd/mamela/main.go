@@ -200,6 +200,16 @@ func printSummary(w io.Writer, dir string, res *evaluate.Result, twice bool) {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", r.Kind, r.Name, describe(r))
 	}
 	tw.Flush()
+	// What is valid but probably not meant: shown while writing, not only in the plan.
+	if ws := res.Graph.Warnings(); len(ws) > 0 {
+		fmt.Fprintf(w, "\nwarnings (the plan shows them with their resources):\n")
+		for _, x := range ws {
+			fmt.Fprintf(w, "  %s %s: %s\n", x.Code, x.Resource, x.Message)
+			if x.Hint != "" {
+				fmt.Fprintf(w, "    hint: %s\n", x.Hint)
+			}
+		}
+	}
 }
 
 // describe is the resource in a few words, and where its texts were read from.
