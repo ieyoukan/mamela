@@ -93,7 +93,7 @@ func TestEvaluateHomelab(t *testing.T) {
 	if res.Digest != want || string(res.Graph.Canonical()) != canonical {
 		t.Errorf("digest = %s, want %s\n%s", res.Digest, want, res.Graph.Canonical())
 	}
-	if res.Versions.Emela != PinnedEmela || res.Versions.Wasmtime != PinnedWasmtime {
+	if withoutBuild(res.Versions.Emela) != PinnedEmela || withoutBuild(res.Versions.Wasmtime) != PinnedWasmtime {
 		t.Errorf("versions = %+v", res.Versions)
 	}
 	for _, im := range res.Imports {
@@ -327,6 +327,16 @@ func TestToolchainNotPinnedIsNotRun(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("a toolchain that is not the pinned one was run")
+	}
+}
+
+// emela reports the commit it was built from as SemVer build metadata; only the version is compared.
+func TestWithoutBuild(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"0.29.0+22e4931": "0.29.0", "0.29.0": "0.29.0", "50.0.1": "50.0.1", "": ""} {
+		if got := withoutBuild(in); got != want {
+			t.Errorf("withoutBuild(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

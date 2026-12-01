@@ -70,7 +70,7 @@ func (t Toolchain) Verify(ctx context.Context) (Versions, error) {
 		return Versions{}, err
 	}
 	v := Versions{Emela: emela, Wasmtime: wasmtime}
-	if v.Emela != PinnedEmela || v.Wasmtime != PinnedWasmtime {
+	if withoutBuild(v.Emela) != PinnedEmela || withoutBuild(v.Wasmtime) != PinnedWasmtime {
 		return v, &Error{Code: CodeToolchain, Stage: StageToolchain,
 			Message: fmt.Sprintf("toolchain is emela %s / wasmtime %s, but Mamela is pinned to emela %s / wasmtime %s",
 				v.Emela, v.Wasmtime, PinnedEmela, PinnedWasmtime),
@@ -134,6 +134,13 @@ func versionOf(ctx context.Context, exe, prefix string) (string, error) {
 			Message: fmt.Sprintf("unexpected version output from %s: %q", exe, line)}
 	}
 	return fields[0], nil
+}
+
+// withoutBuild drops SemVer build metadata ("0.29.0+22e4931" is 0.29.0): emela reports the commit
+// it was built from since 0.27.1. The executable itself is already pinned by its sha256.
+func withoutBuild(version string) string {
+	core, _, _ := strings.Cut(version, "+")
+	return core
 }
 
 // minimalEnv is the whole environment given to toolchain processes: nothing is inherited.

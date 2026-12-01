@@ -32,7 +32,7 @@ func declaration(t *testing.T, inline bool) string {
 	os.WriteFile(filepath.Join(dir, "Pome.toml"), []byte(`[pome]
 name = "example.invalid/pinned"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [dependencies]
 "github.com/ieyoukan/mamela/pome/mamela" = "v0.4.2"

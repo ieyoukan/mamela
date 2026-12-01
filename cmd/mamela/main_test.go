@@ -71,7 +71,8 @@ func TestEvalSummary(t *testing.T) {
 	for _, want := range []string{
 		"3 resources",
 		"evaluated twice, same digest",
-		"emela " + evaluate.PinnedEmela + ", wasmtime " + evaluate.PinnedWasmtime,
+		"toolchain  emela " + evaluate.PinnedEmela, // followed by "+<commit>" since emela 0.27.1
+		", wasmtime " + evaluate.PinnedWasmtime,
 		"Ec2Instance  app-server        via provider ec2-example",
 		"service nginx enabled, running on app-server",
 	} {

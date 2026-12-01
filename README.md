@@ -18,7 +18,7 @@ go run ./cmd/mamela eval --twice examples/homelab
 
 For a separate project, use `emela new`, declare the Mamela and provider dependencies in `Pome.toml`, and use `[replace]` entries pointing at their local Pomes until compatible versions are published (a path is relative to that `Pome.toml`; where it leads nowhere, Mamela stops with MAM-EVAL-0104). The examples' `Pome.toml` files show the required dependencies. Evaluation alone does not create infrastructure.
 
-If you use mise, `mise use go@1.27.3 github:emela-lang/emela@0.27.0 wasmtime@50.0.1` gives you the
+If you use mise, `mise use go@1.27.3 github:emela-lang/emela@0.29.0 wasmtime@50.0.1` gives you the
 same emela and wasmtime, and Mamela uses them from PATH. `mamela toolchain` shows which toolchain
 and Pome cache Mamela uses. Mamela runs only the exact
 emela and wasmtime of [`toolchain.lock`](toolchain.lock): another build could turn the same

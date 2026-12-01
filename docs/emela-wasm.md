@@ -29,6 +29,18 @@ go run ./cmd/mamela eval --json examples/homelab | jq .
 | 依存の名前解決 | 依存先の型を使うには、自分の `[dependencies]` に直接書く必要がある | — |
 | `emela fmt` | 1 回目と 2 回目で結果が変わることがある（揃え位置が往復する） | 2 回かけてから `--check`。upstream に報告候補 |
 
+### Emela 0.29（2026-12-01 に上げた）
+
+0.27.0 から 0.29.0 に上げ、`scripts/check.sh` がそのまま通った。`examples/homelab` の Graph の digest も変わらない。
+
+| 事柄 | 内容 | 対応 |
+|---|---|---|
+| WASM とホスト | 変わらない。import は `wasi:cli/{exit,stderr,stdout,types}@0.3.0`。ユーザーの `@export` / `@external` は WASM でコンパイルエラー。`SystemStdin`（0.28 で入った）は WASM でまだ使えない | stdout に JSON 1 文書のまま |
+| `emela --version` | 0.27.1 から `0.29.0+22e4931` のように build の commit が付く | 版の照合では `+` 以降を見ない。実行ファイルは sha256 で固定している |
+| JSON | 0.28 で `Std.Dynamic`・`Std.Json` が std に入り、`derive Encode, Decode` が書ける。`Json.to_string` は `x/json` と同じく空白なし、キーは Map の順。derive した Encode はフィールド名をそのまま書き（`memory_mib`）、`None` のフィールドはキーごと省く | まだ `x/json` を使う。移るのは Pome の API（`X.Dynamic` を受け取る関数）を変えるので、Pome の新しい版で行う |
+| `use E` を式に書く | 非推奨（W4401）。**0.30 でコンパイルエラーになる。** 公開済みの Mamela Pome（0.4.2 まで）と K3s Pome（0.1.2 まで）は `(use Console).print_line(...)` を使っているので、0.30 ではビルドできない | 0.30 に上げる前に、`console <- Console`（effect alias、0.29）で書いた Pome の版を出す |
+| 依存の Pome | `x/json` などが `emela = "0.27.0"` なので、W2301（別の版向けに書かれた Pome）が出る。ビルドはされる | 公開済みの `pome/mamela`・`pome/k3s` は中身を変えると版を上げる必要があるので、今は `emela = "0.27.0"` のまま |
+
 ### WASM コンポーネントの import
 
 - 実際の import は `wasi:cli/{exit,stderr,stdout,types}@0.3.0`。spec は `types` に触れていないが、中身は `error-code` 列挙だけで関数はない。

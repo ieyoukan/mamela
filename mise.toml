@@ -7,7 +7,7 @@
 [tools]
 go = "1.27.3"
 node = "26.13.0" # for `emela test` (the JS target)
-"github:emela-lang/emela" = "0.27.0"
+"github:emela-lang/emela" = "0.29.0"
 wasmtime = "50.0.1"
 
 [settings]

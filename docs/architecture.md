@@ -2,7 +2,7 @@
 
 > Status: Draft / v0.3 / 2026-11-11（ADR 0006 で Proxmox を本体から外した）。設計の合意事項と未決事項を分けて記載する。
 > Mamela は開発初期の構想であり、以下の API・DSL・CLI 例は実装済みを意味しない。
-> Emela の記述は **Emela v0.27.0（2026-11-07）** の README / `spec/` に基づく。
+> Emela の記述は **Emela v0.27.0（2026-11-07）** の README / `spec/` に基づく。v0.29.0（2026-11-26）に上げたときに確かめ直したことは [emela-wasm.md](emela-wasm.md) の「Emela 0.29」。
 
 ## 1. 目的
 
@@ -91,7 +91,7 @@ AI / Human / Git
 
 | 領域 | 採用/方針 |
 |---|---|
-| DSL | Emela v0.27 系（`.emel`、Pome）。バージョン固定 |
+| DSL | Emela v0.29 系（`.emel`、Pome）。バージョン固定 |
 | DSL 実行 | WASM（WASI 0.3 component）+ Wasmtime CLI（49 以上、固定バージョン）の隔離子プロセス |
 | Emela → Go の受け渡し | stdout に JSON 1 文書 `mamela-graph/v1`（Emela 側は `x/json`（v0.3.1）、Go 側は `encoding/json/v2`。§9.2） |
 | Control Plane / CLI | Go |
@@ -393,7 +393,7 @@ CLI 名は `mamela`、Node Agent は `mamelet`（マシン内で動く小さな 
 
 ## 9. Emela / WASM 技術方針
 
-### 9.1 Emela v0.27 で確認できる事実
+### 9.1 Emela v0.27 で確認できる事実（v0.29 でも同じ。違いは下の JSON の項）
 
 upstream の README と `spec/targets/wasm.md`（`[target.wasm]`）より:
 
@@ -403,7 +403,7 @@ upstream の README と `spec/targets/wasm.md`（`[target.wasm]`）より:
 - ユーザーが書く `@export(wasm, ...)` と `@external(wasm, ...)` は WASM ではコンパイルエラー。独自 WIT の宣言も未対応（upstream open question #56）。**ホストと関数単位でやり取りする手段は現時点でない。**
 - `emela run` は `wasmtime run -S p3=y main.wasm` を実行する。Wasmtime 49 以上が必要。
 - v0.26 で `Std.Bytes` が入った。
-- JSON は std にはまだない（spec では `derive Encode, Decode` で std に入れる方針だが、導出の構文は未確定）。upstream の実験用 Pome `github.com/emela-lang/x/json` は v0.3.1（2026-11-09）で 0.27 に対応した（v0.3.0 は 0.26 向けで、0.27 ではコンパイルできない）。
+- JSON は 0.27 の std にはなかった。upstream の実験用 Pome `github.com/emela-lang/x/json` は v0.3.1（2026-11-09）で 0.27 に対応した（v0.3.0 は 0.26 向けで、0.27 ではコンパイルできない）。0.28 で `Std.Dynamic`・`Std.Json` が std に入り、`derive Encode, Decode` を書けるようになった（Mamela の Pome はまだ `x/json` を使う）。
 - 終了コード: 正常 0、error が残れば 1（`error: ...` を stderr へ）、defect が残れば 101。
 - 0.y の間はマイナー更新で破壊的変更があり得る（v0.27 でも `Exit` の移動など）。バージョン固定が前提。
 
@@ -411,7 +411,7 @@ upstream の README と `spec/targets/wasm.md`（`[target.wasm]`）より:
 
 上記より、当面の ABI は **`wasi:cli/run` を実行し、stdout に書かれた JSON 1 文書を読む** 方式に決める。
 
-- Emela 側は `x/json`（v0.3.1、`Json.to_string`）で書く。空白なし、キーは `Map` の順（ソート順）で、出力は決定的。`x/json` が 0.27 に対応するまでの間は `pome/mamela` に同じ形式の小さな書き出しを持っていたが、置き換えても Graph の digest は変わらなかった。std に JSON が入ったら、そちらに移る。
+- Emela 側は `x/json`（v0.3.1、`Json.to_string`）で書く。空白なし、キーは `Map` の順（ソート順）で、出力は決定的。`x/json` が 0.27 に対応するまでの間は `pome/mamela` に同じ形式の小さな書き出しを持っていたが、置き換えても Graph の digest は変わらなかった。`Std.Json`（0.28 から）に移るのは、`X.Dynamic` を受け取る Pome の API を変えるので、Pome の新しい版で行う。
 - 文書は `{"schema":"mamela-graph/v1","resources":[...]}` の形。途中で切れた出力は JSON として不正になるため検出できる。
 - 数値は整数だけを使う（浮動小数点の表記揺れを避ける）。単位はフィールド名で表す（`memoryMiB` など）。
 - Go 側は `encoding/json/v2`（Go 1.27 で標準）で厳格にデコードする。未知のフィールド、重複キー、小数・指数表記の数値、不正な UTF-8、末尾の余分なデータ、未知の `schema` はすべて拒否する。

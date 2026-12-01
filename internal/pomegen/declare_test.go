@@ -85,7 +85,7 @@ func checkDeclaration(t *testing.T, imported []byte) {
 		"cloud/Pome.toml": `[pome]
 name = "example.com/cloud"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "Cloud"
 
 [dependencies]
@@ -100,7 +100,7 @@ module = "Cloud"
 		"decl/Pome.toml": `[pome]
 name = "example.com/decl"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [build]
 target = "wasm"

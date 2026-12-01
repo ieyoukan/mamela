@@ -90,7 +90,7 @@ func check(t *testing.T, src []byte) {
 	toml := `[pome]
 name = "example.com/cloud"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "Cloud"
 
 [dependencies]
