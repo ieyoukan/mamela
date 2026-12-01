@@ -38,8 +38,9 @@ go run ./cmd/mamela eval --json examples/homelab | jq .
 | WASM とホスト | 変わらない。import は `wasi:cli/{exit,stderr,stdout,types}@0.3.0`。ユーザーの `@export` / `@external` は WASM でコンパイルエラー。`SystemStdin`（0.28 で入った）は WASM でまだ使えない | stdout に JSON 1 文書のまま |
 | `emela --version` | 0.27.1 から `0.29.0+22e4931` のように build の commit が付く | 版の照合では `+` 以降を見ない。実行ファイルは sha256 で固定している |
 | JSON | 0.28 で `Std.Dynamic`・`Std.Json` が std に入り、`derive Encode, Decode` が書ける。`Json.to_string` は `x/json` と同じく空白なし、キーは Map の順。derive した Encode はフィールド名をそのまま書き（`memory_mib`）、`None` のフィールドはキーごと省く | まだ `x/json` を使う。移るのは Pome の API（`X.Dynamic` を受け取る関数）を変えるので、Pome の新しい版で行う |
-| `use E` を式に書く | 非推奨（W4401）。**0.30 でコンパイルエラーになる。** 公開済みの Mamela Pome（0.4.2 まで）と K3s Pome（0.1.2 まで）は `(use Console).print_line(...)` を使っているので、0.30 ではビルドできない | 0.30 に上げる前に、`console <- Console`（effect alias、0.29）で書いた Pome の版を出す |
-| 依存の Pome | `x/json` などが `emela = "0.27.0"` なので、W2301（別の版向けに書かれた Pome）が出る。ビルドはされる | 公開済みの `pome/mamela`・`pome/k3s` は中身を変えると版を上げる必要があるので、今は `emela = "0.27.0"` のまま |
+| `use E` を式に書く | 非推奨（W4401）。**0.30 でコンパイルエラーになる。** 公開済みの Mamela Pome（0.4.2 まで）と K3s Pome（0.1.2 まで）は `(use Console).print_line(...)` を使っているので、0.30 ではビルドできない | 0.30 に上げる前に、`console <- Console`（effect alias、0.29）で書いた Pome の版を出す。Mamela Pome 0.5.0（未公開）はそう書いた（ADR 0017）。K3s Pome は 0.2.0 で直す |
+| capability（`use E`） | 0.29.0 では、関数の引数の型に capability を書け（`use A + B`）、handler member（名前つきでしか開けない handler）と effect alias も使える。型の別名（`type X = use A + B`）は書けない（E1204）。0.29.0 には、複数の effect の capability を、より少ない effect を取る handler の init に渡すと、`emela check` は通り、build が場所の出ない内部エラー（monomorphisation）になるバグがある。関数の引数に渡して狭めるのは動く | 宣言の API に使う（Mamela Pome 0.5.0、ADR 0017）。API は handler の init に 1 つの effect の capability だけを渡す形にした。評価はこの内部エラーに、レシピを関数で書くよう hint を付ける（MAM-EVAL-0101） |
+| 依存の Pome | `x/json` などが `emela = "0.27.0"` なので、W2301（別の版向けに書かれた Pome）が出る。ビルドはされる | 公開済みの `pome/mamela`（0.4.2 まで）・`pome/k3s`（0.1.2 まで）は `emela = "0.27.0"` のまま（中身を変えると版を上げる必要がある）。Mamela Pome 0.5.0 から `emela = "0.29.0"` |
 
 ### WASM コンポーネントの import
 

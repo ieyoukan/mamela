@@ -168,7 +168,7 @@ DB が残っているので、作成の記録、承認、revision の serial は
 
 **戻す（a. 更新前のバックアップを戻す。推奨）:**
 
-1. 各ノードの mamelet を 0.9.x に戻す（0.3.x の CP は 0.10.0 の報告を断る）。宣言（`Mamela.mamelet`）で 0.9.x の binary に更新するのは、0.4.0 の CP がまだ動いているうちに行う。CP がもう 0.3.x なら、ノードで `/usr/local/sbin/mamelet` を置き換えて `systemctl restart mamelet`（[mamelet の更新](mamelet-update.md)の限界と同じ）。
+1. 各ノードの mamelet を 0.9.x に戻す（0.3.x の CP は 0.10.0 の報告を断る）。宣言（`NodeMamelet`）で 0.9.x の binary に更新するのは、0.4.0 の CP がまだ動いているうちに行う。CP がもう 0.3.x なら、ノードで `/usr/local/sbin/mamelet` を置き換えて `systemctl restart mamelet`（[mamelet の更新](mamelet-update.md)の限界と同じ）。
 2. `mamela serve` を止め、更新前のバックアップを 0.3.x の `mamela` で戻す（3 の 3。置いてある DB は `--replace` で `.before-restore-<時刻>` に移る）。0.3.x で起動する。
 3. **失うもの:** バックアップのあとの報告、承認、apply の記録、登録（3 の 6）。apply の結果は、ノードとプロバイダーの実物にある（plan し直すと見える）。
 4. mamelet は、0.4.0 の CP から受け入れた serial を覚えているので、戻した DB の revision を断る（**MAM-BAK-0101**）。5 の手順で直す（より新しいバックアップはないので、ノードごとに `lastSerial` を 0 にする）。

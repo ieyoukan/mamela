@@ -112,38 +112,54 @@ AI / Human / Git
 
 ### Emela の宣言
 
-Emela 側は「Graph を返す純粋な関数」と「それを stdout に書く `main`」だけで構成する。次はリポジトリにある例（`examples/homelab/src/main.emel`）。マシンは例の EC2 プロバイダーのインスタンスで、別のプロバイダー（Proxmox なら `github.com/ieyoukan/mamela-proxmox/pome`）を使うときは、マシンの宣言だけが変わる。
+宣言は、資源を capability（Emela の `use E`）を通してだけ足す（Mamela Pome 0.5.0 から。[ADR 0017](adr/0017-capabilities-in-declarations.md)）。関数の型が、その関数が何を宣言できるかを言う。
+
+- `main` は `Mamela.run(|nodes, providers| { ... })` を呼ぶ。`Mamela.run` は本体に 2 つの root の capability（`nodes: use Mamela.AnyNode`、`providers: use Mamela.AnyProvider`）を渡し、本体が終わると Graph を 1 文書として stdout に書く。stdout へは `Mamela.run` が自分で書くので、宣言は `SystemConsole` を開かない。
+- root は自分では何も宣言しない。名前つきの `with` で、範囲の狭い capability を開くだけである。
+  - `with p = providers.Provider("ec2-example") { ... }`: その provider の資源だけ（`use Mamela.Provided`）。provider の Pome に渡す（`Ec2.provider(p, |ec2| ...)`）。provider の名前は文字列で書く。
+  - `with m = nodes.Machine(node) { ... }`: そのノードだけに、組み込みの種類ごとの effect（`Mamela.Packages`、`Services`、`Files`、`Artifacts`、`Users`、`AptRepos`、`AptUpgrades`、`Mamelet`）。
+  - `with ext = nodes.Extend(node, kinds) { ... }`: そのノードの、`main` が名指した種類だけ（ロールの Pome 用。K3s）。
+- レシピ（宣言の一部を書く関数）は、要る effect だけを引数の型に書く（下の `web`）。それを越えて宣言しようとすると、コンパイルで止まる（E4401、E4403、E4301。評価では MAM-EVAL-0101）。
+- 型が言うのは「何の種類を宣言できるか」であり、「安全か」ではない。何を自動で、何を承認で行い、何を拒否するかは、これまでどおり Control Plane の policy・承認・guard が決める。宣言から外した物（消える物）は、型ではなく plan に出る。
+
+次はリポジトリにある例（`examples/homelab/src/main.emel`）。マシンは例の EC2 プロバイダーのインスタンスで、別のプロバイダー（Proxmox なら `github.com/ieyoukan/mamela-proxmox/pome`）を使うときは、マシンの宣言だけが変わる。
 
 ~~~emela
-import Std.Console.{SystemConsole}
 import Mamela
 import Ec2.{Instance}
 
-fn infrastructure() -> Mamela.Graph {
-  app = Instance(
-    name: "app-server",
-    image_id: "ami-0123456789abcdef0",
-    instance_type: "t3.small",
-    subnet_id: "subnet-0123456789abcdef0",
-    security_group_id: "sg-0123456789abcdef0",
-    root_device: "/dev/sda1",
-    disk_gib: 10,
-  )
-
-  Mamela.empty()
-    |> Ec2.instance(app)
-    |> Mamela.package(Ec2.node(app), "nginx")
-    |> Mamela.service(Ec2.node(app), "nginx", True, True)
+fn main() {
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("ec2-example") {
+      Ec2.provider(p, |ec2| {
+        app = ec2.launch(
+          Instance(
+            name: "app-server",
+            image_id: "ami-0123456789abcdef0",
+            instance_type: "t3.small",
+            subnet_id: "subnet-0123456789abcdef0",
+            security_group_id: "sg-0123456789abcdef0",
+            root_device: "/dev/sda1",
+            disk_gib: 10,
+          ),
+        )
+        with server = nodes.Machine(app) {
+          web(server)
+        }
+      })
+    }
+  })
 }
 
-fn main() {
-  with SystemConsole {
-    infrastructure() |> Mamela.print
-  }
+## nginx installed and running: a recipe that may declare packages and services, on the machine it
+## is given, and nothing else.
+fn web(m: use Mamela.Packages + Mamela.Services) {
+  m.package("nginx")
+  Mamela.running(m, "nginx")
 }
 ~~~
 
-この記述は目標状態の定義であり、評価時に `apt install` や基盤の API を実行しない。Emela の WASM 出力からはそもそも実行できない（§9）。
+この記述は目標状態の定義であり、評価時に `apt install` や基盤の API を実行しない。Emela の WASM 出力からはそもそも実行できない（§9）。文の順に意味はなく、Mamela が依存で順を決める（書く順を入れ替えても Graph の digest は変わらない）。`with` は接続でもトランザクションでもなく、capability の範囲を区切るだけである。
 
 ### 中間表現（説明用 YAML）
 
@@ -293,7 +309,7 @@ SQLite の WAL モードとトランザクションを使い、**単一 Control 
 
 ### 2段階のポリシー
 
-**構成評価の安全性:** WASM コンポーネントの import を `wasi:cli` の stdout / stderr / exit / types に限定し、Wasmtime にはディレクトリ・ネットワーク・環境変数を渡さない。CPU 時間、メモリ、出力量も制限する。Emela の型と Effect は、構成を書く人への補助と、Mamela 用 Pome 内の能力分離に使う。コンパイル成功はインフラ変更の安全性を意味しない。
+**構成評価の安全性:** WASM コンポーネントの import を `wasi:cli` の stdout / stderr / exit / types に限定し、Wasmtime にはディレクトリ・ネットワーク・環境変数を渡さない。CPU 時間、メモリ、出力量も制限する。Emela の型と Effect は、構成を書く人への補助と、Mamela 用 Pome 内の能力分離に使う（宣言の capability。レシピや provider・ロールの Pome は、受け取った capability の範囲でしか宣言できない。ADR 0017）。コンパイル成功はインフラ変更の安全性を意味しない。
 
 **実操作の安全性:** Go Policy Engine が操作種別、変更量、所有権、承認、実状態を評価し、Agent/Provider が実行直前にも検証する。生成されたコードや Plan 自体を権限の正本としない。
 
@@ -472,7 +488,7 @@ mamela/                   # 2026-11-11 の構成（ADR 0006 の後）
 │   ├── cp/ seed/ noderev/
 │   └── ...
 ├── provider/             # public: protocol, sdk, providertest, catalogs
-├── pome/mamela/          # Mamela 用 Emela Pome（Graph 構築と出力）
+├── pome/mamela/          # Mamela 用 Emela Pome（capability で宣言し、Graph を出力する）
 ├── scripts/            # install-toolchain.sh / check.sh
 ├── lab/local/            # 検証用の宣言（サイト固有値。gitignore）
 ├── examples/homelab/ ec2/ kv/ kv-demo/

@@ -113,7 +113,7 @@ func (k *Kit) ExtNotTaken(node, ext string, version int, release string) (Status
 			return StatusBlocked, &Note{Code: "MAM-PLAN-0122",
 				Message: fmt.Sprintf("this declaration puts mamelet %s on node %s, which does not carry out the %s extension (mamelet %s and later do): once it runs there, Mamela gives the node nothing of it, and an approved change of it is never carried out (MAM-NODE-0104)",
 					pinned, node, ext, release),
-				Hint: fmt.Sprintf("declare mamelet %s or later on %s (Mamela.mamelet), or take the %s resources off the node (they stay on it as they are)", release, node, ext)}
+				Hint: fmt.Sprintf("declare mamelet %s or later on %s (m.mamelet(version, sha256) on its machine), or take the %s resources off the node (they stay on it as they are)", release, node, ext)}
 		}
 		return "", nil
 	}
@@ -134,7 +134,7 @@ func (k *Kit) ExtNotTaken(node, ext string, version int, release string) (Status
 	return StatusBlocked, &Note{Code: "MAM-PLAN-0122",
 		Message: fmt.Sprintf("mamelet on node %s runs %s, which does not carry out the %s extension (mamelet %s and later do): Mamela gives the node nothing of it",
 			node, running, ext, release),
-		Hint: fmt.Sprintf("update mamelet on %s first, to %s or later: put it at the site's controlplane.mamelet_binary, declare it with Mamela.mamelet and apply (docs/mamelet-update.md; a Control Plane is updated before its mamelets); then plan again",
+		Hint: fmt.Sprintf("update mamelet on %s first, to %s or later: put it at the site's controlplane.mamelet_binary, declare it with m.mamelet(version, sha256) on the node's machine and apply (docs/mamelet-update.md; a Control Plane is updated before its mamelets); then plan again",
 			node, release)}
 }
 

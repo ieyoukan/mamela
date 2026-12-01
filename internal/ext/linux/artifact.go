@@ -206,7 +206,7 @@ func validateArtifact(v *graph.Validator, r graph.Resource) {
 			v.Problem(r, graph.CodeInvalidValue, "spec.restart", fmt.Sprintf("service %s is named twice", svc), "name each service once")
 		case CheckRestart(svc) != "":
 			v.Problem(r, graph.CodeInvalidValue, "spec.restart", CheckRestart(svc),
-				"take mamelet out of restart: mamelet is updated with NodeMamelet (Mamela.mamelet), and reads its configuration when it starts")
+				"take mamelet out of restart: mamelet is updated with NodeMamelet (m.mamelet on the node's machine), and reads its configuration when it starts")
 		}
 		seen[unit] = true
 	}
@@ -291,7 +291,7 @@ func artifactWarnings(g *graph.Graph) []graph.Warning {
 			if !services[a.Node+"\x00"+strings.TrimSuffix(svc, ".service")] {
 				out = append(out, graph.Warning{Code: CodeArtifactRestartUndeclared, Resource: r.ID(),
 					Message: fmt.Sprintf("%s restarts service %s on %s, which the declaration does not have there: it is restarted only if it exists and runs", a.Path, svc, a.Node),
-					Hint:    fmt.Sprintf("declare the service: Mamela.service(graph, node, %q, True, True), or check its name", strings.TrimSuffix(svc, ".service"))})
+					Hint:    fmt.Sprintf("declare the service on the machine: Mamela.running(m, %q) (the effect Mamela.Services), or check its name", strings.TrimSuffix(svc, ".service"))})
 			}
 		}
 	}

@@ -151,14 +151,14 @@ func graphWarnings(g *graph.Graph) []graph.Warning {
 			if !services[f.Node+"\x00"+strings.TrimSuffix(svc, ".service")] {
 				out = append(out, graph.Warning{Code: CodeRestartUndeclared, Resource: r.ID(),
 					Message: fmt.Sprintf("%s restarts service %s on %s, which the declaration does not have there: it is restarted only if it exists and runs", f.Path, svc, f.Node),
-					Hint:    fmt.Sprintf("declare the service: Mamela.service(graph, node, %q, True, True), or check its name", strings.TrimSuffix(svc, ".service"))})
+					Hint:    fmt.Sprintf("declare the service on the machine: Mamela.running(m, %q) (the effect Mamela.Services), or check its name", strings.TrimSuffix(svc, ".service"))})
 			}
 		}
 		for _, svc := range f.Reload {
 			if !services[f.Node+"\x00"+strings.TrimSuffix(svc, ".service")] {
 				out = append(out, graph.Warning{Code: CodeRestartUndeclared, Resource: r.ID(),
 					Message: fmt.Sprintf("%s reloads service %s on %s, which the declaration does not have there: it is reloaded only if it exists and is active", f.Path, svc, f.Node),
-					Hint:    fmt.Sprintf("declare the service: Mamela.service(graph, node, %q, True, True), or check its name", strings.TrimSuffix(svc, ".service"))})
+					Hint:    fmt.Sprintf("declare the service on the machine: Mamela.running(m, %q) (the effect Mamela.Services), or check its name", strings.TrimSuffix(svc, ".service"))})
 			}
 		}
 	}

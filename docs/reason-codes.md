@@ -17,14 +17,14 @@ Mamela が止まったり拒否したりしたときに表示するコード。�
 | コード | 意味 | よくある原因と対処 |
 |---|---|---|
 | MAM-EVAL-0001 | ツールチェーンが見つからない、または `toolchain.lock` の実行ファイルと一致しない | `mamela toolchain install`（リポジトリでは `scripts/install-toolchain.sh`）。`mamela toolchain` で、どれを使っているかを確かめる |
-| MAM-EVAL-0101 | ビルドに失敗した | コンパイルエラー、Pome でない、キャッシュにない依存（ネットワークからは取らない） |
+| MAM-EVAL-0101 | ビルドに失敗した | コンパイルエラー、Pome でない、キャッシュにない依存（ネットワークからは取らない）。宣言が受け取った capability を越えた（ADR 0017）: 受け取っていない effect の操作（E4401）、足りない capability を渡した（E4403）、名前で effect を使った（E4301）、opaque な型（`Mamela.Service`、provider の handle）を自分で作った（E2105）。Emela 0.29.0 の内部エラー（`internal error in monomorphisation`。`emela check` は通る）: 複数の effect の capability を、より少ない effect を取る handler の init に渡した。hint のとおり、レシピを handler でなく関数で書く |
 | MAM-EVAL-0102 | ビルドが時間内に終わらなかった | |
 | MAM-EVAL-0103 | キャッシュにある依存が Pome.lock の hash と違う（ビルドしていない） | キャッシュが書き換わった・壊れた。該当する依存をキャッシュから消し、`emela pome install`（`scripts/install-toolchain.sh`）で取り直す |
 | MAM-EVAL-0104 | `Pome.toml` の `[replace]` が、Pome のないディレクトリを指している（ビルドしていない） | パスは、その `Pome.toml` のあるディレクトリからの相対。例を単体でコピーすると届かなくなる。リポジトリ全体をコピーする、パスを直す、または `[replace]` を消して `[dependencies]` の公開版を使う（Pome キャッシュに `emela pome install` で入れておく） |
 | MAM-EVAL-0201 | ビルド結果を検査できない | WASI 0.3 component 以外、または読めない形式 |
 | MAM-EVAL-0202 | 許可されていない import がある（実行していない） | `Std.Env` / `Std.Random` / `Std.Clock` / `Std.FileSystem` / `Std.Http` を使っている |
 | MAM-EVAL-0301 | 宣言が error で終わった | 宣言の中の `fail` |
-| MAM-EVAL-0302 | 宣言が defect で終わった | ゼロ除算などのバグ |
+| MAM-EVAL-0302 | 宣言が defect で終わった | ゼロ除算などのバグ。ファイルや artifact の `restart`・`reload` に、別のノードの `Mamela.Service` を書いた。`nodes.Extend` で渡していない種類を宣言した（ADR 0017） |
 | MAM-EVAL-0303 | 時間内に終わらなかった | 終わらない再帰 |
 | MAM-EVAL-0304 | メモリ上限を超えた | 際限なく大きくなるデータ |
 | MAM-EVAL-0305 | stdout に書きすぎた | Graph を 2 回以上書いている、診断を stdout に書いている |
@@ -36,7 +36,7 @@ Mamela が止まったり拒否したりしたときに表示するコード。�
 | MAM-EVAL-0504 | `contentFrom` が、ディレクトリ・名前付きパイプ・デバイスなど、通常のファイルでないものを指す（開く前に断る） | 通常のファイルを指す |
 | MAM-EVAL-0505 | `contentFrom` のファイルがテキストでない（UTF-8 でないバイト、NUL）。何バイト目・何行目かを示す | UTF-8 で保存する。バイナリは宣言のテキストにしない（リリースのバイナリは sha256 で固定した `NodeArtifact`） |
 | MAM-EVAL-0506 | `contentFrom` のファイルが大きすぎる（その member の上限: `NodeFile` 256 KiB、manifest 64 KiB）、または 1 回の評価で読む中身の合計が 4 MiB を超えた | ファイルを小さくする。大きなものは sha256 で固定したダウンロード（`NodeArtifact`）か、HelmChart のマニフェスト |
-| MAM-EVAL-0601 | 宣言が sha256 を書かずに任せた URL（`Mamela.artifact_pinned`、`Mamela.apt_repo_pinned`、`K3s.server_pinned` など）が、`mamela.sum` にない。URL とリソースを示す（評価は何も取得しない） | 版を変えて URL が変わった、`mamela.sum` をコミットし忘れた。`mamela pin <pome-dir>` を実行し、表示と差分を確かめ、宣言と同じコミットにする（[gitops.md](gitops.md)） |
+| MAM-EVAL-0601 | 宣言が sha256 を書かずに任せた URL（`Mamela.artifact_pinned`、`key_sha256` が `""` の `Mamela.AptRepo`、K3s の `server_pinned` など）が、`mamela.sum` にない。URL とリソースを示す（評価は何も取得しない） | 版を変えて URL が変わった、`mamela.sum` をコミットし忘れた。`mamela pin <pome-dir>` を実行し、表示と差分を確かめ、宣言と同じコミットにする（[gitops.md](gitops.md)） |
 | MAM-EVAL-0602 | `mamela.sum` の形が違う（同じ URL の 2 行、URL の順でない、コメント、空行、CR、別の形の行、https でない URL、リンク、4 MiB 超）。何も評価しない | 手で直さない。git から戻す（`git checkout -- mamela.sum`）か、消して `mamela pin <pome-dir>` で書き直す（すべて取得し直すので、足された sha256 を配布元のものと照合する） |
 
 MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resources/3 (NodeFile web/file/etc/app.conf) spec.contentFrom`）とともに、ほかの問題と一緒に出る（`mamela check --json` の診断も同じ）。MAM-EVAL-0602 は、ビルドの前に `mamela.sum` を読んだところで止める。MAM-EVAL-0601 は、Graph にほかの問題がないときだけ、足りない URL をすべて並べて出す（不正な宣言のために `mamela pin` を勧めない）。
@@ -93,13 +93,13 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | コード | 意味 |
 |---|---|
 | MAM-GRAPH-0201 | k3s の agent の版が、その server の版より新しい（Kubernetes は API server より新しい kubelet を支えない）。server の版を先に宣言する（版上げは server が先） |
-| MAM-GRAPH-0202 | k3s を宣言したのに、その service（`NodeService`、名前は `k3s`）を宣言していない。バイナリは入るが、起動も維持もされず、plan は in sync になる。`Mamela.service(graph, node, "k3s", enabled: true, running: true)` を足す |
+| MAM-GRAPH-0202 | k3s を宣言したのに、その service（`NodeService`、名前は `k3s`）を宣言していない。バイナリは入るが、起動も維持もされず、plan は in sync になる。同じノードの `with m = nodes.Machine(node)` で `Mamela.running(m, "k3s")` を足す |
 | MAM-GRAPH-0203 | `NodeFile` の内容が秘密に見える（PEM・OpenSSH・PGP の秘密鍵、GitHub・Slack のトークン、AWS のアクセスキー）。宣言、plan（PR のコメント）、Control Plane の DB、ノードの revision に平文で残る。秘密は宣言に書かない（秘密の扱いは監査 A4 で後に入る）。`password=` のような語だけでは警告しない |
-| MAM-GRAPH-0204 | `NodeFile` の `restart`（または `reload`）に、その node で宣言していないサービスがある。動いていれば再起動される（active なら reload される）が、名前の誤りかもしれない。`Mamela.service` で宣言するか、名前を確かめる |
+| MAM-GRAPH-0204 | `NodeFile` の `restart`（または `reload`）に、その node で宣言していないサービスがある。動いていれば再起動される（active なら reload される）が、名前の誤りかもしれない。`m.unit(name)` で名指したサービスを、`m.service`（`Mamela.running`）で宣言するか、名前を確かめる |
 | MAM-GRAPH-0205 | 予約（linux 拡張の警告） |
 | MAM-GRAPH-0206 | `NodeUser` の `groups` に、メンバーが root になれるグループ（`sudo`、`admin`、`wheel`、`docker`、`lxd`、`incus-admin`、`libvirt`、`disk`、`shadow`、`root`）がある。そのユーザーは、そのノードで root になれる。ノードを管理するユーザーにだけ宣言する。Mamela はグループから外さないので、宣言から消しても権限は残る |
 | MAM-GRAPH-0207〜0214 | 予約（linux 拡張の警告。NodeAptRepo が使う） |
-| MAM-GRAPH-0215 | `NodeArtifact` の `restart` に、その node で宣言していないサービスがある。動いていれば再起動されるが、名前の誤りかもしれない。`Mamela.service` で宣言するか、名前を確かめる |
+| MAM-GRAPH-0215 | `NodeArtifact` の `restart` に、その node で宣言していないサービスがある。動いていれば再起動されるが、名前の誤りかもしれない。`m.unit(name)` で名指したサービスを、`m.service`（`Mamela.running`）で宣言するか、名前を確かめる |
 | MAM-GRAPH-0216〜0219 | 予約（linux 拡張の警告。NodeArtifact） |
 
 ## MAM-POL — ポリシーの判定

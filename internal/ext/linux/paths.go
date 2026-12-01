@@ -49,7 +49,7 @@ var forbidden = []struct {
 	{"/var/run", "dir", "it is /run, a temporary file system that is empty after each boot", "a service's runtime files are its own (RuntimeDirectory= of its unit)"},
 	{"/var/lock", "dir", "it is /run/lock, a temporary file system", ""},
 	{"/boot", "dir", "the boot loader and kernels are the system's packages'", "install a kernel or boot loader as a package (NodePackage)"},
-	{"/usr/local/sbin/mamelet", "prefix", "it is mamelet itself", "mamelet is updated with NodeMamelet (Mamela.mamelet)"},
+	{"/usr/local/sbin/mamelet", "prefix", "it is mamelet itself", "mamelet is updated with NodeMamelet (m.mamelet on the node's machine)"},
 	{"/etc/mamelet", "dir", "it is mamelet's configuration and keys", "mamelet's configuration is written when its machine is made"},
 	{"/var/lib/mamelet", "dir", "it is mamelet's state", ""},
 	{"/etc/rancher/k3s", "dir", "it is k3s's configuration and join token, which the k3s extension writes", "declare k3s with K3s.server or K3s.agent"},

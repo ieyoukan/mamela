@@ -3,6 +3,7 @@
 - 状態: 採用（2026-11-21）。段 1〜3 を実装する。
 - 対象: Go の `mamela`（評価、`mamela pin`）、Mamela Pome と K3s Pome の API、mamelacd が Control Plane に渡す宣言のツリー。
 - 前提: Emela の依存管理は Pome のまま。Emela の言語仕様はこの設計では変えない（長い目で見た案は「Emela への提案」）。
+- 注: この文書の Emela の例は、Mamela Pome 0.5.0 より前の `Graph |>` の API で書いてある。今の書き方は [ADR 0017](../adr/0017-capabilities-in-declarations.md)。
 
 **長い YAML や unit は、拡張子のあるファイルのまま宣言の Pome に置き、宣言からは相対パスで指す。配布物の sha256 は、宣言には書かず、`mamela pin` が書く `mamela.sum` に置く。** どちらも Go が評価のときに Pome のツリーから読み、Graph を検証する前に埋める。Emela のコードを生成しないので、生成ファイルのコミット、生成忘れを見張る hook、宣言のリポジトリの Python は要らなくなる。
 

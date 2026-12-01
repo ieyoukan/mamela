@@ -369,7 +369,7 @@ func k3sWarnings(g *graph.Graph) []graph.Warning {
 		if !services[k.Node+"\x00k3s"] {
 			out = append(out, graph.Warning{Code: CodeNotStarted, Resource: r.ID(),
 				Message: fmt.Sprintf("k3s is declared on %s, but nothing declares its service: the binary is installed and k3s is not started or kept running (the plan says in sync)", k.Node),
-				Hint:    "declare the service of k3s on the node: Mamela.service(graph, node, \"k3s\", enabled: true, running: true)"})
+				Hint:    "declare the service of k3s on the node's machine: Mamela.running(m, \"k3s\") (the effect Mamela.Services)"})
 		}
 	}
 	return out

@@ -220,7 +220,7 @@ func validateServices(v *graph.Validator, r graph.Resource, field string, servic
 			v.Problem(r, graph.CodeInvalidValue, field, fmt.Sprintf("service %s is named twice", svc), "name each service once")
 		case CheckRestart(svc) != "":
 			v.Problem(r, graph.CodeInvalidValue, field, CheckRestart(svc),
-				"take mamelet out of "+strings.TrimPrefix(field, "spec.")+": mamelet is updated with NodeMamelet (Mamela.mamelet), and reads its configuration when it starts")
+				"take mamelet out of "+strings.TrimPrefix(field, "spec.")+": mamelet is updated with NodeMamelet (m.mamelet on the node's machine), and reads its configuration when it starts")
 		}
 		seen[unit] = true
 	}
