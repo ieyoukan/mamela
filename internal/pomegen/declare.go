@@ -155,7 +155,7 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 		args = append(args, p)
 		slices.Sort(effects[m])
 		params = append(params, fmt.Sprintf("%s: use %s", p, strings.Join(effects[m], " + ")))
-		opens = append(opens, fmt.Sprintf("%s.provider(p, |%s| ...)", strings.Split(m, ".")[0], p))
+		opens = append(opens, fmt.Sprintf("%s.provider(p, |%s| ...)", lastSegment(m), p))
 	}
 	fmt.Fprintf(&b, "## The resources imported from %s by `mamela import terraform`, declared as they are.\n", source)
 	b.WriteString("## It is yours now: edit it, and call it in the declaration with each provider's resources,\n")

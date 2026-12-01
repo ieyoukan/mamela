@@ -31,8 +31,7 @@ fn main() {
   Mamela.run(|nodes, providers| {
     with p = providers.Provider("proxmox") {         # main が provider を一つ選んで渡す
       Proxmox.site(p, site(), |px| {
-        ct = px.named_lxc("aduki", lxc())
-        with web = nodes.Machine(Proxmox.lxc_node(ct)) {   # そのノードだけ
+        with web = nodes.Machine(px.named_lxc("aduki", lxc())) {   # そのノードだけ
           web.package("nginx")
           nginx = Mamela.running(web, "nginx")
           nginx_site(web, nginx)                     # use Mamela.Files だけ受け取る

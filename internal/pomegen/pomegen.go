@@ -221,7 +221,7 @@ func (g *gen) header(o Options) {
 	g.p("## that provider only:\n")
 	g.p("##\n")
 	g.p("##     with p = providers.Provider(%q) {\n", g.m.Provider)
-	g.p("##       %s.provider(p, |r| { ... })\n", module)
+	g.p("##       %s.provider(p, |r| { ... })\n", lastSegment(module))
 	g.p("##     }\n")
 	g.p("##\n")
 	g.p("## Each kind has its own effect, whose comment says what Mamela does with it and what that needs; give\n")

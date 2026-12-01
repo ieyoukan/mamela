@@ -61,7 +61,7 @@ pub fn ref_name(r: Ref) -> String {
 }
 
 ## A machine mamelet runs on: a machine a provider makes (its Pome gives the node of what it declared,
-## such as `Proxmox.lxc_node(ct)`), or one that exists already. `nodes.Machine(node)` opens what a
+## such as `px.named_lxc("aduki", ct)`), or one that exists already. `nodes.Machine(node)` opens what a
 ## declaration may declare on it. A node that no declaration makes is refused when the graph is
 ## checked (MAM-GRAPH-0103), unless the Control Plane knows it.
 pub type Node(name: String)
