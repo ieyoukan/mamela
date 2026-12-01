@@ -27,7 +27,7 @@ const KeyFileSHA256 = "mamela:linux.file.sha256"
 var writeFileOp = operation{
 	op: OpWriteFile,
 	decision: policy.Decision{Verdict: policy.ApprovalRequired, Code: "MAM-POL-0220",
-		Message: "writes a file on the node as root, with exactly the content, mode and owner of this plan, and restarts the services it names",
+		Message: "writes a file on the node as root, with exactly the content, mode and owner of this plan, then runs its check (if any, putting it back if it fails), reloads the active services it names to reload and restarts the running ones it names to restart",
 		Hint:    "read the whole content in this plan: a file can change how the node runs (a unit, a cron job, a service's configuration)"},
 	grant: grantWrite,
 }
@@ -38,7 +38,7 @@ var fileManifest = spec.Kind{Kind: KindFile, Operations: []spec.Operation{{
 		Capability: CapWriteFile, Target: spec.Target{Type: node.TargetNode, Ref: "{node}"}, Object: "{path}", Always: true,
 		Conditions: append(node.GrantConditions(), spec.Condition{Key: KeyFileSHA256, Test: spec.Equals, Values: []string{"{sha256}"}}),
 		Note: "mamelet writes exactly the approved content (it checks the sha256), mode and owner, atomically and never through a symbolic link, " +
-			"creates missing directories (0755, root's), reloads systemd for a unit, then restarts the running services the file names",
+			"creates missing directories (0755, root's), reloads systemd for a unit, runs the file's check (putting the files back if it fails), then reloads the active services of reload and restarts the running services of restart",
 		Reasons: []string{"mamelet writes the file once"},
 	}},
 }}}

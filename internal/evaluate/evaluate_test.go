@@ -244,8 +244,11 @@ func TestEvaluateRejects(t *testing.T) {
 		{dir: "capability-by-name", code: CodeBuildFailed, detail: "E4301"},
 		{dir: "service-forged", code: CodeBuildFailed, detail: "E2105"},
 		{dir: "service-other-node", code: CodeProgramDefect, detail: "the service ssh of node a is named on node b"},
-		{dir: "extension-kind", code: CodeProgramDefect, detail: "the kind NodeUser is not one that main gave the extension"},
+		{dir: "extension-kind", code: CodeProgramDefect, detail: "the kind NodeK3sManifest is not one that main gave the extension"},
 		{dir: "compiler-crash", code: CodeBuildFailed, detail: "internal error in monomorphisation", hint: "give it to a function instead"},
+		{dir: "capability-nested-declare", code: CodeBuildFailed, detail: "E4301"},
+		{dir: "extension-node", code: CodeProgramDefect, detail: "declares only on its node"},
+		{dir: "extension-machine-kind", code: CodeProgramDefect, detail: "a kind a machine declares with its own effect"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dir, func(t *testing.T) {

@@ -21,7 +21,9 @@
 ## what waits for a person's approval and what it refuses are decided by the Control Plane's policy,
 ## approvals and guards, never by a declaration. What is no longer declared shows in the plan, not in
 ## the types. Evaluating a declaration still cannot touch the network, files, the clock or
-## randomness: only `run` writes, to standard output.
+## randomness. `run` writes the graph to standard output; anything else a declaration writes there (by
+## opening `SystemConsole` itself) makes the output more than one document, and Mamela refuses it
+## (MAM-GRAPH-0009).
 
 import Std.Console.{Console, SystemConsole}
 import Std.State.{State}
@@ -47,7 +49,7 @@ pub enum Network {
 
 ## A resource of a provider that a declaration declared: what another resource refers to (in its
 ## spec, and in what it needs first). Only `Provided` makes one, so a reference always names something
-## declared. A provider's Pome wraps it in a handle of its own for each kind (`Aws.AwsVpcRef`).
+## declared. A provider's Pome wraps it in a handle of its own for each kind (`Aws.Kinds.AwsVpcRef`).
 pub opaque type Ref(kind: String, name: String)
 
 ## The kind of the resource `r` refers to.
@@ -75,12 +77,15 @@ pub opaque type Service(node: String, name: String)
 ## (`with m = nodes.Machine(node) { ... }`) or an extension for a role Pome (`nodes.Extend`), and
 ## only as a named item. Keep it in `main`; give recipes and Pomes what it opens.
 pub effect AnyNode {
-  ## Opens what a declaration may declare on `node`: one effect for each built-in kind.
+  ## Opens what a declaration may declare on `node`: one effect for each built-in kind, `Packages`,
+  ## `Services`, `Files`, `Artifacts`, `Users`, `AptRepos`, `AptUpgrades` and `Mamelet`, whose
+  ## comments say what each does on the node and what it needs approved.
   handler Machine(
     node: Node,
   ): Packages + Services + Files + Artifacts + Users + AptRepos + AptUpgrades + Mamelet
 
-  ## Opens, for a role Pome (`K3s.machine`), the kinds named in `kinds` on `node` and no other.
+  ## Opens, for a role Pome (`K3s.machine`), the kinds named in `kinds` on `node` and no other: not a
+  ## kind that `Machine` declares, and only on `node` (the extension writes the node itself).
   handler Extend(node: Node, kinds: List[String]): Extension
 }
 
@@ -113,6 +118,18 @@ pub effect Extension {
   ## kinds it knows.
   fn on_node(kind: String, name: String, spec: List[(String, Dynamic)]) -> ()
 }
+
+## The kinds that `Machine` declares, each through its own effect: an extension declares none of them.
+const MACHINE_KINDS = [
+  "NodePackage",
+  "NodeService",
+  "NodeFile",
+  "NodeArtifact",
+  "NodeUser",
+  "NodeAptRepo",
+  "NodeAptUpgrades",
+  "NodeMamelet",
+]
 
 ## What the declaration's body has declared so far. Not public, so that no other module names it.
 type Collected(on_nodes: List[Dynamic], by_providers: List[Dynamic])
@@ -266,6 +283,16 @@ handler NodeSink: AnyNode {
     }
 
     fn on_node(kind, name, spec) {
+      if spec.any(|f: (String, Dynamic)| f match { (key, _) -> key == "node" }) {
+        panic(
+          "the extension on node #{self.node.name} declares #{kind} #{name} with a node of its own in its spec: an extension declares only on its node, which Mamela writes (take \"node\" out of the spec)",
+        )
+      }
+      if MACHINE_KINDS.any(|k: String| k == kind) {
+        panic(
+          "the extension on node #{self.node.name} declares #{kind}, a kind a machine declares with its own effect: declare it with nodes.Machine (m.package, m.file, m.user, ...), not an extension",
+        )
+      }
       if !self.kinds.any(|k: String| k == kind) {
         panic(
           "the kind #{kind} is not one that main gave the extension on node #{self.node.name} (#{List.join(self.kinds, ", ")})",
@@ -292,9 +319,11 @@ handler ProviderSink: AnyProvider {
 pub opaque type Graph(on_nodes: List[Dynamic], by_providers: List[Dynamic])
 
 ## Runs `body` with the two root capabilities, and returns what it declared (what `body` gives back is
-## dropped). Resources keep the order in which they were declared, which carries no meaning: Mamela
+## dropped). `body` uses no effect but the capabilities it is given (`uses {}`), so that nothing made
+## in one `declare` (a `Service`, a handle) reaches another through a State or a capability of the
+## caller: a declaration's values come only from its own body. Resources keep the order in which they were declared, which carries no meaning: Mamela
 ## orders the work by dependencies.
-pub fn declare[A](body: fn(use AnyNode, use AnyProvider) -> A) -> Graph {
+pub fn declare[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) -> Graph {
   (_, c) = State.run(Collected(on_nodes: [], by_providers: []), || {
     with nodes = NodeSink, providers = ProviderSink {
       body(nodes, providers)
@@ -305,8 +334,9 @@ pub fn declare[A](body: fn(use AnyNode, use AnyProvider) -> A) -> Graph {
 
 ## Runs `body` with the two root capabilities (`declare`), and writes what it declared as one line
 ## to standard output: what a declaration's `main` does (`fn main() { Mamela.run(|nodes, providers|
-## { ... }) }`). It writes standard output itself, so that nothing the body calls is given `Console`.
-pub fn run[A](body: fn(use AnyNode, use AnyProvider) -> A) {
+## { ... }) }`). It writes standard output itself, so that the declaration does not open `Console`
+## for what it calls (code that opens `SystemConsole` on its own makes Mamela refuse the output).
+pub fn run[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) {
   json = to_json(declare(body))
   with SystemConsole {
     console <- Console
@@ -326,7 +356,10 @@ pub fn to_json(graph: Graph) -> String {
 ## change set and waits for an approval, and the policy's `allowedAptOrigins` must allow every origin.
 ## A package's maintainer scripts run as root, and Debian starts the services a package installs.
 pub effect Packages {
-  ## Declares that the APT package `name` is installed.
+  ## Declares that the APT package `name` is installed: with an approval of the exact change set the
+  ## plan shows (simulated again just before), only from the origins the policy allows. Its maintainer
+  ## scripts run as root, and Debian starts the services it installs at once. A package that is no
+  ## longer declared stays installed: Mamela never removes a package.
   fn package(name: String) -> ()
 }
 
@@ -334,37 +367,48 @@ pub effect Packages {
 pub effect Services {
   ## Declares the service `name` (the unit's name, without ".service") enabled or not, and running
   ## or not, and gives it back to name in a file's `restart` or `reload`. Starting a stopped one is
-  ## automatic for the names of the policy's `autoStartServices`; everything else waits for an
-  ## approval.
+  ## automatic for the names of the policy's `autoStartServices` (then mamelet also starts it whenever
+  ## it finds it stopped, until the declaration changes); enabling, disabling, stopping and every other
+  ## start wait for an approval. A service that is no longer declared stays as it is.
   fn service(name: String, enabled: Bool, running: Bool) -> Service
 
   ## The service `name` of the node, to name in a file's `restart` or `reload`, without declaring it:
-  ## one that a package or another declaration makes.
+  ## one that a package or another declaration makes. Mamela declares nothing for it, and warns
+  ## (MAM-GRAPH-0204) that no declaration says it runs.
   fn unit(name: String) -> Service
 }
 
 ## Files of a node, written by mamelet (`NodeFile`). The plan shows the whole content and waits for an
-## approval; a file can name services of the node to reload or restart after it changes, and a check
-## to run before.
+## approval; a file can name a check to run once it is written and services of the node to reload or
+## restart after it changes. A file that root runs or reads (a systemd unit, /etc/cron.d) is as much
+## as root on the node.
 pub effect Files {
-  ## Declares the file `f`: exactly its content at its path. Changing it is a new approval. A file that
-  ## is no longer declared stays on the node as it is. Mamela never writes through a symbolic link,
-  ## and refuses the paths that are not files to write (the kernel's, mamelet's, k3s's, users and
-  ## sudoers, the APT sources and keys named `mamela-*`, `.ssh/authorized_keys`). Keep secrets out:
-  ## the content is in clear text in the plan and the Control Plane's database.
+  ## Declares the file `f`: exactly its content, mode and owners at its path, with an approval of the
+  ## whole content (changing it is a new approval). Once the files of an apply are written, its check
+  ## (if any) runs and puts them all back if it fails; then the active services of `f.reload` are
+  ## reloaded and the running ones of `f.restart` restarted. A file root runs or reads (a unit,
+  ## /etc/cron.d) is as much as root. Mamela never writes through a symbolic link, and refuses the
+  ## places whose effect an approver would not see in the file (the kernel's, mamelet's and k3s's,
+  ## users and sudoers, APT's and dpkg's sources, keys and configuration, `.ssh/authorized_keys`:
+  ## docs/graph-schema.md lists them). Keep secrets out: the content is in clear text in the plan and
+  ## the Control Plane's database. A file that is no longer declared stays on the node as it is.
   fn file(f: File) -> ()
 
-  ## Declares the file `f`, its content taken from the declaration Pome's file `f.source`; the rest
-  ## is as `file`.
+  ## Declares the file `f`, whose content is the declaration Pome's file `f.source`, read when the
+  ## declaration is evaluated; the plan, its approval, the check, reloads and restarts are those of
+  ## `file` with that content. A file root runs or reads is as much as root. A file that is no longer
+  ## declared stays on the node as it is.
   fn file_from(f: FileFrom) -> ()
 }
 
 ## Binaries of a node, downloaded over https and pinned by their sha256 (`NodeArtifact`).
 pub effect Artifacts {
-  ## Declares the artifact `a`. The plan shows the URL and the sha256 and waits for an approval;
-  ## mamelet installs nothing whose sha256 is another, and keeps a record of what it installed, so
-  ## that a file changed by hand is installed again (with a new approval). An artifact that is no
-  ## longer declared stays on the node as it is. The paths it may not be are a file's.
+  ## Declares the artifact `a`: a binary downloaded over https and installed only if its sha256 is
+  ## the declared one, with an approval of its URL and sha256 (its content is not shown: it is a
+  ## program the node may run as root). The running services of `a.restart` are restarted after it
+  ## changes. mamelet keeps a record of what it installed, so that a file changed by hand is installed
+  ## again (with a new approval). An artifact that is no longer declared stays on the node as it is.
+  ## The paths it may not be are a file's.
   fn artifact(a: Artifact) -> ()
 }
 
@@ -373,20 +417,21 @@ pub effect Artifacts {
 pub effect Users {
   ## Declares the user `u`. A user that does not exist is made, with an approval; a user that is not
   ## as declared is changed, with an approval, and the plan shows the SSH keys it adds and takes out,
-  ## by fingerprint. A user that is no longer declared stays on the node as it is: Mamela never
-  ## deletes a user, and never manages root.
+  ## by fingerprint. Its groups (`sudo`, `docker`) and keys are who can log in and what they can do.
+  ## A user that is no longer declared stays on the node as it is: Mamela never deletes a user, and
+  ## never manages root.
   fn user(u: User) -> ()
 }
 
 ## APT sources of a node and the keys it trusts for them (`NodeAptRepo`): where packages may come
 ## from. A package of a higher version from a source can replace one from another origin.
 pub effect AptRepos {
-  ## Declares the APT source `r`: mamelet downloads the key, keeps it only if its sha256 is
-  ## `r.key_sha256` (or the one `mamela.sum` has for `r.key_url`, when it is `""`), and writes it to
-  ## /etc/apt/keyrings/mamela-<name>.asc (.gpg for a binary key) and the source to
-  ## /etc/apt/sources.list.d/mamela-<name>.sources, then runs apt-get update. The plan shows the
-  ## whole file and waits for an approval; a package of the node waits for the source before it is
-  ## installed. A package of the source is installed only from an origin that the policy
+  ## Declares the APT source `r`, with an approval of the whole file: mamelet downloads the key, keeps
+  ## it only if its sha256 is `r.key_sha256` (or the one `mamela.sum` has for `r.key_url`, when it is
+  ## `""`), and writes it to /etc/apt/keyrings/mamela-<name>.asc (.gpg for a binary key) and the
+  ## source to /etc/apt/sources.list.d/mamela-<name>.sources, then runs apt-get update. A package of a
+  ## higher version from the source can replace one from another origin; a package of the node waits
+  ## for the source before it is installed, and is installed only from an origin that the policy
   ## (`allowedAptOrigins`) and the node's mamelet allow. A source that is no longer declared stays on
   ## the node.
   fn apt_repo(r: AptRepo) -> ()
@@ -396,8 +441,9 @@ pub effect AptRepos {
 ## restart services.
 pub effect AptUpgrades {
   ## Declares that the pending upgrades of the installed packages whose candidate version comes from
-  ## one of `origins` are applied, each time with an approval. An origin is written as apt shows it,
-  ## `<label>:<version>/<suite>`, or its beginning up to the ":" at least, as the policy's
+  ## one of `origins` are applied, each time with an approval of the exact change set; the packages'
+  ## maintainer scripts run as root and may restart their services. An origin is written as apt shows
+  ## it, `<label>:<version>/<suite>`, or its beginning up to the ":" at least, as the policy's
   ## `allowedAptOrigins` are: `"Debian-Security:"` is Debian's security archive
   ## (`Mamela.debian_security_upgrades`), `"Debian:"` its point releases and stable-updates,
   ## `"Ubuntu:24.04/noble-security"` Ubuntu's security pocket. The policy must allow each origin, and
@@ -405,7 +451,8 @@ pub effect AptUpgrades {
   ## package with its versions and origin and the change set's digest; approved, mamelet upgrades
   ## exactly that, only if a simulation just before gives the same change set. It never removes a
   ## package, never reboots (the plan says when the machine asks for a reboot), and reads the package
-  ## lists again itself when they are older than 12 hours. One a node.
+  ## lists again itself, without an approval, when they are older than 12 hours. One a node. No longer
+  ## declared, nothing more is upgraded, and nothing is undone.
   fn apt_upgrades(origins: List[String]) -> ()
 }
 
@@ -414,7 +461,8 @@ pub effect Mamelet {
   ## Declares the mamelet release the node runs, by the sha256 of its binary (the one the Control
   ## Plane serves: the site's `controlplane.mamelet_binary`). `version` is a label for people. A node
   ## that runs another mamelet is updated, with an approval, one node at a time; the node keeps its
-  ## previous binary and goes back to it if the new one does not report.
+  ## previous binary and goes back to it if the new one does not report. No longer declared, the node
+  ## keeps the release it runs.
   fn mamelet(version: String, sha256: String) -> ()
 }
 

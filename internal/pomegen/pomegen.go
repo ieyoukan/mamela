@@ -245,7 +245,7 @@ func (g *gen) capability() {
 		g.p("\n## %ss of the provider %q: what a recipe given `use %s` declares.\n", k, g.m.Provider, ki.effectName)
 		g.operationDocs(ki.kind)
 		g.p("pub effect %s {\n", ki.effectName)
-		g.p("  ## Declares the %s `r`, and gives back its handle, for what refers to it.\n", k)
+		g.doc("  ", wrap(fmt.Sprintf("Declares the %s `r`, and gives back its handle, for what refers to it. %s", k, opSummary(ki.kind)), 96))
 		g.p("  fn %s(r: %s) -> %s\n}\n", ki.fnName, ki.typeName, ki.handleName)
 	}
 	g.p("\nhandler Provider(p: use Mamela.Provided): %s {\n", strings.Join(effects, " + "))
@@ -260,6 +260,54 @@ func (g *gen) capability() {
 	g.p("## declares.\n")
 	g.p("pub fn provider[A](p: use Mamela.Provided, body: fn(use %s) -> A) -> A {\n", strings.Join(effects, " + "))
 	g.p("  with resources = Provider(p) {\n    body(resources)\n  }\n}\n")
+}
+
+// wrap breaks text into lines of at most width bytes, at spaces (a longer word stays whole).
+func wrap(text string, width int) string {
+	var lines []string
+	line := ""
+	for _, w := range strings.Fields(text) {
+		if line != "" && len(line)+1+len(w) > width {
+			lines = append(lines, line)
+			line = w
+			continue
+		}
+		if line != "" {
+			line += " "
+		}
+		line += w
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// opSummary is, for an operation's comment (what an editor shows over a call), what Mamela may do
+// with a resource of the kind: the operations it plans, and when it deletes one.
+func opSummary(k protocol.Kind) string {
+	var planned []string
+	removes := ""
+	for _, o := range k.Operations {
+		switch {
+		case o.Support != protocol.Supported:
+		case o.Removes:
+			removes = fmt.Sprintf(" It is deleted (`%s`) once the declaration no longer has it, if Mamela made it, with an approval on the Control Plane's host.", o.Op)
+		case o.Explicit || o.Adopts:
+		default:
+			planned = append(planned, "`"+string(o.Op)+"`")
+		}
+	}
+	s := ""
+	if len(planned) > 0 {
+		s = "Mamela may " + strings.Join(planned, ", ") + " it, each with an approval unless the policy allows its requests' effects on its own."
+	}
+	if removes != "" {
+		s += removes
+	} else {
+		s += " Removing it from the declaration keeps it."
+	}
+	return strings.TrimSpace(s)
 }
 
 // operationDocs says, for an effect's comment, what Mamela does with a kind's resources and what
@@ -279,7 +327,7 @@ func (g *gen) operationDocs(k protocol.Kind) {
 			for _, n := range op.Needs {
 				needs = append(needs, n.Capability+" on "+n.Target.Type+" "+n.Target.Ref)
 			}
-			what := "planned"
+			what := "planned, with an approval unless every request it sends is of an effect the policy's `autoProviderEffects` allows"
 			switch {
 			case op.Removes:
 				what = "planned once the declaration no longer has a resource Mamela made for it, approved on the Control Plane's host"
@@ -295,12 +343,15 @@ func (g *gen) operationDocs(k protocol.Kind) {
 			lines = append(lines, line)
 		}
 	}
+	if !slices.ContainsFunc(k.Operations, func(o protocol.Operation) bool { return o.Removes && o.Support == protocol.Supported }) {
+		lines = append(lines, "Removing one from the declaration keeps it: no operation deletes it")
+	}
 	if len(lines) == 0 {
 		return
 	}
 	g.p("##\n")
 	for _, l := range lines {
-		g.doc("", "- "+l)
+		g.doc("", strings.ReplaceAll(wrap("- "+l, 98), "\n", "\n  "))
 	}
 }
 

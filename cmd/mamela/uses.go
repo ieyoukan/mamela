@@ -19,6 +19,12 @@ import (
 // writeRequirements prints requirements grouped by resource and operation, and within one
 // operation by provider and target. It returns whether any is used only in some cases ("?").
 func writeRequirements(w io.Writer, indent string, reqs []spec.Requirement) bool {
+	return writeRequirementsWhen(w, indent, reqs, nil)
+}
+
+// writeRequirementsWhen is writeRequirements, with a line under each operation for which when says
+// something (when it happens: "only by mamela act ...").
+func writeRequirementsWhen(w io.Writer, indent string, reqs []spec.Requirement, when func(resource string, op policy.Op) string) bool {
 	maybe := false
 	type group struct {
 		resource, op string
@@ -49,8 +55,46 @@ func writeRequirements(w io.Writer, indent string, reqs []spec.Requirement) bool
 		if writeOp(w, in, label, g.reqs) {
 			maybe = true
 		}
+		if when != nil && g.op != "" {
+			if s := when(g.resource, policy.Op(g.op)); s != "" {
+				fmt.Fprintf(w, "%s%s%s\n", in, strings.Repeat(" ", 17+9), s)
+			}
+		}
 	}
 	return maybe
+}
+
+// operationWhen says, for an operation of a resource of g, when Mamela does it, if not when it is
+// planned: an explicit operation only by `mamela act`, a removing one only once the declaration no
+// longer has the resource. What a plan may do and what only a person asks for read differently.
+func operationWhen(ps spec.Providers, g *graph.Graph) func(resource string, op policy.Op) string {
+	kinds := map[string]graph.Kind{}
+	for _, r := range g.Resources {
+		kinds[r.ID()] = r.Kind
+	}
+	return func(resource string, op policy.Op) string {
+		kind, ok := kinds[resource]
+		if !ok {
+			return ""
+		}
+		m, ok := ps.For(kind)
+		if !ok {
+			return ""
+		}
+		o, ok := m.Operation(kind, op)
+		if !ok || o.Support != spec.Supported {
+			return ""
+		}
+		switch {
+		case o.Removes:
+			return "only once the declaration no longer has it and Mamela made it; approved on the Control Plane's host (ADR 0013)"
+		case o.Adopts:
+			return "never planned: only `mamela act --confirm` adopts it"
+		case o.Explicit:
+			return "never planned: only `mamela act --confirm`"
+		}
+		return ""
+	}
 }
 
 // writeOp prints one operation's requirements: "op  provider  caps on target".
@@ -168,7 +212,7 @@ func renderPlanUses(w io.Writer, site *sitedef.Site, p *plan.Plan, g *graph.Grap
 func renderMayNeed(w io.Writer, site *sitedef.Site, ps spec.Providers, g *graph.Graph) {
 	fmt.Fprintln(w, "\nMay need when applied (every operation each resource can lead to; `mamela plan` says what a plan uses):")
 	reqs := append(ps.Observation(site), ps.Analyze(g, site)...)
-	if writeRequirements(w, "  ", reqs) {
+	if writeRequirementsWhen(w, "  ", reqs, operationWhen(ps, g)) {
 		fmt.Fprintln(w, "  ? used only in some cases")
 	}
 }

@@ -62,7 +62,7 @@ func TestGenerate(t *testing.T) {
 		"pub type CloudVm(", "  size: CloudVmSize,",
 		"  cpus: Option[Int],", "  tags: List[String],", "  type_: Option[String],",
 		"pub fn declare_cloud_vm(p: use Mamela.Provided, r: CloudVm) -> CloudVmRef {",
-		"pub effect CloudVms {\n  ## Declares the CloudVM `r`, and gives back its handle, for what refers to it.\n  fn cloud_vm(r: CloudVm) -> CloudVmRef\n}",
+		"pub effect CloudVms {\n  ## Declares the CloudVM `r`, and gives back its handle, for what refers to it.", "  fn cloud_vm(r: CloudVm) -> CloudVmRef\n}",
 		"pub opaque type CloudVmRef(ref: Ref)",
 		"handler Provider(p: use Mamela.Provided): CloudNetworks + CloudSecurityGroups + CloudVms {",
 		"pub fn provider[A](p: use Mamela.Provided, body: fn(use CloudNetworks + CloudSecurityGroups + CloudVms) -> A) -> A {",

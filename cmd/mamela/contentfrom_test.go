@@ -228,3 +228,17 @@ func TestEvalSaysWhatAFileRestartsAndWarns(t *testing.T) {
 		}
 	}
 }
+
+// A misspelt provider is refused by eval, offline, saying the names the Pomes provide: not only by
+// the plan, once it runs the providers.
+func TestEvalRefusesAProviderNoPomeProvides(t *testing.T) {
+	tools := toolchainDir(t)
+	main := strings.Replace(homelabWith(`m.package("nginx")`), `providers.Provider("ec2-example")`, `providers.Provider("ec2-exampel")`, 1)
+	repo := declarationRepo(t, main, map[string]string{})
+	code, stdout, stderr := runCLI("eval", "--toolchain", tools, filepath.Join(repo, "infra"))
+	for _, want := range []string{"MAM-GRAPH-0111", `providers.Provider("ec2-exampel")`, "ec2-example"} {
+		if code != 1 || !strings.Contains(stderr, want) {
+			t.Fatalf("no %q: code=%d\n%s\n%s", want, code, stdout, stderr)
+		}
+	}
+}

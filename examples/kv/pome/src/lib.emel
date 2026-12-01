@@ -24,12 +24,19 @@ pub const PROVIDER = "kv-example"
 
 ## KVItems of the provider "kv-example": what a recipe given `use KvItems` declares.
 ##
-## - `create-item`: planned; needs kv:Write on kv-namespace items
-## - `update-item`: planned; needs kv:Write on kv-namespace items
-## - `delete-item`: planned once the declaration no longer has a resource Mamela made for it, approved on the Control Plane's host; needs kv:Write on kv-namespace items
-## - `adopt-item`: explicit (`mamela act`): adopts an object Mamela did not make; needs kv:Write on kv-namespace items
+## - `create-item`: planned, with an approval unless every request it sends is of an effect the
+## policy's `autoProviderEffects` allows; needs kv:Write on kv-namespace items
+## - `update-item`: planned, with an approval unless every request it sends is of an effect the
+## policy's `autoProviderEffects` allows; needs kv:Write on kv-namespace items
+## - `delete-item`: planned once the declaration no longer has a resource Mamela made for it,
+## approved on the Control Plane's host; needs kv:Write on kv-namespace items
+## - `adopt-item`: explicit (`mamela act`): adopts an object Mamela did not make; needs kv:Write on
+## kv-namespace items
 pub effect KvItems {
-  ## Declares the KVItem `r`, and gives back its handle, for what refers to it.
+  ## Declares the KVItem `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create-item`, `update-item` it, each with an approval unless the policy allows its requests'
+  ## effects on its own. It is deleted (`delete-item`) once the declaration no longer has it, if
+  ## Mamela made it, with an approval on the Control Plane's host.
   fn kv_item(r: KvItem) -> KvItemRef
 }
 

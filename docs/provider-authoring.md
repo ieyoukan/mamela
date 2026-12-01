@@ -245,7 +245,7 @@ VM のようなマシンを作るプロバイダーには、大きなファイ�
 - **大きさの上限:** マシンの vCPU・メモリ・ディスクのように大きさを決めるパラメータは、カタログの `measures` に書く。host は、site の予算（`[budget]`）を plan と apply の両方で確かめる（MAM-SITE-0305）。
 - **ノード:** kind に `node: true` を書くと、そのリソースは mamelet が載るマシンになる。
   - 観測では、存在するリソースについて `node`（`id`、`running`、`uptimeSeconds`）を返す。
-  - 宣言では、マシンの `Mamela.Node` に `with m = nodes.Machine(node) { m.package("nginx") }` のように capability を開き（`examples/homelab`）、パッケージやサービスや k3s をその上に書ける。プロバイダーの Pome は、宣言したマシンの `Mamela.Node` を返す（例の EC2 の Pome は、宣言の操作 `ec2.launch(...)` がそれを返す。生成した Pome では、ノードの種類の `<kind>_node(h)`）。
+  - 宣言では、マシンの `Mamela.Node` に `with m = nodes.Machine(node) { m.package("nginx") }` のように capability を開き（`examples/homelab`）、パッケージやサービスや k3s をその上に書ける。プロバイダーの Pome は、宣言したマシンの `Mamela.Node` を返す（例の EC2 の Pome は、宣言の操作 `ec2.launch(...)` がそれを返す。生成した Pome では、ノードの種類の `<kind>_node(h)`）。これは Pome の約束で、型は強制しない（`Mamela.Node` は誰でも作れる）。どのノードに何をするかは plan に出る。
   - Mamela は、観測した `id` で revision と登録トークンを出す。
   - マシンの `spec` に `("network", Mamela.network_spec(network))` を書くと、Mamela がその形と、固定アドレスの重複を確かめる（[graph-schema.md](graph-schema.md)）。
   - seed のネットワークは、site の規則（`network.dhcp`、`static_first`–`static_last`）で確かめる（MAM-SITE-0304）。
@@ -514,12 +514,10 @@ mamela import terraform --state /tmp/state.json <pome-dir>      # --dry-run で�
    fn main() {
      Mamela.run(|nodes, providers| {
        with p = providers.Provider("cloud") {
-         Cloud.provider(p, |cloud| {
-           old = Imported.imported(cloud)
-           with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
-             m.package("nginx")
-           }
-         })
+         old = Imported.imported(p)
+         with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
+           m.package("nginx")
+         }
        }
      })
    }

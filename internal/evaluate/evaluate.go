@@ -414,7 +414,9 @@ func (e *Evaluator) run(ctx context.Context, wasmPath string) ([]byte, string, e
 			Hint:    "look for data that grows without bound", Detail: errText}
 	case exitCode == 101:
 		return nil, errText, &Error{Code: CodeProgramDefect, Stage: StageRun,
-			Message: "the program stopped with a defect (a bug such as division by zero)", Detail: errText}
+			Message: "the program stopped with a defect (a bug such as division by zero, or a declaration Mamela's Pome refuses while it runs)",
+			Hint:    "the defect's line below says what went wrong; for one of Mamela's Pome, it says how to declare it instead",
+			Detail:  errText}
 	case exitCode == 1 && hasLinePrefix(errText, "error: "):
 		return nil, errText, &Error{Code: CodeProgramError, Stage: StageRun,
 			Message: "the program ended with an error", Detail: errText}

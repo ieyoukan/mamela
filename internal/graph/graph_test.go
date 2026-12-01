@@ -844,7 +844,7 @@ func TestHintsFitTheProblem(t *testing.T) {
 	}
 	sha := strings.Repeat("ab", 32)
 	_, err := Decode([]byte(`{"schema":"mamela-graph/v2","resources":[` + machine("a", dhcp) + `,{"kind":"NodeK3s","name":"a/k3s","spec":{"node":"a","role":"agent","server":"x","sha256":"` + sha + `","version":"v1.37.2+k3s1"}}]}`))
-	if err == nil || strings.Contains(err.Error(), "k3s_server") || !strings.Contains(err.Error(), "K3s.server") {
+	if err == nil || strings.Contains(err.Error(), "k3s_server") || !strings.Contains(err.Error(), "k3s.server(...) in K3s.machine") {
 		t.Errorf("an agent of no server: %v", err)
 	}
 }

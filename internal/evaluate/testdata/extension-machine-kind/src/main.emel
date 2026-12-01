@@ -1,0 +1,17 @@
+# main gives an extension NodeFile, a kind a machine declares with its own effect (and its services
+# by handle): a defect, so that a role's Pome cannot write files around the machine's types.
+import Mamela
+import Mamela.{Node}
+import Dynamic.{Text}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with ext = nodes.Extend(Node(name: "k3s-1"), ["NodeFile"]) {
+      ext.on_node(
+        "NodeFile",
+        "k3s-1/file/etc/motd",
+        [("path", Text("/etc/motd")), ("content", Text("hi\n"))],
+      )
+    }
+  })
+}

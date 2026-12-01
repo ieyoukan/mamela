@@ -18,7 +18,9 @@ import (
 
 	"github.com/ieyoukan/mamela/internal/evaluate"
 	"github.com/ieyoukan/mamela/internal/graph"
+	"github.com/ieyoukan/mamela/internal/provider/spec"
 	sitedef "github.com/ieyoukan/mamela/internal/site"
+	"github.com/ieyoukan/mamela/provider/protocol"
 
 	// The node extensions Mamela is built with (docs/design/node-extensions.md).
 	_ "github.com/ieyoukan/mamela/internal/ext/k3s"
@@ -167,6 +169,9 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stderr, err)
 	}
+	if err := checkProviderNames(ps, res.Graph); err != nil {
+		return report(stderr, err)
+	}
 	renderMayNeed(stdout, site, ps, res.Graph)
 	if s := strings.TrimSpace(res.Stderr); s != "" {
 		fmt.Fprintf(stderr, "diagnostics from the declaration:\n%s\n", indent(s, "  "))
@@ -304,4 +309,51 @@ func choose(b bool, yes, no string) string {
 		return yes
 	}
 	return no
+}
+
+// checkProviderNames refuses, before a plan, a resource whose provider none of the declaration's
+// Pomes provides (a misspelt `providers.Provider("...")`), or whose kind is not that provider's (a
+// provider opened for another provider's Pome). The plan refuses them too, once it runs the
+// providers; this says it while the declaration is written, offline.
+func checkProviderNames(ps spec.Providers, g *graph.Graph) error {
+	var names []string
+	for _, m := range ps {
+		if m.API != "" || len(m.APIs) > 0 || slices.ContainsFunc(m.Kinds, func(k protocol.Kind) bool { return len(k.Spec) > 0 }) {
+			names = append(names, m.Provider)
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	var problems []graph.Problem
+	for _, r := range g.Sorted() {
+		if r.Provided == nil {
+			continue
+		}
+		i := slices.IndexFunc(ps, func(m spec.Manifest) bool { return m.Provider == r.Provided.Provider })
+		if i < 0 {
+			problems = append(problems, graph.Problem{Code: graph.CodeUnknownProvider, Path: r.ID(),
+				Message: fmt.Sprintf("it is declared through providers.Provider(%q), which none of the declaration's Pomes provides", r.Provided.Provider),
+				Hint:    fmt.Sprintf("open the provider by the name its Pome's manifest gives (%s), or add the provider's Pome to Pome.toml", strings.Join(names, ", "))})
+			continue
+		}
+		if !slices.ContainsFunc(ps[i].Kinds, func(k protocol.Kind) bool { return k.Kind == r.Kind }) {
+			owner := ""
+			for _, m := range ps {
+				if slices.ContainsFunc(m.Kinds, func(k protocol.Kind) bool { return k.Kind == r.Kind }) {
+					owner = m.Provider
+				}
+			}
+			hint := "give each provider's Pome the provider opened for it"
+			if owner != "" {
+				hint = fmt.Sprintf("%s is a kind of provider %s: open providers.Provider(%q) for the Pome that declares it", r.Kind, owner, owner)
+			}
+			problems = append(problems, graph.Problem{Code: graph.CodeUnknownProvider, Path: r.ID(),
+				Message: fmt.Sprintf("it is declared through providers.Provider(%q), whose provider has no kind %s", r.Provided.Provider, r.Kind),
+				Hint:    hint})
+		}
+	}
+	if len(problems) > 0 {
+		return &graph.Error{Problems: problems}
+	}
+	return nil
 }

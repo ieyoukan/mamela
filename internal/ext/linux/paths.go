@@ -52,9 +52,9 @@ var forbidden = []struct {
 	{"/usr/local/sbin/mamelet", "prefix", "it is mamelet itself", "mamelet is updated with NodeMamelet (m.mamelet on the node's machine)"},
 	{"/etc/mamelet", "dir", "it is mamelet's configuration and keys", "mamelet's configuration is written when its machine is made"},
 	{"/var/lib/mamelet", "dir", "it is mamelet's state", ""},
-	{"/etc/rancher/k3s", "dir", "it is k3s's configuration and join token, which the k3s extension writes", "declare k3s with K3s.server or K3s.agent"},
-	{"/var/lib/rancher/k3s", "dir", "it is k3s's data and its manifests", "a manifest of k3s is K3s.manifest"},
-	{"/usr/local/bin/k3s", "file", "it is the k3s binary, which the k3s extension installs", "declare k3s with K3s.server or K3s.agent"},
+	{"/etc/rancher/k3s", "dir", "it is k3s's configuration and join token, which the k3s extension writes", "declare k3s on the node in main: K3s.machine(ext, |k3s| k3s.server(...)) or k3s.agent(...), with ext = nodes.Extend(node, [\"NodeK3s\", \"NodeK3sManifest\"])"},
+	{"/var/lib/rancher/k3s", "dir", "it is k3s's data and its manifests", "a manifest of k3s is k3s.manifest(...) of K3s.machine on the server's node"},
+	{"/usr/local/bin/k3s", "file", "it is the k3s binary, which the k3s extension installs", "declare k3s on the node in main: K3s.machine(ext, |k3s| k3s.server(...)) or k3s.agent(...), with ext = nodes.Extend(node, [\"NodeK3s\", \"NodeK3sManifest\"])"},
 	{"/etc/passwd", "file", "users and groups are not files to write", "declare users with NodeUser (the linux extension)"},
 	{"/etc/passwd-", "file", "users and groups are not files to write", "declare users with NodeUser (the linux extension)"},
 	{"/etc/shadow", "file", "users and groups are not files to write", "declare users with NodeUser (the linux extension)"},
@@ -260,7 +260,7 @@ func libraryProblem(p string) string {
 // change what it runs as.
 var selfUnits = []struct{ unit, why, hint string }{
 	{"mamelet.service", "it is mamelet's own unit (its drop-ins and the links that enable it too)", "mamelet's unit is written when its machine is made"},
-	{"k3s.service", "it is the k3s unit (its drop-ins and links too), which the k3s extension writes", "declare k3s with K3s.server or K3s.agent"},
+	{"k3s.service", "it is the k3s unit (its drop-ins and links too), which the k3s extension writes", "declare k3s on the node in main: K3s.machine(ext, |k3s| k3s.server(...)) or k3s.agent(...), with ext = nodes.Extend(node, [\"NodeK3s\", \"NodeK3sManifest\"])"},
 }
 
 // programs are the programs mamelet runs (mamelet.Programs: the core's and every extension's), with

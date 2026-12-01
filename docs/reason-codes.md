@@ -85,6 +85,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-GRAPH-0108 | `after` の依存が循環している（自分自身を待つものも含む。ADR 0007）。循環に入るリソースごとに、そのリソースから一周する経路（`Thing a -> Thing b -> Thing a`）を示して報告する。経路の中の依存を 1 つ外す |
 | MAM-GRAPH-0109 | 文字列が、見たとおりのものとして表示されない文字を含む。C0・DEL・C1 の制御文字（k3s の manifest の内容と provider の `spec` の文字列は、改行 `\n` とタブ `\t` だけ許す。復帰 `\r`、ESC、ベルを含む）、bidi 制御（U+202A–202E、U+2066–2069、U+200E/F、U+061C）、ゼロ幅文字（U+200B–200D、U+2060、U+FEFF）、U+2028/2029、タグ文字、UTF-8 でないバイト。plan の表示を偽装できるので（k3s は manifest を cluster-admin で適用する）、何がどこ（行・列、`spec` では JSON pointer）にあるかを示して拒否する。manifest は LF の改行で書き、YAML に必要な文字はエスケープ（`"\u202e"`）で書く |
 | MAM-GRAPH-0110 | 同じものへの宣言が矛盾している。同じ node の同じ unit（`nginx` と `nginx.service` は同じ）を、`enabled`・`running` を変えて 2 回宣言した。k3s を宣言した（`NodeK3s`）node で、k3s の service を `running=false` にした。同じ node の 2 つの `NodeAptRepo` が、同じ URI と suite を持つ（apt は 1 つのソースに 2 つの鍵を認めない）。同じ node で、`NodeFile`・`NodeArtifact` の path が宣言した `NodeUser` の home の中にある（home はそのユーザーのもので、root が置いたものを置き換えられる）、home がほかのユーザーの home の中（外）にある、home がファイルの path かその下にある。宣言を 1 つにするか、同じにする（home の中のものは、`/etc/<app>` や `/srv/<app>` など home の外に置く） |
+| MAM-GRAPH-0111 | provider の資源を、宣言の Pome のどれも提供しない provider の名前で宣言した（`providers.Provider("...")` の綴りの誤り）、またはその provider の種類でない種類を宣言した（別の provider の Pome に開いた provider を渡した）。`mamela eval` と `mamela check` が、plan の前にネットワークなしで断る。Pome の manifest の名前で `providers.Provider` を開き、各 provider の Pome には、その provider のために開いたものを渡す |
 
 ## MAM-GRAPH — 警告（拒否ではない）
 

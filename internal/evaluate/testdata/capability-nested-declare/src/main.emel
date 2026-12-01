@@ -1,0 +1,23 @@
+# A recipe given only files opens a declaration of its own, to get a service of the node it may not
+# name, and restarts it through the machine it was given. The body of a declaration uses nothing but
+# its own capabilities (`uses {}`), so it cannot reach the recipe's machine: the compiler stops it.
+import Mamela
+import Mamela.{Node}
+
+fn site(m: use Mamela.Files) {
+  Mamela.declare(|nodes, _providers| {
+    with x = nodes.Machine(Node(name: "web")) {
+      ssh = x.unit("ssh")
+      m.file(Mamela.File(restart: [ssh], ..Mamela.file_of("/etc/motd", "hello\n")))
+    }
+  })
+  ()
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with web = nodes.Machine(Node(name: "web")) {
+      site(web)
+    }
+  })
+}

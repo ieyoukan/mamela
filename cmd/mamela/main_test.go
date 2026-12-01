@@ -308,3 +308,24 @@ func TestCheckJSON(t *testing.T) {
 		t.Errorf("invalid graph: code=%d %+v %v", code, out.Diagnostics, err)
 	}
 }
+
+// What a plan may do and what only a person asks for read differently in eval: a removing operation
+// says when it happens, an explicit one that only `mamela act` does it.
+func TestEvalSaysWhenAnOperationHappens(t *testing.T) {
+	dir := toolchainDir(t)
+	code, stdout, stderr := runCLI("eval", "--toolchain", dir, filepath.Join("..", "..", "examples", "kv-demo"))
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	for _, want := range []string{
+		"delete-item      kv-example kv:Write web on kv-namespace <items>\n                              only once the declaration no longer has it and Mamela made it; approved on the Control Plane's host (ADR 0013)",
+		"adopt-item       kv-example kv:Write web on kv-namespace <items>\n                              never planned: only `mamela act --confirm` adopts it",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("eval lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "create-item      kv-example kv:Write web on kv-namespace <items>\n                              never") {
+		t.Errorf("a planned operation is said to be explicit:\n%s", stdout)
+	}
+}

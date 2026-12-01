@@ -30,12 +30,12 @@ func TestDeclarations(t *testing.T) {
 	}
 	for _, want := range []string{
 		"import Cloud.{CloudNetwork, CloudNetworkRef, CloudSecurityGroup, CloudSecurityGroupRef, CloudVm, CloudVmRef, Large2x, Rule, Tcp, Udp}",
-		`  cloud_network_main = cloud.cloud_network(CloudNetwork(name: "main", cidr: "10.0.0.0/16"))`,
+		`    cloud_network_main = cloud_kinds.cloud_network(CloudNetwork(name: "main", cidr: "10.0.0.0/16"))`,
 		`rules: [Rule(port: 443, protocol: Tcp, from_network: Some(cloud_network_main)), Rule(port: 53, protocol: Udp, from_network: None)]`,
 		`groups: [cloud_security_group_web], size: Large2x, cpus: Some(2), public: True, tags: ["a \"b\" \#{c}"], type_: None))`,
-		"pub fn imported(cloud: use Cloud.CloudNetworks + Cloud.CloudSecurityGroups + Cloud.CloudVms) -> Imported {",
+		"pub fn imported(cloud: use Mamela.Provided) -> Imported {\n  Cloud.provider(cloud, |cloud_kinds| {",
 		"pub type Imported(\n  cloud_network_main: CloudNetworkRef,\n  cloud_security_group_web: CloudSecurityGroupRef,\n  cloud_vm_app: CloudVmRef,\n)",
-		"`Cloud.provider(p, |cloud| ...)`",
+		"`with cloud = providers.Provider(\"cloud\") { old = Imported.imported(cloud) }`",
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("no %q in:\n%s", want, src)
@@ -124,12 +124,10 @@ import Imported
 fn main() {
   Mamela.run(|nodes, providers| {
     with p = providers.Provider("cloud") {
-      Cloud.provider(p, |cloud| {
-        old = Imported.imported(cloud)
-        with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
-          m.package("nginx")
-        }
-      })
+      old = Imported.imported(p)
+      with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
+        m.package("nginx")
+      }
     }
   })
 }
@@ -147,5 +145,24 @@ fn main() {
 		"EMELA_POME_CACHE=" + filepath.Join(root, ".tools/pomes")}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the imported declarations do not compile: %v\n%s\n%s", err, out, numbered(imported))
+	}
+}
+
+// Two providers whose generated modules have the same name cannot be imported into one file (Emela
+// has no import alias): the refusal says how to import each into a file of its own.
+func TestDeclarationsOfTwoModulesOfOneName(t *testing.T) {
+	other := rich()
+	other.Provider = "other"
+	im := []Imports{
+		{Manifest: rich(), Module: "Cloud.Kinds", Resources: []protocol.Imported{imported("x.a", "CloudNetwork", "a", `{"cidr":"x"}`)}},
+		{Manifest: other, Module: "Other.Kinds", Resources: []protocol.Imported{imported("y.b", "CloudNetwork", "b", `{"cidr":"y"}`)}},
+	}
+	_, err := Declarations(im, DeclareOptions{})
+	if err == nil || !strings.Contains(err.Error(), "--provider other --out src/imported_other.emel") || !strings.Contains(err.Error(), "the same for cloud") {
+		t.Fatalf("two modules called Kinds: %v", err)
+	}
+	src, err := Declarations(im[:1], DeclareOptions{Module: "ImportedCloud"})
+	if err != nil || !strings.Contains(string(src), "old = ImportedCloud.imported(cloud)") {
+		t.Fatalf("a file of its own: %v\n%s", err, src)
 	}
 }

@@ -74,6 +74,9 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err == nil {
 		ps, err = declaredProviders(ctx, site, fs.Arg(0), t)
 	}
+	if err == nil {
+		err = checkProviderNames(ps, res.Graph)
+	}
 	for _, m := range ps {
 		out.Providers = append(out.Providers, ProviderRef{m.Provider, m.Version})
 	}

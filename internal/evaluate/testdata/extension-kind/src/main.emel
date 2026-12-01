@@ -1,5 +1,5 @@
-# main gives a role's extension only NodeK3s on the node; declaring another kind through it is a
-# defect.
+# main gives a role's extension only NodeK3s on the node; declaring another kind through it (a
+# manifest, which k3s applies as cluster-admin) is a defect.
 import Mamela
 import Mamela.{Node}
 import Dynamic.{Text}
@@ -7,7 +7,11 @@ import Dynamic.{Text}
 fn main() {
   Mamela.run(|nodes, _providers| {
     with ext = nodes.Extend(Node(name: "k3s-1"), ["NodeK3s"]) {
-      ext.on_node("NodeUser", "k3s-1/user/helper", [("name", Text("helper"))])
+      ext.on_node(
+        "NodeK3sManifest",
+        "k3s-1/manifest/x",
+        [("name", Text("x")), ("content", Text("kind: Namespace\n"))],
+      )
     }
   })
 }

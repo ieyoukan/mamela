@@ -174,7 +174,15 @@ func init() {
 			},
 			Describe: func(spec any) string {
 				k := spec.(*Spec)
-				return fmt.Sprintf("k3s %s (sha256 %s…) on %s", k.Version, k.SHA256[:12], k.Node)
+				role := "server"
+				if k.Role == RoleAgent {
+					role = "agent of the server on " + k.Server
+				}
+				sum := "sha256 from mamela.sum"
+				if k.SHA256 != "" {
+					sum = "sha256 " + k.SHA256[:min(12, len(k.SHA256))] + "…"
+				}
+				return fmt.Sprintf("k3s %s %s (%s) on %s; installed, started by its NodeService", role, k.Version, sum, k.Node)
 			},
 		}, {
 			Kind: KindManifest, Order: 4,
@@ -279,7 +287,7 @@ func validateK3s(v *graph.Validator, r graph.Resource) {
 		v.Problem(r, graph.CodeInvalidValue, "spec.server", "a k3s server has no server", "")
 	case s.Role == RoleAgent && !v.Memo("k3s.servers", func() any { return k3sServers(v.Graph()) }).(map[string]bool)[s.Server]:
 		v.Problem(r, graph.CodeDanglingNode, "spec.server", fmt.Sprintf("%q is not a node declared as a k3s server in this graph", s.Server),
-			"declare the server with K3s.server on that node")
+			"declare the server on that node: k3s.server(...) in K3s.machine(ext, ...), ext opened with nodes.Extend on it")
 	case s.Role == RoleAgent && s.Server == s.Node:
 		v.Problem(r, graph.CodeInvalidValue, "spec.server", "a node cannot be an agent of itself", "")
 	case s.Role != RoleServer && s.Role != RoleAgent:
@@ -292,7 +300,7 @@ func validateK3sManifest(v *graph.Validator, r graph.Resource) {
 	v.NodeRef(r, s.Node)
 	if !v.Memo("k3s.servers", func() any { return k3sServers(v.Graph()) }).(map[string]bool)[s.Node] {
 		v.Problem(r, graph.CodeDanglingNode, "spec.node", fmt.Sprintf("%q is not a node declared as a k3s server in this graph", s.Node),
-			"k3s applies manifests on a server: declare the server with K3s.server on that node")
+			"k3s applies manifests on a server: declare the server on that node (k3s.server(...) in K3s.machine), or the manifest on the server's node")
 	}
 	if !names.Manifest(s.Name) {
 		v.Problem(r, graph.CodeInvalidValue, "spec.name", fmt.Sprintf("%q is not a valid manifest name", s.Name),

@@ -188,7 +188,7 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 
 ノードの上の 1 つのファイル。宣言したとおりの内容・mode・所有者にする（linux 拡張、ADR 0016）。宣言は、`with m = nodes.Machine(node)` の `m.file(Mamela.file_of(path, content))`（effect `Mamela.Files`。mode 0644、root の所有、再起動なし）、または `m.file(Mamela.File(mode: "0640", owner: "www-data", restart: [nginx], ..Mamela.file_of(path, content)))`。検査と reload は `m.file(Mamela.File(check: Some(Mamela.Nginx), reload: [nginx], ..Mamela.file_of(path, content)))`（`FileFrom` も同じ）。内容を宣言の Pome の中のファイルから取るときは `m.file_from(Mamela.file_from_of(path, source))`、または `m.file_from(Mamela.FileFrom(mode: "0640", ..Mamela.file_from_of(path, source)))`。systemd のサービスは `Mamela.systemd_service(m, name, unit)`（`m` は `use Mamela.Files + Mamela.Services`。`/etc/systemd/system/<name>.service` に unit を置き、書いたら再起動の対象にし、有効にして動かす〔`Mamela.running`〕。そのサービスの `Mamela.Service` を返す）と、unit をファイルから取る `Mamela.systemd_service_from(m, name, source)`。
 
-- **再起動するサービスは handle で指す:** `restart`・`reload` は `List[Mamela.Service]` である。`Mamela.Service` は opaque な型で、作れるのは `Services` の `m.service`・`m.unit` と `Mamela.running` だけである（上の nginx は `nginx = Mamela.running(m, "nginx")`）。`use Mamela.Files` だけを受け取ったレシピは、再起動するサービスを自分では選べず、引数で受け取るか `Services` も受け取る（どちらも型に出る）。自分で作ろうとするとコンパイルで止まる（E2105）。別のノードのサービスを書くと、評価が defect で止まる（MAM-EVAL-0302）。
+- **再起動するサービスは handle で指す:** `restart`・`reload` は `List[Mamela.Service]` である。`Mamela.Service` は opaque な型で、作れるのは `Services` の `m.service`・`m.unit` と `Mamela.running` だけである（上の nginx は `nginx = Mamela.running(m, "nginx")`）。`use Mamela.Files` だけを受け取ったレシピは、再起動するサービスを自分では選べず、引数で受け取るか `Services` も受け取る（どちらも型に出る）。自分で作ろうとするとコンパイルで止まる（E2105）。入れ子の `Mamela.declare` で作って持ち出すことも、その本体が `uses {}` なので止まる（E4301）。別のノードのサービスを書くと、評価が defect で止まる（MAM-EVAL-0302）。
 - **0.5.0 より前の Mamela Pome:** `Mamela.file(graph, node, path, content)`・`Mamela.file_with(graph, node, ...)`（0.4.0 から）、`Mamela.file_from`・`Mamela.file_from_with`・`Mamela.systemd_service(graph, node, name, unit)`（0.4.1 から）、`check`・`reload`（0.4.2 から）。`restart`・`reload` はサービスの名前の文字列だった。
 
 | フィールド | 型 | 規則 |
@@ -446,7 +446,7 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 - **宣言（handle）:** `after` は、Mamela の Pome の opaque な型 `Mamela.Ref` の一覧で、`Provided` の `provided(kind, name, spec, after)` に渡す。`Ref` を作れるのは `provided` だけなので、いつも宣言したリソースを指す（`Mamela.ref_kind`・`Mamela.ref_name` で kind と名前を読む）。
   - プロバイダーの Pome は、それを種類ごとの opaque な handle（`Kv.KvItemRef`。生成した Pome では `<型>Ref`）に包み、宣言の操作の結果として返す。
   - 参照するフィールドの型は、参照先の handle である（`AwsSubnet(vpc: AwsVpcRef, ...)`）。生成した関数は、spec に参照先の名前を、`after` にその `Ref`（`<kind>_ref(h)`）を入れる。
-  - handle は宣言しないと手に入らないので、宣言していない物は参照できない（自分で作るとコンパイルで止まる。E2105）。名前を文字列で書かないので、書き間違いもない。
+  - handle は宣言の操作しか返さず、自分では作れない（E2105）。レシピが参照できるのは、自分で宣言した物か、引数で受け取った handle だけである（型に出る）。名前を文字列で書かないので、書き間違いもない。
   - `mamela import terraform` が書く宣言も handle の record を返すので、取り込んだ物を、手で書いた宣言から参照できる。
   - 0.5.0 より前の Mamela の Pome では `Mamela.provided_after(graph, provider, kind, name, spec, after)` と書き、`Ref(kind: ..., name: ...)` はプロバイダーの Pome が自分の型の値から作っていた。
 

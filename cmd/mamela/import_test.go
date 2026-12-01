@@ -79,7 +79,7 @@ max_items = 10
 		}
 	}
 	src, _ := os.ReadFile(filepath.Join(decl, "src/imported.emel"))
-	if !strings.Contains(string(src), `kv_item_legacy = kv.kv_item(KvItem(name: "legacy", value: "old", labels: ["a", "b"]))`) {
+	if !strings.Contains(string(src), `kv_item_legacy = kv_kinds.kv_item(KvItem(name: "legacy", value: "old", labels: ["a", "b"]))`) {
 		t.Fatalf("imported.emel:\n%s", src)
 	}
 	if code, out := imp(decl); code != 1 || !strings.Contains(out, "MAM-IMP-0002") {
@@ -94,7 +94,7 @@ import Imported
 fn main() {
   Mamela.run(|_nodes, providers| {
     with p = providers.Provider("kv-example") {
-      Kv.provider(p, |kv| Imported.imported(kv))
+      Imported.imported(p)
     }
   })
 }

@@ -1,4 +1,4 @@
-Plan sha256:2693cbdb3d7d
+Plan sha256:766857ac3000
   revision  sha256:7b57a3cf1ba3
   observed  2026-11-17T12:01:00Z (snapshot sha256:a2feb05779a1)
   policy    sha256:b2ad900beffb
@@ -15,7 +15,7 @@ Plan sha256:2693cbdb3d7d
       + }
       check: nginx -t (once the files of this node with this check are written; if it fails, they are put back as they were, and nothing is reloaded or restarted)
       reload: nginx (each only if it is active: systemctl reload)
-    linux.write-file: needs approval (MAM-POL-0220 writes a file on the node as root, with exactly the content, mode and owner of this plan, and restarts the services it names)
+    linux.write-file: needs approval (MAM-POL-0220 writes a file on the node as root, with exactly the content, mode and owner of this plan, then runs its check (if any, putting it back if it fails), reloads the active services it names to reload and restarts the running ones it names to restart)
       hint: read the whole content in this plan: a file can change how the node runs (a unit, a cron job, a service's configuration)
 
 Summary: 1 needs approval, 2 in sync.
