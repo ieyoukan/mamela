@@ -105,7 +105,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 k3s（軽量な Kubernetes）の server または agent。宣言は、K3s の Pome（`github.com/ieyoukan/mamela/pome/k3s`、モジュール `K3s`）で書く（ADR 0007）。
 
 - **0.1.x（公開済み）:** `Graph |>` の API。`K3s.server(graph, node, version, sha256)` と `K3s.agent(graph, node, server, version, sha256)`。sha256 を `mamela.sum` に任せるときは、`K3s.server_pinned(graph, node, version)` と `K3s.agent_pinned(graph, node, server, version)`（0.1.2 から）。Mamela Pome 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、0.5.0 の宣言とは一緒にビルドできない（Emela は依存の中で最も高い版を選ぶ）。
-- **0.2.0（未公開。ADR 0017 の 4）:** `main` が `with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) { K3s.machine(ext, |k3s| ...) }` で、そのノードの k3s の種類だけを K3s の Pome に渡す。server は effect `K3s.Server`（`server`、`server_pinned`）、agent は `K3s.Agent`（`agent`、`agent_pinned`）の操作で書く。拡張に渡していない種類を宣言すると、評価は defect で止まる（MAM-EVAL-0302）。
+- **0.2.0（未公開。ADR 0017 の 4）:** `main` が `with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) { K3s.machine(ext, |k3s| ...) }` で、そのノードの k3s の種類だけを K3s の Pome に渡す。server は effect `K3s.Server`（`server`、`server_pinned`）の操作で書き、その操作はクラスタ（opaque な `K3s.Cluster`）を返す。agent は `K3s.Agent`（`agent(cluster, version, sha256)`、`agent_pinned(cluster, version)`）で、受け取ったクラスタにだけ参加する（join token が渡るので、型に出す）。拡張に渡していない種類、`Machine` の種類、spec の `node` で別のノードを書くと、評価は defect で止まる（MAM-EVAL-0302）。
 
 mamelet が、承認のあと一度だけ、GitHub のリリースからバイナリを取得し、sha256 が一致したときだけ `/usr/local/bin/k3s` に置いて、Mamela が決めた systemd unit を書く。起動は `NodeService`（`k3s`）で行う（Mamela Pome 0.5.0 では、同じノードの `nodes.Machine` の `Mamela.running(m, "k3s")`）。
 
