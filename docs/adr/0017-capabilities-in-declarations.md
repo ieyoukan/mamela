@@ -92,7 +92,7 @@ fn nginx_site(m: use Mamela.Files, nginx: Mamela.Service) {
   - 一つの操作を持つ effect（`AwsVpcs`、`fn aws_vpc(r: AwsVpc) -> AwsVpcRef`）
   - それらをすべて実装する handler（pub でない）と、範囲を作る関数 `provider(p, |aws| ...)`
 - **参照は handle で書く（レビューの指摘）。** 参照するフィールドの型は、参照される種類の handle である（`AwsSubnet(vpc: AwsVpcRef, ...)`）。handle は宣言の操作しか返さないので、宣言していない物を参照するとコンパイルで止まる（E2105）。`after` も handle から作る。手で書く部分も同じ handle を返すので、`mamela import terraform` で取り込んだ物を、手で書いた宣言から参照できる。
-- **種類ごとに effect を分ける理由:** manifest は種類ごとに操作（`Needs`、`Removes`、`Explicit`）を持ち、plan も種類ごとに出る。種類ごとの effect なら、型 → 種類 → 操作 → 要る権限（IAM のアクション、Proxmox の権限）と承認が一本でつながる。provider ごとにまとめると、Proxmox では「pool に VM を作る」と「名指しした本番の LXC を変える」が、AWS では IAM ロールとロググループが同じ型に隠れる。Emela には型の別名がないので、レシピの型は使う種類を並べて書く（`use Aws.AwsVpcs + Aws.AwsSubnets`）。長くなるが、それが「何を作るか」である。
+- **種類ごとに effect を分ける理由:** manifest は種類ごとに操作（`Needs`、`Removes`、`Explicit`）を持ち、plan も種類ごとに出る。種類ごとの effect なら、型 → 種類 → 操作 → 要る権限（IAM のアクション、Proxmox の権限）と承認が一本でつながる。provider ごとにまとめると、Proxmox では「pool に VM を作る」と「名指しした本番の LXC を変える」が、AWS では IAM ロールとロググループが同じ型に隠れる。Emela には型の別名がないので、レシピの型は使う種類を並べて書く（生成した部分なら `use Kinds.AwsVpcs + Kinds.AwsSubnets`、Aws の Pome の手で書いた部分なら `use Aws.Vpcs + Aws.Subnets`）。長くなるが、それが「何を作るか」である。
 - **手で書く部分:** site や境界を持つ provider は、それを受け取る範囲の関数を書く（`Proxmox.site(p, site, |px| ...)`）。中の VM は site の node・pool・VMID に作られる。ただし、これは宣言の中の約束である。本当に止めるのは provider の guard である。
 
 ### 4. ロールの Pome（K3s）

@@ -112,7 +112,7 @@ pub effect KvItems {
 }
 ```
 
-種類ごとに effect を分けるのは、manifest の操作と plan が種類ごとだからである（型 → 種類 → 操作 → 要る権限と承認が、一本でつながる）。レシピの型は、使う種類を並べて書く（`use Aws.AwsVpcs + Aws.AwsSubnets`）。spec を持たない種類（kit を使わないプロバイダー）は、今までどおり手で書く（例の EC2 の Pome、[`examples/ec2/pome/src/lib.emel`](../examples/ec2/pome/src/lib.emel)。範囲の関数 `Ec2.provider(p, |ec2| ...)` と effect `Ec2.Instances` を手で書いている）。
+種類ごとに effect を分けるのは、manifest の操作と plan が種類ごとだからである（型 → 種類 → 操作 → 要る権限と承認が、一本でつながる）。レシピの型は、使う種類を並べて書く（生成した部分なら `use Kinds.AwsVpcs + Kinds.AwsSubnets`、Aws の Pome の手で書いた部分なら `use Aws.Vpcs + Aws.Subnets`）。spec を持たない種類（kit を使わないプロバイダー）は、今までどおり手で書く（例の EC2 の Pome、[`examples/ec2/pome/src/lib.emel`](../examples/ec2/pome/src/lib.emel)。範囲の関数 `Ec2.provider(p, |ec2| ...)` と effect `Ec2.Instances` を手で書いている）。
 
 ## kit を使わずに書く
 
