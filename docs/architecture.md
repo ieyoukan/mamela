@@ -112,17 +112,9 @@ AI / Human / Git
 
 ### Emela の宣言
 
-宣言は、資源を capability（Emela の `use E`）を通してだけ足す（Mamela Pome 0.5.0 から。[ADR 0017](adr/0017-capabilities-in-declarations.md)）。関数の型が、その関数が何を宣言できるかを言う。
+宣言は、資源を capability（Emela の `use E`）を通してだけ足す（Mamela Pome 0.5.0 から。[ADR 0017](adr/0017-capabilities-in-declarations.md)、[ADR 0018](adr/0018-trusted-pomes.md)）。
 
-- `main` は `Mamela.run(|nodes, providers| { ... })` を呼ぶ。`Mamela.run` は本体に 2 つの root の capability（`nodes: use Mamela.AnyNode`、`providers: use Mamela.AnyProvider`）を渡し、本体が終わると Graph を 1 文書として stdout に書く。stdout へは `Mamela.run` が自分で書くので、宣言は `SystemConsole` を開かない。
-- root は自分では何も宣言しない。名前つきの `with` で、範囲の狭い capability を開くだけである。
-  - `with p = providers.Provider("ec2-example") { ... }`: その provider の資源だけ（`use Mamela.Provided`）。provider の Pome に渡す（`Ec2.provider(p, |ec2| ...)`）。provider の名前は文字列で書く。
-  - `with m = nodes.Machine(node) { ... }`: そのノードだけに、組み込みの種類ごとの effect（`Mamela.Packages`、`Services`、`Files`、`Artifacts`、`Users`、`AptRepos`、`AptUpgrades`、`Mamelet`）。
-  - `with ext = nodes.Extend(node, kinds) { ... }`: そのノードの、`main` が名指した種類だけ（ロールの Pome 用。K3s）。
-- レシピ（宣言の一部を書く関数）は、要る effect だけを引数の型に書く（下の `web`）。それを越えて宣言しようとすると、コンパイルで止まる（E4401、E4403、E4301。評価では MAM-EVAL-0101）。
-- 型が言うのは「何の種類を宣言できるか」であり、「安全か」ではない。何を自動で、何を承認で行い、何を拒否するかは、これまでどおり Control Plane の policy・承認・guard が決める。宣言から外した物（消える物）は、型ではなく plan に出る。
-
-次はリポジトリにある例（`examples/homelab/src/main.emel`）。マシンは例の EC2 プロバイダーのインスタンスで、別のプロバイダー（Proxmox なら `github.com/ieyoukan/mamela-proxmox/pome`）を使うときは、マシンの宣言だけが変わる。
+**基本の形:** 小さな宣言は、すべてを `main` に書く。型は推論されるので、何も書き足さなくてよい。次は、例の EC2 プロバイダーのインスタンス 1 台に nginx を入れて動かす宣言である（`examples/homelab` と同じ Graph になる）。別のプロバイダー（Proxmox なら `github.com/ieyoukan/mamela-proxmox/pome`）を使うときは、マシンの宣言だけが変わる。
 
 ~~~emela
 import Mamela
@@ -130,24 +122,59 @@ import Ec2.{Instance}
 
 fn main() {
   Mamela.run(|nodes, providers| {
-    with p = providers.Provider("ec2-example") {
-      Ec2.provider(p, |ec2| {
-        app = ec2.launch(
-          Instance(
-            name: "app-server",
-            image_id: "ami-0123456789abcdef0",
-            instance_type: "t3.small",
-            subnet_id: "subnet-0123456789abcdef0",
-            security_group_id: "sg-0123456789abcdef0",
-            root_device: "/dev/sda1",
-            disk_gib: 10,
-          ),
-        )
-        with server = nodes.Machine(app) {
-          web(server)
-        }
-      })
-    }
+    Ec2.provider(providers, |ec2| {
+      app = ec2.launch(
+        Instance(
+          name: "app-server",
+          image_id: "ami-0123456789abcdef0",
+          instance_type: "t3.small",
+          subnet_id: "subnet-0123456789abcdef0",
+          security_group_id: "sg-0123456789abcdef0",
+          root_device: "/dev/sda1",
+          disk_gib: 10,
+        ),
+      )
+      with m = nodes.Machine(app) {
+        m.package("nginx")
+        Mamela.running(m, "nginx")
+      }
+    })
+  })
+}
+~~~
+
+- `Mamela.run` は本体に 2 つの root の capability（`nodes: use Mamela.AnyNode`、`providers: use Mamela.AnyProvider`）を渡し、本体が終わると Graph を 1 文書として stdout に書く。stdout へは `Mamela.run` が自分で書くので、宣言は `SystemConsole` を開かない。
+- root は自分では何も宣言しない。範囲の狭い capability を開くだけである。
+  - `with m = nodes.Machine(node) { ... }`: そのノードだけに、組み込みの種類ごとの effect（`Mamela.Packages`、`Services`、`Files`、`Artifacts`、`Users`、`AptRepos`、`AptUpgrades`、`Mamelet`）。
+  - provider の Pome の範囲の関数（`Ec2.provider(providers, |ec2| ...)`、生成した `Kv.provider(providers, |kv| ...)`、`Proxmox.site(providers, site(), |px| ...)`）: Pome が自分の名前で provider を開き、その provider の資源だけを宣言する。`main` は provider の名前を書かない。
+  - ロールの Pome（`K3s.machine(nodes, node, |k3s| ...)`）: そのノードの、その Pome の種類（`NodeK3s`、`NodeK3sManifest`）だけ。
+- **root を受け取る Pome は信用したものだけ:** root を受け取る Pome は何でも宣言できる。effect の意味を決める Mamela の Pome 自身もそうである。運用者は、そういう Pome を `mamela.providers.toml` の `[trusted_pomes]` に、`Pome.lock` の hash で固定する（下の「2段階のポリシー」）。
+- **信用しない Pome には root を渡さない:** `main` が `with p = providers.Provider("name") { ... }`（その provider の資源だけ、`use Mamela.Provided`）や `with ext = nodes.Extend(node, kinds) { ... }`（そのノードの、`main` が名指した種類だけ、`use Mamela.Extension`）で絞ってから渡す（ADR 0017 の 2 段の形。K3s なら `K3s.machine_on(ext, ...)`）。`main` で provider の資源を直接宣言するときも、この形で `p.provided(...)` を呼ぶ。ただし、Control Plane の検査は Pome の src の名前を見るので、root を受け取る関数も持つ Pome（生成した Pome、K3s 0.2.0）は、2 段の形で使っても、信用していなければ警告（`strict_pins` では拒否）になる。
+
+**レシピ:** 使い回すとき、他人にコードを渡すときは、宣言の一部を関数（レシピ）に分け、要る effect だけを引数の型に書く。次はリポジトリにある例（`examples/homelab/src/main.emel`）で、上の宣言の nginx の部分をレシピ `web` にしたものである。
+
+~~~emela
+import Mamela
+import Ec2.{Instance}
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    Ec2.provider(providers, |ec2| {
+      app = ec2.launch(
+        Instance(
+          name: "app-server",
+          image_id: "ami-0123456789abcdef0",
+          instance_type: "t3.small",
+          subnet_id: "subnet-0123456789abcdef0",
+          security_group_id: "sg-0123456789abcdef0",
+          root_device: "/dev/sda1",
+          disk_gib: 10,
+        ),
+      )
+      with server = nodes.Machine(app) {
+        web(server)
+      }
+    })
   })
 }
 
@@ -158,6 +185,9 @@ fn web(m: use Mamela.Packages + Mamela.Services) {
   Mamela.running(m, "nginx")
 }
 ~~~
+
+- レシピが型を越えて宣言しようとすると、コンパイルで止まる（E4401、E4403、E4301。評価では MAM-EVAL-0101）。
+- 型が言うのは「何の種類を宣言できるか」であり、「安全か」ではない。何を自動で、何を承認で行い、何を拒否するかは、これまでどおり Control Plane の policy・承認・guard が決める。宣言から外した物（消える物）は、型ではなく plan に出る。
 
 この記述は目標状態の定義であり、評価時に `apt install` や基盤の API を実行しない。Emela の WASM 出力からはそもそも実行できない（§9）。文の順に意味はなく、Mamela が依存で順を決める（書く順を入れ替えても Graph の digest は変わらない）。`with` は接続でもトランザクションでもなく、capability の範囲を区切るだけである。
 
@@ -310,6 +340,18 @@ SQLite の WAL モードとトランザクションを使い、**単一 Control 
 ### 2段階のポリシー
 
 **構成評価の安全性:** WASM コンポーネントの import を `wasi:cli` の stdout / stderr / exit / types に限定し、Wasmtime にはディレクトリ・ネットワーク・環境変数を渡さない。CPU 時間、メモリ、出力量も制限する。Emela の型と Effect は、構成を書く人への補助と、Mamela 用 Pome 内の能力分離に使う（宣言の capability。レシピや provider・ロールの Pome は、受け取った capability の範囲でしか宣言できない。ADR 0017）。コンパイル成功はインフラ変更の安全性を意味しない。
+
+**信用する Pome（ADR 0018）:** capability の意味を決めるのは Mamela の Pome で、root の capability（`AnyNode`、`AnyProvider`）を受け取る Pome は何でも宣言できる。どちらも宣言のツリー（`Pome.toml`、`[replace]`、`Pome.lock`）が選ぶので、運用者が `mamela.providers.toml` の `[trusted_pomes]` に、Pome のソースのパスと `Pome.lock` の hash（`h1:...`。`emela pome verify` がキャッシュをこれと照合する）で固定する。`mamela provider pin <宣言のディレクトリ>` がその行を出す。plan は、評価のすぐ後、provider を起動する前に、宣言の依存を確かめる。
+
+| 状況 | 結果 |
+|---|---|
+| 固定した Pome が `[replace]` のディレクトリから来る、または `Pome.lock` の hash が固定と違う | 拒否（MAM-PRV-0013） |
+| src（コメントの外）に root の名前を持つ Pome が、固定されていない（Mamela の Pome 自身も対象） | 警告。`strict_pins = true` なら拒否（MAM-PRV-0014） |
+| root を受け取らない Pome | 何もしない（受け取った狭い capability しか使えない） |
+
+- 見るのは src の名前だけで、型は推論しない。固定する前に、人が Pome の src を読む。Pome に root を渡すのは `main` で、その呼び出しは PR に出る。
+- `mamela eval` と `mamela check` は運用者の設定を読まないので、この検査をしない。
+- 開発中の `[replace]` は信用できない。examples は警告つきで plan できるが、`strict_pins` では拒否される。
 
 **実操作の安全性:** Go Policy Engine が操作種別、変更量、所有権、承認、実状態を評価し、Agent/Provider が実行直前にも検証する。生成されたコードや Plan 自体を権限の正本としない。
 

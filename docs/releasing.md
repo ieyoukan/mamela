@@ -55,7 +55,8 @@
 
 1. **バイナリ:** 新しい Pome が新しい kind や field を出すなら、先に Control Plane の `mamela`（と `mamelacd`）を、それを受け付ける版にする（下の「バイナリとの互換」）。Pome の `emela` が上がったときも同じである。Mamela Pome 0.5.0 は `emela = "0.29.0"` でビルドに Emela 0.29.0 が要るので、先に Control Plane の `mamela` を Emela 0.29.0 を固定した版（`toolchain.lock`）にし、`/etc/mamela/api.env` の `MAMELA_TOOLCHAIN_DIR` が指すツールチェーンも同じ版にする（Mamela の checkout なら `scripts/install-toolchain.sh`。`mamela toolchain` で、選ばれたものと照合の結果を確かめる。固定と違う emela は MAM-EVAL-0001 で動かさない）。新しい `mamela` は、まだ上げていない 0.4.x の宣言もそのまま評価する（Emela の版の警告が出るだけ）。
 2. **Pome キャッシュ:** Control Plane のホストで、運用の `EMELA_POME_CACHE`（`/etc/mamela/api.env` で指しているもの。`mamela toolchain` で確かめられる）に対して、新しい `Pome.toml` と `Pome.lock` のある宣言のディレクトリから `emela pome install` を実行する。ネットワークを使い、proxy と sumdb を通って取る。使う emela は固定版（`toolchain.lock`）で、`mamela api` を動かすユーザーが読めるようにする。
-3. **宣言のリポジトリ:** 新しい版に `[dependencies]` を上げ、`emela pome install` で `Pome.lock` を更新して、まとめて PR にする。mamelacd が plan をコメントする（キャッシュにあるので成功する）。plan を読んで承認し、マージする。
+3. **信用する Pome:** 版を上げた Pome が root の capability を受け取るもの（Mamela の Pome、K3s の Pome、provider の Pome）なら、運用者が新しい版の src を読み、新しい `Pome.lock` のある宣言のディレクトリで `mamela provider pin <宣言のディレクトリ>` を実行して、出た行で Control Plane の `mamela.providers.toml` の `[trusted_pomes]` を書き直す（ADR 0018）。書き直す前に宣言を進めると、plan は MAM-PRV-0013（固定と違う）で止まる。
+4. **宣言のリポジトリ:** 新しい版に `[dependencies]` を上げ、`emela pome install` で `Pome.lock` を更新して、まとめて PR にする。mamelacd が plan をコメントする（キャッシュにあるので成功する）。plan を読んで承認し、マージする。
 
 キャッシュに古い版を残してよい。古い宣言（まだ上げていない別の宣言のリポジトリ）がそれを使う。
 

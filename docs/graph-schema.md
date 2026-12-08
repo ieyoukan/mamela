@@ -105,7 +105,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 k3s（軽量な Kubernetes）の server または agent。宣言は、K3s の Pome（`github.com/ieyoukan/mamela/pome/k3s`、モジュール `K3s`）で書く（ADR 0007）。
 
 - **0.1.x（公開済み）:** `Graph |>` の API。`K3s.server(graph, node, version, sha256)` と `K3s.agent(graph, node, server, version, sha256)`。sha256 を `mamela.sum` に任せるときは、`K3s.server_pinned(graph, node, version)` と `K3s.agent_pinned(graph, node, server, version)`（0.1.2 から）。Mamela Pome 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、0.5.0 の宣言とは一緒にビルドできない（Emela は依存の中で最も高い版を選ぶ）。
-- **0.2.0（未公開。ADR 0017 の 4）:** `main` が `with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) { K3s.machine(ext, |k3s| ...) }` で、そのノードの k3s の種類だけを K3s の Pome に渡す。server は effect `K3s.Server`（`server`、`server_pinned`）の操作で書き、その操作はクラスタ（opaque な `K3s.Cluster`）を返す。agent は `K3s.Agent`（`agent(cluster, version, sha256)`、`agent_pinned(cluster, version)`）で、受け取ったクラスタにだけ参加する（join token が渡るので、型に出す）。拡張に渡していない種類、`Machine` の種類、spec の `node` で別のノードを書くと、評価は defect で止まる（MAM-EVAL-0302）。
+- **0.2.0（未公開。ADR 0017 の 4、ADR 0018）:** `main` が `K3s.machine(nodes, node, |k3s| ...)` で root の `nodes` を K3s の Pome に渡し、Pome がそのノードの k3s の種類（`NodeK3s`、`NodeK3sManifest`）だけを開く（運用者が `[trusted_pomes]` で信用した Pome）。信用しないときは、`main` が `with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) { K3s.machine_on(ext, |k3s| ...) }` で種類を絞ってから渡す。server は effect `K3s.Server`（`server`、`server_pinned`）の操作で書き、その操作はクラスタ（opaque な `K3s.Cluster`）を返す。agent は `K3s.Agent`（`agent(cluster, version, sha256)`、`agent_pinned(cluster, version)`）で、受け取ったクラスタにだけ参加する（join token が渡るので、型に出す）。拡張に渡していない種類、`Machine` の種類、spec の `node` で別のノードを書くと、評価は defect で止まる（MAM-EVAL-0302）。
 
 mamelet が、承認のあと一度だけ、GitHub のリリースからバイナリを取得し、sha256 が一致したときだけ `/usr/local/bin/k3s` に置いて、Mamela が決めた systemd unit を書く。起動は `NodeService`（`k3s`）で行う（Mamela Pome 0.5.0 では、同じノードの `nodes.Machine` の `Mamela.running(m, "k3s")`）。
 
@@ -416,7 +416,7 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 | `spec` | JSON のオブジェクト。文字列・整数・真偽値・配列・オブジェクトだけ（`null` と小数は不可。文字列とメンバー名に、改行とタブ以外の制御文字などは不可、MAM-GRAPH-0109）。整数は ±(2^53−1) まで（正規形は数を倍精度で書くので、それを超える整数は別の値になる。黙って変えずに拒否する。大きな値は文字列で書く）。深さ 32 まで。Mamela は中身を解釈せず、正規形（RFC 8785）にしてプロバイダーに渡す |
 | `after` | 省略できる。先にできていなければならないプロバイダーのリソースの ID（`"Kind name"`）の配列（下の「依存」） |
 
-宣言では、`main` が `with p = providers.Provider("kv-example") { ... }` で、その provider の資源だけを宣言できる capability（`use Mamela.Provided`）を開き、プロバイダーの Pome の範囲の関数に渡す（`Kv.provider(p, |kv| ...)` の中で `kv.kv_item(KvItem(...))`、`Ec2.provider(p, |ec2| ...)` の中で `ec2.launch(Instance(...))`）。provider の名前（マニフェストと `mamela.providers.toml` の名前）は、`main` に文字列で書く（ADR 0017）。
+宣言では、`main` が root の `providers` をプロバイダーの Pome の範囲の関数に渡し、Pome が自分の名前で provider を開く（`Kv.provider(providers, |kv| ...)` の中で `kv.kv_item(KvItem(...))`、`Ec2.provider(providers, |ec2| ...)` の中で `ec2.launch(Instance(...))`）。root を受け取る Pome は、運用者が `[trusted_pomes]` で信用したものでなければ、plan が警告する（`strict_pins` では拒否。ADR 0018）。信用しない Pome には、`main` が `with p = providers.Provider("kv-example") { ... }` で、その provider の資源だけを宣言できる capability（`use Mamela.Provided`）を開いてから渡す（ADR 0017 の 2 段の形）。
 
 - **生成した Pome:** kit で書いたプロバイダーの Pome は、`mamela provider pome` が manifest から生成する（ADR 0009）。種類ごとに effect（`Kv.KvItems`、その操作 `kv_item`）を持ち、そのコメントに、Mamela がその種類で行う操作と、それに要る権限が書かれる。レシピには、宣言する種類の effect だけを渡す（`fn items(kv: use Kv.KvItems)`）。
 - **手で書く Pome:** 例の EC2 の Pome（`Ec2.provider`、effect `Ec2.Instances`）のように、範囲の関数を手で書いてもよい。
