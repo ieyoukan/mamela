@@ -1,113 +1,169 @@
 ## K3s: a light Kubernetes on Mamela's machines, through mamelet (ADR 0007). A node runs k3s as a
-## server, or as an agent of a server, of this exact release, pinned by the sha256 of its binary
-## for the node's architecture (from the release's sha256sum file). Mamela writes the systemd unit
-## itself and gives the cluster's nodes their join token; start it with
-## `Mamela.service(graph, node, "k3s", True, True)`.
+## server, or as an agent of a server, of this exact release, pinned by the sha256 of its binary for
+## the node's architecture (from the release's sha256sum file). Mamela writes the systemd unit itself
+## (`k3s server --disable=traefik --disable=metrics-server`, or `k3s agent --server=...`) and gives
+## the cluster's nodes their join token. Declaring k3s installs it; it runs once its service is
+## declared running on the node's machine: `Mamela.running(m, "k3s")` (the effect
+## `Mamela.Services`), or Mamela warns (MAM-GRAPH-0202).
 ##
-## These functions keep their form when k3s becomes a mamelet role (ADR 0007): only how they
-## declare it changes.
+## Mamela's Pome knows no k3s (ADR 0006). `main` gives this Pome the root capability `nodes`, and it
+## opens its own kinds on one node with it, and no other kind (ADR 0017, 0018):
+##
+##     cluster = K3s.machine(nodes, server, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
+##     K3s.machine(nodes, agent, |k3s| k3s.agent_pinned(cluster, "v1.33.5+k3s1"))
+##
+## A Pome given a root capability is one the operator trusts: `[trusted_pomes]` pins it by its hash in
+## Pome.lock (ADR 0018). For a Pome the operator does not trust, `main` opens the extension itself and
+## gives it that (`with ext = nodes.Extend(node, ["NodeK3s"]) { K3s.machine_on(ext, ...) }`).
+##
+## and a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
+## it is given, and `Manifests` has the server apply manifests with cluster-admin rights, which within
+## the cluster is as much as root on a node.
 
 import Mamela
 import Mamela.{Node}
-import Dynamic.{Text}
+import Dynamic.{Dynamic, Text}
 
-## Declares that `node` runs a k3s server of `version`, whose binary has `sha256`.
-pub fn server(graph: Mamela.Graph, node: Node, version: String, sha256: String) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    node,
-    "NodeK3s",
-    "#{node.name}/k3s",
-    [("role", Text("server")), ("version", Text(version)), ("sha256", Text(sha256))],
-  )
+## The kinds of this Pome: `NodeK3s` (a server or an agent) and `NodeK3sManifest` (a manifest on a
+## server), which `machine` opens on its node.
+pub const KINDS = ["NodeK3s", "NodeK3sManifest"]
+
+## A k3s cluster: its server's node, as declaring the server gives it. An agent joins only a cluster
+## it is given (the cluster's join token goes to it).
+pub opaque type Cluster(server: Node)
+
+## The node of the cluster's server.
+pub fn server_node(c: Cluster) -> Node {
+  c.server
 }
 
-## Declares that `node` runs a k3s agent of `version` that joins the server on `server`.
-pub fn agent(
-  graph: Mamela.Graph,
-  node: Node,
-  server: Node,
-  version: String,
-  sha256: String,
-) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    node,
-    "NodeK3s",
-    "#{node.name}/k3s",
-    [
-      ("role", Text("agent")),
-      ("server", Text(server.name)),
-      ("version", Text(version)),
-      ("sha256", Text(sha256)),
-    ],
-  )
+## A k3s server on the node (`NodeK3s`).
+pub effect Server {
+  ## Declares that the node runs a k3s server of `version`, whose binary has `sha256`, and gives back
+  ## its cluster, for agents to join. Installing it waits for an approval, as does upgrading it (a new
+  ## version or sha256), which replaces the binary and restarts k3s, its API unavailable meanwhile,
+  ## one node of the cluster at a time, before the agents. It runs once its service is declared.
+  ## Removing it from the declaration keeps it on the node.
+  fn server(version: String, sha256: String) -> Cluster
+
+  ## As `server`, its binary's sha256 the one the declaration's `mamela.sum` has for the release's
+  ## linux/amd64 binary (`https://github.com/k3s-io/k3s/releases/download/<version>/k3s`, `+`
+  ## written `%2B`). Changing `version` changes that URL: run `mamela pin <pome-dir>`, which
+  ## downloads the binary once and writes its sha256 into `mamela.sum`, and commit both. Evaluating
+  ## never downloads, and fails while `mamela.sum` lacks it. The graph and the plan are the same as
+  ## `server` with the sha256 written.
+  fn server_pinned(version: String) -> Cluster
 }
 
-## Declares that `node` runs a k3s server of `version`, whose binary's sha256 is the one the
-## declaration's `mamela.sum` has for the release's linux/amd64 binary
-## (`https://github.com/k3s-io/k3s/releases/download/<version>/k3s`, `+` written `%2B`). Changing
-## `version` changes that URL: run `mamela pin <pome-dir>`, which downloads the binary once and
-## writes its sha256 into `mamela.sum`, and commit both. Evaluating never downloads, and fails while
-## `mamela.sum` lacks it. The graph and the plan are the same as `server` with the sha256 written.
-pub fn server_pinned(graph: Mamela.Graph, node: Node, version: String) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    node,
-    "NodeK3s",
-    "#{node.name}/k3s",
-    [("role", Text("server")), ("version", Text(version))],
-  )
+## A k3s agent on the node (`NodeK3s`), joined to a cluster.
+pub effect Agent {
+  ## Declares that the node runs a k3s agent of `version`, whose binary has `sha256`, that joins
+  ## `cluster` with its join token, which the Control Plane gives the node. Installing and upgrading
+  ## it wait for an approval (an agent is never newer than its server). It runs once its service is
+  ## declared. When its machine is deleted, or it is no longer Ready and no machine has its name, the
+  ## server drains its Kubernetes node and deletes it (`remove-k3s-node`), with an approval on the
+  ## Control Plane's host.
+  fn agent(cluster: Cluster, version: String, sha256: String) -> ()
+
+  ## As `agent`, its binary's sha256 the one `mamela.sum` has, as for `server_pinned`.
+  fn agent_pinned(cluster: Cluster, version: String) -> ()
 }
 
-## Declares that `node` runs a k3s agent of `version` that joins the server on `server`, whose
-## binary's sha256 is the one `mamela.sum` has, as for `server_pinned`.
-pub fn agent_pinned(
-  graph: Mamela.Graph,
-  node: Node,
-  server: Node,
-  version: String,
-) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    node,
-    "NodeK3s",
-    "#{node.name}/k3s",
-    [("role", Text("agent")), ("server", Text(server.name)), ("version", Text(version))],
-  )
+## Manifests that the k3s server on the node applies (`NodeK3sManifest`), from its auto-deploy
+## directory, with cluster-admin rights (a workload, a `HelmChart`): within the cluster, as much as
+## root on a node.
+pub effect Manifests {
+  ## Declares the manifest `name` (`mamela-<name>.yaml`) with exactly `content`, which the server
+  ## applies with cluster-admin rights, and again whenever it changes. The plan shows the whole
+  ## content and waits for an approval; changing it is a new approval. A manifest that is no longer
+  ## declared is not removed (its file stays; remove it by hand on the server).
+  fn manifest(name: String, content: String) -> ()
+
+  ## As `manifest`, its content the file `source` of the declaration's Pome: a path relative to the
+  ## Pome's root (`"manifests/argocd.yaml"`), without `..`, that is not a link. Mamela reads the file
+  ## when it evaluates the declaration (its bytes as they are) and puts it into the graph as
+  ## `content`, so the graph and the plan are the same as `manifest` with that content.
+  fn manifest_from(name: String, source: String) -> ()
 }
 
-## Declares that the k3s server on `server` has the manifest `name` in its auto-deploy directory
-## (`mamela-<name>.yaml`): k3s applies what is in `content` (a workload, a `HelmChart`) with
-## cluster-admin rights, and applies it again whenever it changes. The plan shows the whole
-## content and asks for an approval; changing `content` is a new approval. A manifest that is no
-## longer declared is not removed (its file stays; remove it by hand on the server).
-pub fn manifest(graph: Mamela.Graph, server: Node, name: String, content: String) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    server,
+handler Role(ext: use Mamela.Extension): Server + Agent + Manifests {
+  init(ext: use Mamela.Extension) {
+    Self(ext:)
+  }
+
+  fn server(version, sha256) {
+    k3s(self.ext, [("role", Text("server")), ("version", Text(version)), ("sha256", Text(sha256))])
+    Cluster(server: self.ext.node())
+  }
+
+  fn server_pinned(version) {
+    k3s(self.ext, [("role", Text("server")), ("version", Text(version))])
+    Cluster(server: self.ext.node())
+  }
+
+  fn agent(cluster, version, sha256) {
+    k3s(
+      self.ext,
+      [
+        ("role", Text("agent")),
+        ("server", Text(cluster.server.name)),
+        ("version", Text(version)),
+        ("sha256", Text(sha256)),
+      ],
+    )
+  }
+
+  fn agent_pinned(cluster, version) {
+    k3s(
+      self.ext,
+      [("role", Text("agent")), ("server", Text(cluster.server.name)), ("version", Text(version))],
+    )
+  }
+
+  fn manifest(name, content) {
+    manifest_of(self.ext, name, ("content", Text(content)))
+  }
+
+  fn manifest_from(name, source) {
+    manifest_of(self.ext, name, ("contentFrom", Text(source)))
+  }
+}
+
+fn k3s(ext: use Mamela.Extension, spec: List[(String, Dynamic)]) {
+  ext.on_node("NodeK3s", "#{ext.node().name}/k3s", spec)
+}
+
+fn manifest_of(ext: use Mamela.Extension, name: String, content: (String, Dynamic)) {
+  ext.on_node(
     "NodeK3sManifest",
-    "#{server.name}/manifest/#{name}",
-    [("name", Text(name)), ("content", Text(content))],
+    "#{ext.node().name}/manifest/#{name}",
+    [("name", Text(name)), content],
   )
 }
 
-## Declares the manifest `name` on the k3s server on `server`, as `manifest` does, whose content is
-## the file `source` of the declaration's Pome: a path relative to the Pome's root
-## (`"manifests/argocd.yaml"`), without `..`, that is not a link. Mamela reads the file when it
-## evaluates the declaration (its bytes as they are) and puts it into the graph as `content`, so the
-## graph and the plan are the same as `manifest` with that content.
-pub fn manifest_from(
-  graph: Mamela.Graph,
-  server: Node,
-  name: String,
-  source: String,
-) -> Mamela.Graph {
-  Mamela.on_node(
-    graph,
-    server,
-    "NodeK3sManifest",
-    "#{server.name}/manifest/#{name}",
-    [("name", Text(name)), ("contentFrom", Text(source))],
-  )
+## Opens k3s on `node` for `body`, with the root capability `nodes` of `Mamela.run`: this Pome opens
+## its own kinds there (`nodes.Extend(node, KINDS)`), and declares nothing else. Give a recipe only
+## the effects it needs.
+pub fn machine[A](
+  nodes: use Mamela.AnyNode,
+  node: Node,
+  body: fn(use Server + Agent + Manifests) -> A,
+) -> A {
+  with ext = nodes.Extend(node, KINDS) {
+    with role = Role(ext) {
+      body(role)
+    }
+  }
+}
+
+## Opens k3s for `body` with `ext`, an extension `main` opened itself for a node
+## (`nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"])`): the form for an operator who does not trust
+## this Pome with `nodes`.
+pub fn machine_on[A](
+  ext: use Mamela.Extension,
+  body: fn(use Server + Agent + Manifests) -> A,
+) -> A {
+  with role = Role(ext) {
+    body(role)
+  }
 }
