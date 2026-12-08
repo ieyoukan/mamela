@@ -7,7 +7,3 @@ module = "K3s"
 [dependencies]
 "github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 "github.com/emela-lang/x/dynamic" = "v0.5.1"
-
-# Until Mamela Pome 0.5.0 is published (docs/releasing.md: a published Pome names a published version).
-[replace]
-"github.com/ieyoukan/mamela/pome/mamela" = { path = "../mamela" }

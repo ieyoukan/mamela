@@ -36,10 +36,10 @@
 
 ## k3s の Pome が Mamela の Pome に依存する
 
-`pome/k3s` の `[dependencies]` は、Mamela の Pome の**公開済みの版**を名指す（`[replace]` なし。いま `v0.3.0`）。Emela は、依存の中で要求された版のうち**最も高いもの**を選ぶ（k3s 0.1.1 が `v0.3.0` を要求し、宣言が `v0.3.1` を要求すると `v0.3.1` でビルドされる）。だから k3s の要求は、K3s が動く**最低の版**を意味する。
+`pome/k3s` の `[dependencies]` は、Mamela の Pome の**公開済みの版**を名指す（`[replace]` なし。いま `v0.5.0`）。Emela は、依存の中で要求された版のうち**最も高いもの**を選ぶ（k3s 0.1.1 が `v0.3.0` を要求し、宣言が `v0.3.1` を要求すると `v0.3.1` でビルドされる）。だから k3s の要求は、K3s が動く**最低の版**を意味する。
 
 - **上げるとき:** (a) K3s が Mamela の Pome の新しい API を使うようになった、(b) Mamela の Pome が互換のない変更（minor）をして、K3s がそれに合わせた。
-- **K3s 0.2.0 は (b):** Mamela 0.5.0 の capability の API（`nodes.Extend` が開く `Mamela.Extension`）で書き直し、`v0.5.0` を要求する（ADR 0017 の 4、9。まだ出していない）。K3s 0.1.x は 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、`v0.5.0` を要求する宣言とは一緒にビルドできない（Emela は 0.5.0 を選ぶ）。k3s を使う宣言のリポジトリは、K3s 0.2.0 が出るまで Mamela 0.4.x のままにする。
+- **K3s 0.2.0 は (b):** Mamela 0.5.0 の capability の API（`nodes.Extend` が開く `Mamela.Extension`）で書き直し、`v0.5.0` を要求する（ADR 0017 の 4、9、ADR 0018）。K3s 0.1.x は 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、`v0.5.0` を要求する宣言とは一緒にビルドできない（Emela は 0.5.0 を選ぶ）。k3s を使う宣言は、Mamela 0.5.0 と K3s 0.2.0 を一緒に上げる。
 - **上げないとき:** 上のどちらでもないとき。上げると、K3s を使う宣言はすべて新しい Mamela の Pome を引き込む。それが新しい kind を出すなら、古い Mamela のバイナリでは MAM-GRAPH-0005 になる（下の「バイナリとの互換」）。
 - **順序:** Mamela の Pome を公開（タグの push まで）してから、k3s の PR を出す。同じ PR では出せない（k3s の依存は、タグのある版でなければならない）。k3s の PR で次を行う。
   1. `pome/k3s/Pome.toml` の依存を、公開した版に上げる。
