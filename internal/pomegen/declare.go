@@ -26,12 +26,15 @@ type Imports struct {
 type DeclareOptions struct {
 	// Source says where the declarations come from, for the file's comment ("a Terraform state").
 	Source string
+	// Module is the module the file is ("Imported" for src/imported.emel), for its comment.
+	Module string
 }
 
 // Declarations writes an Emela module (src/imported.emel) with one public function, imported,
-// that declares the imported resources with their providers' generated Pome functions: each
-// resource a binding of its type, a reference the binding it refers to, in an order where what is
-// referred to comes first. The output is deterministic.
+// that declares the imported resources through their providers' generated Pomes (given the root
+// capability providers, with which each opens its own provider), and gives back the record Imported
+// of their handles: each resource bound to its handle, a reference the binding it
+// refers to, in an order where what is referred to comes first. The output is deterministic.
 func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	var decls []*importDecl
 	byRef := map[string]*importDecl{} // "Kind name"
@@ -40,7 +43,7 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	called := map[string]string{}
 	for _, p := range all {
 		if other, ok := called[lastSegment(p.Module)]; ok && other != p.Module {
-			return nil, fmt.Errorf("modules %s and %s are both called %s: import them in two files", other, p.Module, lastSegment(p.Module))
+			return nil, fmt.Errorf("the generated modules %s and %s are both called %s, and one Emela file cannot import both: import each provider into a file of its own (mamela import terraform --provider %s --out src/imported_%s.emel, and the same for %s)", other, p.Module, lastSegment(p.Module), p.Manifest.Provider, snake(p.Manifest.Provider), providerOfModule(all, other))
 		}
 		called[lastSegment(p.Module)] = p.Module
 		for _, seg := range strings.Split(p.Module, ".") {
@@ -125,24 +128,64 @@ func Declarations(all []Imports, o DeclareOptions) ([]byte, error) {
 	if source == "" {
 		source = "another tool"
 	}
+	// One parameter: the root capability providers, with which each provider's generated Pome opens
+	// its own provider (a trusted Pome, ADR 0018), so that main needs no import of those Pomes.
+	var modules []string
+	for _, d := range order {
+		if !slices.Contains(modules, d.module) {
+			modules = append(modules, d.module)
+		}
+		typeName, _ := Names(d.kind.Kind)
+		if uses[d.module] == nil {
+			uses[d.module] = map[string]bool{}
+		}
+		uses[d.module][typeName+"Ref"] = true
+	}
+	slices.Sort(modules)
+	scope := map[string]string{}
+	for _, m := range modules {
+		scope[m] = snake(strings.Split(m, ".")[0]) + "_kinds"
+	}
+	module := o.Module
+	if module == "" {
+		module = "Imported"
+	}
 	fmt.Fprintf(&b, "## The resources imported from %s by `mamela import terraform`, declared as they are.\n", source)
-	b.WriteString("## It is yours now: edit it, and add `|> Imported.imported` to the declaration. Each resource\n")
-	b.WriteString("## becomes Mamela's only when a person adopts it (`mamela act --confirm <name> <adopt-op> ...`).\n\n")
+	b.WriteString("## It is yours now: edit it, and call it in the declaration with the root capability `providers`\n")
+	fmt.Fprintf(&b, "## of `Mamela.run` (`old = %s.imported(providers)`); what it gives back refers to them.\n", module)
+	b.WriteString("## Each resource becomes Mamela's only when a person adopts it\n")
+	b.WriteString("## (`mamela act --confirm <name> <adopt-op> ...`).\n\n")
 	b.WriteString("import Mamela\n")
 	for _, m := range slices.Sorted(maps.Keys(uses)) {
 		names := slices.Sorted(maps.Keys(uses[m]))
 		fmt.Fprintf(&b, "import %s.{%s}\n", m, strings.Join(names, ", "))
 	}
-	b.WriteString("\npub fn imported(graph: Mamela.Graph) -> Mamela.Graph {\n")
+	b.WriteString("\n## What was imported, to refer to.\npub type Imported(\n")
 	for _, d := range order {
-		fmt.Fprintf(&b, "  %s = %s\n", d.v, exprs[d])
+		typeName, _ := Names(d.kind.Kind)
+		fmt.Fprintf(&b, "  %s: %sRef,\n", d.v, typeName)
 	}
-	b.WriteString("  graph")
+	b.WriteString(")\n")
+	b.WriteString("\npub fn imported(providers: use Mamela.AnyProvider) -> Imported {\n")
+	indent := "  "
+	for _, m := range modules {
+		fmt.Fprintf(&b, "%s%s.provider(providers, |%s| {\n", indent, lastSegment(m), scope[m])
+		indent += "  "
+	}
 	for _, d := range order {
 		_, fn := Names(d.kind.Kind)
-		fmt.Fprintf(&b, "\n    |> %s.%s(%s)", lastSegment(d.module), fn, d.v)
+		fmt.Fprintf(&b, "%s%s = %s.%s(%s)\n", indent, d.v, scope[d.module], fn, exprs[d])
 	}
-	b.WriteString("\n}\n")
+	fmt.Fprintf(&b, "%sImported(\n", indent)
+	for _, d := range order {
+		fmt.Fprintf(&b, "%s  %s:,\n", indent, d.v)
+	}
+	fmt.Fprintf(&b, "%s)\n", indent)
+	for range modules {
+		indent = indent[:len(indent)-2]
+		fmt.Fprintf(&b, "%s})\n", indent)
+	}
+	b.WriteString("}\n")
 	return []byte(b.String()), nil
 }
 
@@ -313,4 +356,14 @@ func literal(s string) string {
 // lastSegment is the name a module is called by once imported ("Aws.Kinds": Kinds).
 func lastSegment(module string) string {
 	return module[strings.LastIndex(module, ".")+1:]
+}
+
+// providerOfModule is the provider whose generated module is module.
+func providerOfModule(all []Imports, module string) string {
+	for _, p := range all {
+		if p.Module == module {
+			return p.Manifest.Provider
+		}
+	}
+	return module
 }

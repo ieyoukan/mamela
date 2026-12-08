@@ -1,0 +1,13 @@
+# A role's extension on k3s-1 names another node in the spec of what it declares: a defect, since an
+# extension declares only on its own node.
+import Mamela
+import Mamela.{Node}
+import Dynamic.{Text}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with ext = nodes.Extend(Node(name: "k3s-1"), ["NodeK3s"]) {
+      ext.on_node("NodeK3s", "db-1/k3s", [("node", Text("db-1")), ("role", Text("server"))])
+    }
+  })
+}

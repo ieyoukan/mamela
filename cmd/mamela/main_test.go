@@ -71,7 +71,8 @@ func TestEvalSummary(t *testing.T) {
 	for _, want := range []string{
 		"3 resources",
 		"evaluated twice, same digest",
-		"emela " + evaluate.PinnedEmela + ", wasmtime " + evaluate.PinnedWasmtime,
+		"toolchain  emela " + evaluate.PinnedEmela, // followed by "+<commit>" since emela 0.27.1
+		", wasmtime " + evaluate.PinnedWasmtime,
 		"Ec2Instance  app-server        via provider ec2-example",
 		"service nginx enabled, running on app-server",
 	} {
@@ -305,5 +306,26 @@ func TestCheckJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil || code != 1 || len(out.Diagnostics) != 3 ||
 		out.Diagnostics[0].Severity != "error" || !strings.HasPrefix(out.Diagnostics[0].Code, "MAM-GRAPH-") || out.Diagnostics[0].Resource == "" {
 		t.Errorf("invalid graph: code=%d %+v %v", code, out.Diagnostics, err)
+	}
+}
+
+// What a plan may do and what only a person asks for read differently in eval: a removing operation
+// says when it happens, an explicit one that only `mamela act` does it.
+func TestEvalSaysWhenAnOperationHappens(t *testing.T) {
+	dir := toolchainDir(t)
+	code, stdout, stderr := runCLI("eval", "--toolchain", dir, filepath.Join("..", "..", "examples", "kv-demo"))
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	for _, want := range []string{
+		"delete-item      kv-example kv:Write web on kv-namespace <items>\n                              only once the declaration no longer has it and Mamela made it; approved on the Control Plane's host (ADR 0013)",
+		"adopt-item       kv-example kv:Write web on kv-namespace <items>\n                              never planned: only `mamela act --confirm` adopts it",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("eval lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "create-item      kv-example kv:Write web on kv-namespace <items>\n                              never") {
+		t.Errorf("a planned operation is said to be explicit:\n%s", stdout)
 	}
 }

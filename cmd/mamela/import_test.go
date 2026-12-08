@@ -79,7 +79,7 @@ max_items = 10
 		}
 	}
 	src, _ := os.ReadFile(filepath.Join(decl, "src/imported.emel"))
-	if !strings.Contains(string(src), `kv_item_legacy = KvItem(name: "legacy", value: "old", labels: ["a", "b"])`) {
+	if !strings.Contains(string(src), `kv_item_legacy = kv_kinds.kv_item(KvItem(name: "legacy", value: "old", labels: ["a", "b"]))`) {
 		t.Fatalf("imported.emel:\n%s", src)
 	}
 	if code, out := imp(decl); code != 1 || !strings.Contains(out, "MAM-IMP-0002") {
@@ -87,14 +87,14 @@ max_items = 10
 	}
 
 	// The declaration uses what was imported.
-	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte(`import Std.Console.{SystemConsole}
-import Mamela
+	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte(`import Mamela
+import Kv
 import Imported
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty() |> Imported.imported |> Mamela.print
-  }
+  Mamela.run(|_nodes, providers| {
+    Imported.imported(providers)
+  })
 }
 `), 0o644)
 	planDigest := regexp.MustCompile(`mamela approve (sha256:[0-9a-f]+)`)
@@ -168,7 +168,7 @@ fn main() {
 
 	// Mamela adopted it and did not make it: once the declaration no longer has it, it is kept
 	// (MAM-PLAN-0308), never deleted (ADR 0013 deletes only what the declaration made).
-	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte("import Std.Console.{SystemConsole}\nimport Mamela\n\nfn main() {\n  with SystemConsole {\n    Mamela.empty() |> Mamela.print\n  }\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte("import Mamela\n\nfn main() {\n  Mamela.run(|_nodes, _providers| ())\n}\n"), 0o644)
 	if out := plan(); !strings.Contains(out, "= KVItem legacy  [retained]") || !strings.Contains(out, "MAM-PLAN-0308") || strings.Contains(out, "- KVItem legacy") {
 		t.Fatalf("an adopted item no longer declared:\n%s", out)
 	}

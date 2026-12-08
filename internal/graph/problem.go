@@ -36,6 +36,7 @@ const (
 	CodeCycle             Code = "MAM-GRAPH-0108"
 	CodeUnsafeText        Code = "MAM-GRAPH-0109" // text that does not show as itself (A9)
 	CodeConflict          Code = "MAM-GRAPH-0110" // two declarations of one thing that contradict each other
+	CodeUnknownProvider   Code = "MAM-GRAPH-0111" // a provider (or its kind) that none of the declaration's Pomes provides
 )
 
 // Problem is one thing wrong with a graph, written for a person: what, where, why, and what to do.

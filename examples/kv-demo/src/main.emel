@@ -1,18 +1,14 @@
 # Items of the example key-value API, through its provider. Importing Kv (examples/kv/pome) is all
 # it takes to use the provider; mamela.providers.toml says where the API is.
 
-import Std.Console.{SystemConsole}
 import Mamela
 import Kv.{KvItem}
 
-fn infrastructure() -> Mamela.Graph {
-  Mamela.empty()
-    |> Kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
-    |> Kv.kv_item(KvItem(name: "db", value: "v1", labels: []))
-}
-
 fn main() {
-  with SystemConsole {
-    infrastructure() |> Mamela.print
-  }
+  Mamela.run(|_nodes, providers| {
+    Kv.provider(providers, |kv| {
+      kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
+      kv.kv_item(KvItem(name: "db", value: "v1", labels: []))
+    })
+  })
 }

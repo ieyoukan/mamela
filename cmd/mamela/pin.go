@@ -29,7 +29,7 @@ func runPin(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprint(stderr, "Usage: mamela pin [--check | --verify] [flags] <pome-dir>\n\n"+
 			"Evaluates the declaration, finds the downloads it declares without their sha256 (Mamela.artifact_pinned,\n"+
-			"Mamela.apt_repo_pinned, K3s.server_pinned, K3s.agent_pinned), downloads each one "+sumfile.Name+" lacks\n"+
+			"an AptRepo whose key_sha256 is \"\", k3s.server_pinned, k3s.agent_pinned), downloads each one "+sumfile.Name+" lacks\n"+
 			"(https only, at most 512 MiB) and writes its sha256 there, without the lines no longer needed.\n"+
 			"A GitHub release's asset is compared with the digest GitHub lists for it. Evaluating never\n"+
 			"downloads: commit "+sumfile.Name+" with the declaration.\n\nFlags:\n")

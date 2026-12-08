@@ -12,13 +12,13 @@
 - **タグは `pome/<名前>/vX.Y.Z`、注釈付き、マージコミットに付ける。** そのタグの `Pome.toml` の `version` は X.Y.Z と同じでなければならない。軽量タグ、版と食い違うタグ、`vMAJOR.MINOR.PATCH` でないタグは検査が落ちる。
 - **examples の `[dependencies]` は、`[replace]` が指す checkout の `version` と同じにする。** examples は checkout の Pome をビルドするので、公開版にない API を使っても CI は通ってしまう。要求する版を checkout の版に結ぶと、API を足した版を出すとき、同じ PR で examples の要求も上がる。`internal/evaluate/testdata/` の壊れた Pome は対象外。
 - **公開する Pome が、このリポジトリの別の Pome に依存するときは、公開済みの版を書く**（`[replace]` なし）。その版のタグがなければ検査が落ちる。`Pome.lock` に残る commit とタグの commit が違うとき（取得したあとにタグを動かしたとき）も落ちる。
-- **版の付け方（0.x のあいだ）:** 互換のない変更（API の削除・変更、Graph の形の変更）は minor、追加と修正は patch。0.3.0 から 0.3.1（`Mamela.mamelet` の追加）、K3s の 0.1.0 から 0.1.1（`K3s.manifest` の追加）がその例。
+- **版の付け方（0.x のあいだ）:** 互換のない変更（API の削除・変更、Graph の形の変更）は minor、追加と修正は patch。0.3.0 から 0.3.1（`Mamela.mamelet` の追加）、K3s の 0.1.0 から 0.1.1（`K3s.manifest` の追加）は patch の例。0.4.2 から 0.5.0（宣言の API を `Graph |>` から capability に置き換えた。ADR 0017）は minor の例。
 
-## 手順（Mamela Pome を 0.3.2 にする場合）
+## 手順（Mamela Pome を 0.5.0 にする場合）
 
 1. **PR で版を上げる。** 変更と同じ PR で次を行う。
-   - `pome/mamela/Pome.toml` の `version = "0.3.2"`。
-   - examples の `Pome.toml`（`examples/homelab`、`examples/kv-demo`、`examples/kv/pome`、`examples/ec2/pome`）の `[dependencies]` の `github.com/ieyoukan/mamela/pome/mamela` を `"v0.3.2"` に。`[replace]` に載る依存は `Pome.lock` に書かれないので、lock は変わらない。
+   - `pome/mamela/Pome.toml` の `version = "0.5.0"`（0.5.0 は `emela = "0.29.0"` も。Emela を上げる PR〔`toolchain.lock`〕が先か同じ PR）。
+   - examples の `Pome.toml`（`examples/homelab`、`examples/kv-demo`、`examples/kv/pome`、`examples/ec2/pome`）の `[dependencies]` の `github.com/ieyoukan/mamela/pome/mamela` を `"v0.5.0"` に。`[replace]` に載る依存は `Pome.lock` に書かれないので、lock は変わらない。
    - README の版の記述（`Try the current implementation`）と、新しい kind を出すなら [graph-schema.md](graph-schema.md) の互換表。
    - `scripts/check.sh` を通す。
 2. **PR をマージする。** マージコミットにする（タグを付ける先になる）。
@@ -27,11 +27,11 @@
    ```sh
    git fetch origin && git checkout main && git merge --ff-only origin/main
    scripts/check-pome-versions.sh        # main の内容とまだ付けていないタグ: 通ること
-   git tag -a pome/mamela/v0.3.2 -m "Mamela Pome 0.3.2" <マージコミット>
-   git push origin pome/mamela/v0.3.2
+   git tag -a pome/mamela/v0.5.0 -m "Mamela Pome 0.5.0" <マージコミット>
+   git push origin pome/mamela/v0.5.0
    ```
 
-   **付けたタグは動かさない。** 付け替えも、削除して付け直すこともしない（取得済みの `Pome.lock` と sumdb が食い違い、`scripts/check-pome-versions.sh` も `pome/k3s` の lock の commit との食い違いで落ちる）。誤った版は、新しい版（0.3.3）で直す。
+   **付けたタグは動かさない。** 付け替えも、削除して付け直すこともしない（取得済みの `Pome.lock` と sumdb が食い違い、`scripts/check-pome-versions.sh` も `pome/k3s` の lock の commit との食い違いで落ちる）。誤った版は、新しい版（0.5.1）で直す。
 4. **取れることを確かめる。** 空の `EMELA_POME_CACHE` で、その版を依存に書いた作業用の Pome に `emela pome install` を実行する（proxy と sumdb を通って取れること）。
 
 ## k3s の Pome が Mamela の Pome に依存する
@@ -39,6 +39,7 @@
 `pome/k3s` の `[dependencies]` は、Mamela の Pome の**公開済みの版**を名指す（`[replace]` なし。いま `v0.3.0`）。Emela は、依存の中で要求された版のうち**最も高いもの**を選ぶ（k3s 0.1.1 が `v0.3.0` を要求し、宣言が `v0.3.1` を要求すると `v0.3.1` でビルドされる）。だから k3s の要求は、K3s が動く**最低の版**を意味する。
 
 - **上げるとき:** (a) K3s が Mamela の Pome の新しい API を使うようになった、(b) Mamela の Pome が互換のない変更（minor）をして、K3s がそれに合わせた。
+- **K3s 0.2.0 は (b):** Mamela 0.5.0 の capability の API（`nodes.Extend` が開く `Mamela.Extension`）で書き直し、`v0.5.0` を要求する（ADR 0017 の 4、9。まだ出していない）。K3s 0.1.x は 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、`v0.5.0` を要求する宣言とは一緒にビルドできない（Emela は 0.5.0 を選ぶ）。k3s を使う宣言のリポジトリは、K3s 0.2.0 が出るまで Mamela 0.4.x のままにする。
 - **上げないとき:** 上のどちらでもないとき。上げると、K3s を使う宣言はすべて新しい Mamela の Pome を引き込む。それが新しい kind を出すなら、古い Mamela のバイナリでは MAM-GRAPH-0005 になる（下の「バイナリとの互換」）。
 - **順序:** Mamela の Pome を公開（タグの push まで）してから、k3s の PR を出す。同じ PR では出せない（k3s の依存は、タグのある版でなければならない）。k3s の PR で次を行う。
   1. `pome/k3s/Pome.toml` の依存を、公開した版に上げる。
@@ -52,15 +53,16 @@
 
 順序は次のとおり。
 
-1. **バイナリ:** 新しい Pome が新しい kind や field を出すなら、先に Control Plane の `mamela`（と `mamelacd`）を、それを受け付ける版にする（下の「バイナリとの互換」）。
+1. **バイナリ:** 新しい Pome が新しい kind や field を出すなら、先に Control Plane の `mamela`（と `mamelacd`）を、それを受け付ける版にする（下の「バイナリとの互換」）。Pome の `emela` が上がったときも同じである。Mamela Pome 0.5.0 は `emela = "0.29.0"` でビルドに Emela 0.29.0 が要るので、先に Control Plane の `mamela` を Emela 0.29.0 を固定した版（`toolchain.lock`）にし、`/etc/mamela/api.env` の `MAMELA_TOOLCHAIN_DIR` が指すツールチェーンも同じ版にする（Mamela の checkout なら `scripts/install-toolchain.sh`。`mamela toolchain` で、選ばれたものと照合の結果を確かめる。固定と違う emela は MAM-EVAL-0001 で動かさない）。新しい `mamela` は、まだ上げていない 0.4.x の宣言もそのまま評価する（Emela の版の警告が出るだけ）。
 2. **Pome キャッシュ:** Control Plane のホストで、運用の `EMELA_POME_CACHE`（`/etc/mamela/api.env` で指しているもの。`mamela toolchain` で確かめられる）に対して、新しい `Pome.toml` と `Pome.lock` のある宣言のディレクトリから `emela pome install` を実行する。ネットワークを使い、proxy と sumdb を通って取る。使う emela は固定版（`toolchain.lock`）で、`mamela api` を動かすユーザーが読めるようにする。
-3. **宣言のリポジトリ:** 新しい版に `[dependencies]` を上げ、`emela pome install` で `Pome.lock` を更新して、まとめて PR にする。mamelacd が plan をコメントする（キャッシュにあるので成功する）。plan を読んで承認し、マージする。
+3. **信用する Pome:** 版を上げた Pome が root の capability を受け取るもの（Mamela の Pome、K3s の Pome、provider の Pome）なら、運用者が新しい版の src を読み、新しい `Pome.lock` のある宣言のディレクトリで `mamela provider pin <宣言のディレクトリ>` を実行して、出た行で Control Plane の `mamela.providers.toml` の `[trusted_pomes]` を書き直す（ADR 0018）。書き直す前に宣言を進めると、plan は MAM-PRV-0013（固定と違う）で止まる。
+4. **宣言のリポジトリ:** 新しい版に `[dependencies]` を上げ、`emela pome install` で `Pome.lock` を更新して、まとめて PR にする。mamelacd が plan をコメントする（キャッシュにあるので成功する）。plan を読んで承認し、マージする。
 
 キャッシュに古い版を残してよい。古い宣言（まだ上げていない別の宣言のリポジトリ）がそれを使う。
 
 ## バイナリとの互換
 
-新しい kind（や field）を出す Pome の版を、それを知らない古い Mamela のバイナリが読むと、評価の結果の検査で MAM-GRAPH-0005（知らない kind）または MAM-GRAPH-0003（知らない member）になる。Pome の版と、要るバイナリの対応は [graph-schema.md の「Pome の版と Mamela のバイナリ」](graph-schema.md#pome-の版と-mamela-のバイナリ) の表にある。新しい kind や field を足す PR は、その表に行を足す。
+新しい kind（や field）を出す Pome の版を、それを知らない古い Mamela のバイナリが読むと、評価の結果の検査で MAM-GRAPH-0005（知らない kind）または MAM-GRAPH-0003（知らない member）になる。Pome の版と、要るバイナリの対応は [graph-schema.md の「Pome の版と Mamela のバイナリ」](graph-schema.md#pome-の版と-mamela-のバイナリ) の表にある。新しい kind や field を足す PR は、その表に行を足す。Pome の `emela` を上げた版も同じで、その emela を固定したバイナリでなければビルドが失敗する（MAM-EVAL-0101。Mamela Pome 0.5.0 は Emela 0.29.0）。
 
 ## この検査が見ないこと
 

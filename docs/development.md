@@ -1,7 +1,7 @@
 # Mamela — 開発ガイド / 実装ロードマップ
 
 > Draft / 2026-11-08。以下は開発計画であり、記載のコマンドや機能が Mamela で実装済みとは限らない。
-> Emela は v0.27.0 を基準にする。
+> Emela は v0.27.0 を基準に始め、2026-12-01 に v0.29.0 に上げた（[emela-wasm.md](emela-wasm.md) の「Emela 0.29」）。
 
 ## 進め方の方針
 
@@ -330,6 +330,7 @@ Ubuntu 24.04 の公式の apt には、kubelet・kubeadm・k3s のどれもな�
 
 - 最初から大規模なディレクトリ雛形を作らず、動く PoC に沿って追加。
 - Emela の未実装 API を仮定しない。未知の仕様は `emela-spec` と upstream `spec/` を参照。
+- 宣言の API（`pome/mamela`）は capability で書く（Mamela Pome 0.5.0、[ADR 0017](adr/0017-capabilities-in-declarations.md)）。資源は、`Mamela.run` の root が開く capability の操作でしか足せないようにする。組み込みの種類を足すときは、`nodes.Machine` が実装する effect を種類ごとに 1 つ足し、そのコメントに plan の操作と承認を書く。宣言から policy・承認を変える手段は作らない。Graph の JSON を変えずに API を変えたときは、examples の Graph の digest が変わらないことで確かめる。
 - 無許可の外部コマンド、APT/VM の削除、自動の破壊的操作をテスト対象外にしない。
 - 新機能には少なくとも正常系・拒否系・障害再試行のテストを付ける。
 - 時刻・乱数・map の反復順に依存するコードを、計画と評価の経路に入れない。時刻は Fake Clock か Snapshot から受け取る。

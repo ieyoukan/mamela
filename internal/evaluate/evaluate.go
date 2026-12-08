@@ -277,6 +277,16 @@ func (e *Evaluator) build(ctx context.Context, dir, work string) (string, error)
 					"(in the Mamela repository, scripts/install-toolchain.sh does this)", abs, cache, e.Toolchain.Emela),
 				Detail: detail}
 		}
+		if strings.Contains(detail, "internal error in monomorphisation") {
+			// Emela 0.29.0 type-checks, then fails here, when a capability of several effects is
+			// given to a handler's init whose parameter takes fewer (ADR 0017, section 8).
+			return "", &Error{Code: CodeBuildFailed, Stage: StageBuild,
+				Message: "the Emela compiler failed on the declaration (an internal error of emela, which `emela check` does not show)",
+				Hint: "if a capability of several effects (`use A + B`) is given to a handler's init that takes fewer, " +
+					"give it to a function instead (write the recipe as a function, not a handler), or pass it " +
+					"through a function whose parameter has the narrower type first",
+				Detail: detail}
+		}
 		return "", &Error{Code: CodeBuildFailed, Stage: StageBuild,
 			Message: "the Emela source did not compile",
 			Hint:    "fix the errors below; `emela check` in the Pome shows the same diagnostics",
@@ -404,7 +414,9 @@ func (e *Evaluator) run(ctx context.Context, wasmPath string) ([]byte, string, e
 			Hint:    "look for data that grows without bound", Detail: errText}
 	case exitCode == 101:
 		return nil, errText, &Error{Code: CodeProgramDefect, Stage: StageRun,
-			Message: "the program stopped with a defect (a bug such as division by zero)", Detail: errText}
+			Message: "the program stopped with a defect (a bug such as division by zero, or a declaration Mamela's Pome refuses while it runs)",
+			Hint:    "the defect's line below says what went wrong; for one of Mamela's Pome, it says how to declare it instead",
+			Detail:  errText}
 	case exitCode == 1 && hasLinePrefix(errText, "error: "):
 		return nil, errText, &Error{Code: CodeProgramError, Stage: StageRun,
 			Message: "the program ended with an error", Detail: errText}

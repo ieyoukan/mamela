@@ -1,6 +1,6 @@
 // Package external connects providers that run as separate programs to plan and apply.
 //
-// A provider comes with a Pome: the Pome's Emela library declares its kinds (Mamela.provided),
+// A provider comes with a Pome: the Pome's Emela library declares its kinds (through Mamela.Provided),
 // and the Pome holds the program and mamela-provider.toml naming it. Importing the Pome in a
 // declaration is how a user chooses a provider and its version; Pome.lock and the sumdb pin its
 // contents, the program included. Which version runs is still checked: the plan records the

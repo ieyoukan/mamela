@@ -97,7 +97,7 @@ state_db = "`+filepath.Join(dir, "mamelacd.db")+`"
 		os.WriteFile(filepath.Join(tree, "infra/Pome.toml"), pome, 0o644)
 		items := ""
 		if value != "" {
-			items = `|> Kv.kv_item(KvItem(name: "web", value: "` + value + `", labels: []))`
+			items = `kv.kv_item(KvItem(name: "web", value: "` + value + `", labels: []))`
 		}
 		os.WriteFile(filepath.Join(tree, "infra/src/main.emel"), []byte(`import Std.Console.{SystemConsole}
 import Mamela
@@ -105,7 +105,12 @@ import Kv.{KvItem}
 
 fn main() {
   with SystemConsole {
-    Mamela.empty() `+items+` |> Mamela.print
+    Mamela.run(|_nodes, providers| {
+      Kv.provider(providers, |kv| {
+        `+items+`
+        ()
+      })
+    })
   }
 }
 `), 0o644)

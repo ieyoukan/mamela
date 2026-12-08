@@ -3,19 +3,19 @@
 lockfile_version = 2
 
 [[tools."github:emela-lang/emela"]]
-version = "0.27.0"
+version = "0.29.0"
 backend = "github:emela-lang/emela"
-specifiers = ["0.27.0"]
+specifiers = ["0.29.0"]
 
 [tools."github:emela-lang/emela"."platforms.linux-x64"]
-checksum = "sha256:db25af80d5fcd1ce32f37a1b21fb93cc3dd6650816f660cc526729b27057ea8c"
-url = "https://github.com/emela-lang/emela/releases/download/v0.27.0/emela-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/emela-lang/emela/releases/assets/721272144"
+checksum = "sha256:471ec135da621de9328eea5720414990828d98d8c28f09f948dc72cb2a000b6e"
+url = "https://github.com/emela-lang/emela/releases/download/v0.29.0/emela-v0.29.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/emela-lang/emela/releases/assets/797219215"
 
 [tools."github:emela-lang/emela"."platforms.macos-arm64"]
-checksum = "sha256:f2075416bc5fc1569ce96e656758cc39c5a29fd121f8ce87a25fe480ce3a3103"
-url = "https://github.com/emela-lang/emela/releases/download/v0.27.0/emela-v0.27.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/emela-lang/emela/releases/assets/721271836"
+checksum = "sha256:d9375e4ead24ebb55bacbd774f15d1fab31d3d6069d4d2e5967d8b69a8bc58a0"
+url = "https://github.com/emela-lang/emela/releases/download/v0.29.0/emela-v0.29.0-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/emela-lang/emela/releases/assets/797221470"
 
 [[tools.go]]
 version = "1.27.3"

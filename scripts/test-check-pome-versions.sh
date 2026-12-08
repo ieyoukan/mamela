@@ -28,7 +28,7 @@ g init -q .
 write pome/lib/Pome.toml '[pome]
 name = "example.invalid/repo/pome/lib"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "Lib"
 
 [dependencies]
@@ -39,7 +39,7 @@ write pome/lib/Pome.lock 'version = 1'
 write examples/ex/Pome.toml '[pome]
 name = "example.invalid/repo/examples/ex"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [dependencies]
 "example.invalid/repo/pome/lib" = "v0.1.0"
@@ -61,7 +61,7 @@ g tag -a pome/lib/v0.1.0 -m "Lib Pome 0.1.0"
 write pome/app/Pome.toml '[pome]
 name = "example.invalid/repo/pome/app"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "App"
 
 [dependencies]
@@ -206,7 +206,7 @@ fresh new-pome
 write pome/fresh/Pome.toml '[pome]
 name = "example.invalid/repo/pome/fresh"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "Fresh"'
 write pome/fresh/src/lib.emel 'pub fn f() { 1 }'
 expect "a Pome with no tag yet (the first version)" pass

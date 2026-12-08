@@ -237,7 +237,7 @@ apply は、今のプロバイダーの digest が plan と違えば何も実行
 
 ## 未解決
 
-- WASM のプロバイダーを書く言語と SDK: 段階 2a では Go（wasip1）の SDK を用意した。Rust（wasip2）は、今の component の許可リストでは std の import（`wasi:filesystem` など）が拒否されるので、許可リストを広げるか、std を使わない書き方を示す必要がある。Emela 0.27 の仕様には stdin を読む標準ライブラリがなく、今は Emela でプロバイダーを書けない。
+- WASM のプロバイダーを書く言語と SDK: 段階 2a では Go（wasip1）の SDK を用意した。Rust（wasip2）は、今の component の許可リストでは std の import（`wasi:filesystem` など）が拒否されるので、許可リストを広げるか、std を使わない書き方を示す必要がある。Emela 0.27 の仕様には stdin を読む標準ライブラリがなく、今は Emela でプロバイダーを書けない（0.28 で `Std.Process` に Stdin が入ったが、0.29 でも `SystemStdin` は WASM で使えない）。
 - JSON の本文: v1 の `host/request` は、クエリとフォームしか送れない。JSON の本文を送る API のために、本文のどこを「パラメータ」として許可と照合するかを決める。
 - エディタの位置情報: Graph はソースの位置を持たない。Emela が値に位置を付けられるかは、upstream の課題である。
 - AWS の、作成時に決まる ID: 作成前はリクエストタグの条件で絞り、作成後は host が応答から ID を記録して許可に結びつける。

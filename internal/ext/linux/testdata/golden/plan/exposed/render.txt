@@ -1,4 +1,4 @@
-Plan sha256:20d8a47d75c5
+Plan sha256:fe93c4eeb40d
   revision  sha256:4f86ac1dd34c
   observed  2026-11-17T12:01:00Z (snapshot sha256:27fadad03e95)
   policy    sha256:b2ad900beffb
@@ -12,7 +12,7 @@ Plan sha256:20d8a47d75c5
       + listen 8080
       + workers 4
       restart: app (each only if it runs: systemctl try-restart)
-    linux.write-file: needs approval (MAM-POL-0220 writes a file on the node as root, with exactly the content, mode and owner of this plan, and restarts the services it names)
+    linux.write-file: needs approval (MAM-POL-0220 writes a file on the node as root, with exactly the content, mode and owner of this plan, then runs its check (if any, putting it back if it fails), reloads the active services it names to reload and restarts the running ones it names to restart)
       hint: read the whole content in this plan: a file can change how the node runs (a unit, a cron job, a service's configuration)
     warning MAM-PLAN-0144 /etc/app/app.conf on web is below /etc/app (0775 deploy:deploy), which user deploy, group deploy can change: they can replace what Mamela writes there (owned by root:root), or put something in its way
       hint: write the file under a directory only root can change (such as /etc/<app> or /opt/<app>), or make the directory root's by hand (chown root:root, chmod go-w)

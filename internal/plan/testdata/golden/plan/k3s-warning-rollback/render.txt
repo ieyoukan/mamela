@@ -1,4 +1,4 @@
-Plan sha256:6d0af50c5904
+Plan sha256:1b3cc39b1298
   revision  sha256:928c55355029
   observed  2026-11-08T12:00:00Z (snapshot sha256:152e073d4279)
   policy    sha256:b2ad900beffb
@@ -14,7 +14,7 @@ Plan sha256:6d0af50c5904
     upgrade-k3s: needs approval (MAM-POL-0212 replaces the k3s binary (a release pinned by sha256) and restarts k3s on this node: a server's API is unavailable while it restarts, and an agent's node is not Ready)
       hint: check the release against the k3s release page and that agents are not newer than the server; back up the server's data first
     warning MAM-GRAPH-0202 k3s is declared on srv, but nothing declares its service: the binary is installed and k3s is not started or kept running (the plan says in sync)
-      hint: declare the service of k3s on the node: Mamela.service(graph, node, "k3s", enabled: true, running: true)
+      hint: declare the service of k3s on the node's machine: Mamela.running(m, "k3s") (the effect Mamela.Services)
     warning MAM-PLAN-0401 k3s on srv runs v1.37.2+k3s1 and the declaration takes it back to v1.30.0+k3s1, a rollback of 7 minor releases: Kubernetes does not support downgrades, and what the newer release stored the older may not read
       hint: if this is a typo, fix the version and the sha256; to really go back, restore the cluster from a snapshot taken at that release (Mamela does not roll a cluster back)
 = TestVM srv  [in sync]  via test

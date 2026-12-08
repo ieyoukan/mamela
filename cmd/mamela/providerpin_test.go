@@ -68,6 +68,13 @@ func TestProviderPins(t *testing.T) {
 	if code, out := mamela("provider", "pin", "--providers", config("", ""), pome, "nobody"); code != 1 || !strings.Contains(out, "no provider nobody") {
 		t.Fatalf("an unknown provider: %d\n%s", code, out)
 	}
+	// For a declaration, the Pomes given a root capability, to trust by their hash (ADR 0018): the
+	// checkout's are [replace] directories, which only their published versions can be.
+	if code, out := mamela("provider", "pin", "--providers", config("", ""), "--toolchain", tools, "../../examples/kv-demo"); code != 0 ||
+		!strings.Contains(out, "[trusted_pomes]") ||
+		!strings.Contains(out, "# github.com/ieyoukan/mamela/pome/mamela is a [replace] directory: take the published version (Pome.lock) to trust it") {
+		t.Fatalf("the Pomes to trust: %d\n%s", code, out)
+	}
 
 	plan := func(providers string) (int, string) {
 		t.Helper()
@@ -90,7 +97,14 @@ func TestProviderPins(t *testing.T) {
 	if code, out := plan(config("strict_pins = true\n", "")); code != 1 || !strings.Contains(out, "MAM-PRV-0010") {
 		t.Fatalf("plan, strict_pins without a pin: %d\n%s", code, out)
 	}
-	if code, out := plan(config("strict_pins = true\n", "program_sha256 = \""+good+"\"\n")); code != 0 {
-		t.Fatalf("plan, strict_pins with the pin: %d\n%s", code, out)
+	// With the program pinned, strict_pins still refuses the Pomes given a root capability that the
+	// operator does not trust (ADR 0018): here Mamela's and the kv provider's, [replace] directories
+	// of the checkout, which cannot be trusted. Without strict_pins, they are warned about.
+	if code, out := plan(config("strict_pins = true\n", "program_sha256 = \""+good+"\"\n")); code != 1 || !strings.Contains(out, "MAM-PRV-0014") ||
+		!strings.Contains(out, "github.com/ieyoukan/mamela/pome/mamela") || !strings.Contains(out, "[replace] directory") {
+		t.Fatalf("plan, strict_pins with the program pinned: %d\n%s", code, out)
+	}
+	if code, out := plan(config("", "program_sha256 = \""+good+"\"\n")); code != 0 || !strings.Contains(out, "MAM-PRV-0014") {
+		t.Fatalf("plan, the Pomes not trusted: %d\n%s", code, out)
 	}
 }

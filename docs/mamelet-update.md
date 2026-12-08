@@ -6,13 +6,13 @@ mamelet（各マシンのエージェント）の版は、宣言で固定し（`
 
 1. 新しい mamelet を作る（`scripts/build-mamelet.sh`。linux/amd64）。
 2. Control Plane のホストの `controlplane.mamelet_binary`（サイト設定）に置く（配るのはこのファイル）。`mamela serve` は、ファイルの大きさか更新時刻が変わると読み直すので、再起動は要らない（0.3.2 より前の serve は起動時にしか読まないので、再起動する）。
-3. その sha256 を宣言に書く（`Mamela.mamelet(graph, node, "0.9.1", "<sha256>")`）。ノードごとに 1 つ。
+3. その sha256 を宣言に書く（`with m = nodes.Machine(node)` の `m.mamelet("0.9.1", "<sha256>")`。effect `Mamela.Mamelet`。Mamela Pome 0.5.0 より前は `Mamela.mamelet(graph, node, "0.9.1", "<sha256>")`）。ノードごとに 1 つ。
 4. plan を見る。ノードごとに `update-mamelet`（承認が要る）が出る。ノードは **1 台ずつ、名前の順** で、前のノードが宣言した版で動くまで、次は待つ（MAM-PLAN-0120）。
 5. 承認して apply する（`sync = "push"` なら push が承認）。
 
 先に新しい Control Plane（`mamela`、`mamela serve`）にしてから、mamelet を更新する（新しい mamelet の報告は、古い Control Plane が読めない）。0.3.2 の mamelet は、証明書を自分で更新する。古い Control Plane は更新の要求を知らない（404）が、mamelet は何もせずに動き続ける。更新できない古い mamelet は、登録から 1 年で切れる（30 日前から CP のログと plan が警告する。[recovery.md](recovery.md) の 6）。
 
-mamelet 0.10.0（Mamela 0.4.0）から、報告が受け取る拡張を挙げる（`extensions`。ADR 0016 の能力の申告）。これも Control Plane を先に更新する。新しい Control Plane は、0.9.x の mamelet の報告を読み、その revision に拡張の部分（`ext`）を入れない（0.9.x はそのまま動く）。そのノードに宣言した linux の資源（`NodeFile` など）は、plan で Blocked（MAM-PLAN-0122）になり、動いている mamelet の版を示す。宣言で 0.10.0 に更新すると、次の plan から扱われる。更新（`Mamela.mamelet`）と linux の資源を同じ宣言に書いたときは、資源は Blocked でなく、その更新を待つ（Waiting、MAM-PLAN-0123）。plan に Blocked がないので、mamelacd の `sync = "push"` も更新を承認して apply する。mamelet の版は `scripts/build-mamelet.sh` が `0.10.0+<commit>` の形にする（`internal/mamelet/release.go` の `Release`）。逆に、linux の資源のあるノードで `Mamela.mamelet` を 0.10.0 より古いラベルの版に戻すと、資源は plan で Blocked（MAM-PLAN-0122）になる（戻したあと、ノードは linux を受け取らない）。更新の grant が出ているあいだ、新しいバイナリが報告するまで、`mamela serve` はどの拡張の部分も配らない（戻した 0.9.x が `ext` のある revision を断らないように）。**Control Plane を 0.4.0 に更新する前に `mamela backup` を取る。** 0.10.0 の mamelet が一度報告すると、0.3.x の Control Plane は DB の報告と revision を読めない（戻し方は [復旧](recovery.md) の 8）。
+mamelet 0.10.0（Mamela 0.4.0）から、報告が受け取る拡張を挙げる（`extensions`。ADR 0016 の能力の申告）。これも Control Plane を先に更新する。新しい Control Plane は、0.9.x の mamelet の報告を読み、その revision に拡張の部分（`ext`）を入れない（0.9.x はそのまま動く）。そのノードに宣言した linux の資源（`NodeFile` など）は、plan で Blocked（MAM-PLAN-0122）になり、動いている mamelet の版を示す。宣言で 0.10.0 に更新すると、次の plan から扱われる。更新（`NodeMamelet`）と linux の資源を同じ宣言に書いたときは、資源は Blocked でなく、その更新を待つ（Waiting、MAM-PLAN-0123）。plan に Blocked がないので、mamelacd の `sync = "push"` も更新を承認して apply する。mamelet の版は `scripts/build-mamelet.sh` が `0.10.0+<commit>` の形にする（`internal/mamelet/release.go` の `Release`）。逆に、linux の資源のあるノードで、宣言の mamelet（`NodeMamelet`）を 0.10.0 より古いラベルの版に戻すと、資源は plan で Blocked（MAM-PLAN-0122）になる（戻したあと、ノードは linux を受け取らない）。更新の grant が出ているあいだ、新しいバイナリが報告するまで、`mamela serve` はどの拡張の部分も配らない（戻した 0.9.x が `ext` のある revision を断らないように）。**Control Plane を 0.4.0 に更新する前に `mamela backup` を取る。** 0.10.0 の mamelet が一度報告すると、0.3.x の Control Plane は DB の報告と revision を読めない（戻し方は [復旧](recovery.md) の 8）。
 
 0.3.2 から、許可（承認した操作を mamelet に許す印）には期限がある。Control Plane を更新する時点で進行中だった apply の許可（期限を持たない）は配られなくなるので、その apply は結果不明で止まる。更新のあとにもう一度 apply する。revision の形は変わらない（期限は Control Plane の中だけにあり、署名する内容に入らない）ので、古い mamelet はそのまま revision を読める。
 

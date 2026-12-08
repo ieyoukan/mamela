@@ -55,17 +55,17 @@ max_items = 10
 		os.WriteFile(filepath.Join(d, "Pome.toml"), []byte(pome), 0o644)
 		var body strings.Builder
 		for _, it := range items {
-			body.WriteString(`    |> Kv.kv_item(KvItem(name: "` + it + `", value: "v1", labels: []))` + "\n")
+			body.WriteString(`        kv.kv_item(KvItem(name: "` + it + `", value: "v1", labels: []))` + "\n")
 		}
-		os.WriteFile(filepath.Join(d, "src/main.emel"), []byte(`import Std.Console.{SystemConsole}
-import Mamela
+		os.WriteFile(filepath.Join(d, "src/main.emel"), []byte(`import Mamela
 import Kv.{KvItem}
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty()
-`+body.String()+`      |> Mamela.print
-  }
+  Mamela.run(|_nodes, providers| {
+    Kv.provider(providers, |kv| {
+`+body.String()+`      ()
+    })
+  })
 }
 `), 0o644)
 		return d

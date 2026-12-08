@@ -22,7 +22,7 @@ Mamela は、プロバイダーが正しく書かれていることを安全の�
   合わない要求は送らずに拒否し（`CodeRefused`）、記録する。
 - **効果:** 呼び出しの効果（読み取り、作成、変更、再起動、データを失いうる）は、host のカタログで決める。プロバイダーの申告は使わない。カタログが知らない呼び出しを含む操作は、つねに人の承認が要る。
 - **結果:** apply の結果（done、failed、partly-done、unknown）は、host が自分の送った要求の記録から決める。プロバイダーが成功と答えても、許可を越える要求をしていれば失敗として扱う。
-- **誰が選ぶか:** 運用者の資格情報で動くプログラムと、その要求を分類するカタログを選ぶのは、運用者である。宣言のツリーが選ぶのは、どの Pome の版を import するかまでで、`mamela.providers.toml` の `program_sha256`・`catalog_sha256` と違うバイト列は、起動しない（MAM-PRV-0009、[ADR 0015](adr/0015-provider-pinning.md)）。
+- **誰が選ぶか:** 運用者の資格情報で動くプログラムと、その要求を分類するカタログを選ぶのは、運用者である。宣言のツリーが選ぶのは、どの Pome の版を import するかまでで、`mamela.providers.toml` の `program_sha256`・`catalog_sha256` と違うバイト列は、起動しない（MAM-PRV-0009、[ADR 0015](adr/0015-provider-pinning.md)）。Pome の Emela の部分のうち、root の capability を受け取るもの（生成した `provider(providers, ...)` など）を信用するかも、運用者が `[trusted_pomes]` に `Pome.lock` の hash で決める（MAM-PRV-0013、0014、[ADR 0018](adr/0018-trusted-pomes.md)。下の「root を受け取る Pome を信用する」）。
 
 ## 始め方: `mamela provider new`（ADR 0009）
 
@@ -76,7 +76,7 @@ spec の構造体には、タグで型の情報を書く。
 
 ```go
 type InstanceSpec struct {
-	Subnet string   `json:"subnet" mamela:"ref=AwsSubnet"`              // 参照: 生成した関数が after にも入れる
+	Subnet string   `json:"subnet" mamela:"ref=AwsSubnet"`              // 参照: Emela では参照先の handle（AwsSubnetRef）。生成した関数が after にも入れる
 	Groups []string `json:"groups,omitempty" mamela:"ref=AwsSecurityGroup"`
 	Size   string   `json:"size" values:"small|large" doc:"how big"`  // 列挙
 	CPUs   *int     `json:"cpus"`                                       // 省略できる（Option[Int]）
@@ -90,7 +90,36 @@ mamela provider pome pome            # pome/src/lib.emel を、プログラム�
 mamela provider pome --check pome    # 古ければ失敗する（CI）
 ```
 
-種類ごとに、レコード型（`KVItem` なら `KvItem`）、宣言する関数（`kv_item`）、参照（`kv_item_ref`）、ノードの種類なら `kv_item_node` を生成する。参照のフィールドは参照先の型の値を取り、spec には名前を、`after` には参照を入れる。spec を持たない種類（kit を使わないプロバイダー）は、今までどおり手で書く。
+宣言は、資源を capability を通してだけ足す（Mamela Pome 0.5.0 から。[ADR 0017](adr/0017-capabilities-in-declarations.md) の 3）。生成する Pome もその形で、種類ごとに次のものを書く（例は [`examples/kv/pome/src/lib.emel`](../examples/kv/pome/src/lib.emel)）。
+
+- **spec のレコード型**（`KVItem` なら `KvItem`）。参照のフィールドの型は、参照先の handle である。
+- **宣言の結果の handle**（`KvItemRef`）。opaque で、宣言しないと手に入らない。`kv_item_ref(h)` がその `Mamela.Ref`（`after` に使う）を、ノードの種類なら `kv_item_node(h)` がその `Mamela.Node`（`nodes.Machine` に渡す）を返す。
+- **1 つの操作を持つ effect**（`KvItems`、`fn kv_item(r: KvItem) -> KvItemRef`）。コメントに、manifest のその種類の操作と、それぞれが plan に出るか・承認が要るか（policy の `autoProviderEffects`、削除なら Control Plane のホストでの承認、明示操作なら `mamela act`）、何の権限（`Needs`）が要るかを書く。レシピの型（`use Kv.KvItems`）から、LSP や `emela doc` でそのコメントを見れば、要る権限が分かる。
+- **Pome の中のコード向けの関数** `declare_kv_item(p: use Mamela.Provided, r: KvItem) -> KvItemRef`。spec に参照先の名前を、`after` にその `Ref` を入れて `p.provided(...)` を呼ぶ。
+
+さらに、すべての種類の effect を実装する handler（pub でない）と、範囲の関数 `provider(providers, |r| ...)` を 1 つ書く。`providers` は `Mamela.run` の root（`use Mamela.AnyProvider`）で、`provider` はそれで自分の provider（`PROVIDER`、manifest の名前）だけを開き、ほかの provider の資源は宣言しない。`main` は provider の名前を書かない。root を受け取るので、使う人の運用者がこの Pome を `[trusted_pomes]` で信用する（ADR 0018）。生成した Pome は src に root の名前を持つので、`declare_<kind>` に `main` が開いた `use Mamela.Provided` を渡す形（2 段）で使っても、信用していなければ警告（`strict_pins` では拒否）になる。
+
+```emela
+## KVItems of the provider "kv-example": what a recipe given `use KvItems` declares.
+##
+## - `create-item`: planned, with an approval unless every request it sends is of an effect the
+## policy's `autoProviderEffects` allows; needs kv:Write on kv-namespace items
+## - `update-item`: planned, with an approval unless every request it sends is of an effect the
+## policy's `autoProviderEffects` allows; needs kv:Write on kv-namespace items
+## - `delete-item`: planned once the declaration no longer has a resource Mamela made for it,
+## approved on the Control Plane's host; needs kv:Write on kv-namespace items
+## - `adopt-item`: explicit (`mamela act`): adopts an object Mamela did not make; needs kv:Write on
+## kv-namespace items
+pub effect KvItems {
+  ## Declares the KVItem `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create-item`, `update-item` it, each with an approval unless the policy allows its requests'
+  ## effects on its own. It is deleted (`delete-item`) once the declaration no longer has it, if
+  ## Mamela made it, with an approval on the Control Plane's host.
+  fn kv_item(r: KvItem) -> KvItemRef
+}
+```
+
+生成する部分は、種類ごとに effect を分ける。manifest の操作と plan が種類ごとだからである（型 → 種類 → 操作 → 要る権限と承認が、一本でつながる）。レシピの型は、使う種類を並べて書く（`use Kinds.AwsVpcs + Kinds.AwsSubnets`）。手で書く API は、権限の違いが大きいところだけで分けた群の effect にしてよい（ADR 0018 の 5）。mamela-aws の手で書く部分（`Aws.boundary(providers, "web", |aws| ...)`）は `Aws.Network`、`Aws.Compute`、`Aws.Containers`、`Aws.Logs`、`Aws.Iam` に分け、IAM を別にする。レシピの型は 1〜2 個になる（`use Aws.Network + Aws.Compute`）。種類ごとの細かい権限は、群の effect のコメントと `mamela eval` で見る。spec を持たない種類（kit を使わないプロバイダー）は、今までどおり手で書く（例の EC2 の Pome、[`examples/ec2/pome/src/lib.emel`](../examples/ec2/pome/src/lib.emel)。範囲の関数 `Ec2.provider(providers, |ec2| ...)` と effect `Ec2.Instances` を手で書いている）。
 
 ## kit を使わずに書く
 
@@ -223,7 +252,7 @@ VM のようなマシンを作るプロバイダーには、大きなファイ�
 - **大きさの上限:** マシンの vCPU・メモリ・ディスクのように大きさを決めるパラメータは、カタログの `measures` に書く。host は、site の予算（`[budget]`）を plan と apply の両方で確かめる（MAM-SITE-0305）。
 - **ノード:** kind に `node: true` を書くと、そのリソースは mamelet が載るマシンになる。
   - 観測では、存在するリソースについて `node`（`id`、`running`、`uptimeSeconds`）を返す。
-  - 宣言では、`Mamela.package(Ec2.node(app), "nginx")`（`examples/homelab`）のように、パッケージやサービスや k3s をその上に書ける。プロバイダーの Pome は、マシンから `Mamela.Node` を返す関数（`Ec2.node`）を用意する。
+  - 宣言では、マシンの `Mamela.Node` に `with m = nodes.Machine(node) { m.package("nginx") }` のように capability を開き（`examples/homelab`）、パッケージやサービスや k3s をその上に書ける。プロバイダーの Pome は、宣言したマシンの `Mamela.Node` を返す（例の EC2 の Pome は、宣言の操作 `ec2.launch(...)` がそれを返す。生成した Pome では、ノードの種類の `<kind>_node(h)`）。これは Pome の約束で、型は強制しない（`Mamela.Node` は誰でも作れる）。どのノードに何をするかは plan に出る。
   - Mamela は、観測した `id` で revision と登録トークンを出す。
   - マシンの `spec` に `("network", Mamela.network_spec(network))` を書くと、Mamela がその形と、固定アドレスの重複を確かめる（[graph-schema.md](graph-schema.md)）。
   - seed のネットワークは、site の規則（`network.dhcp`、`static_first`–`static_last`）で確かめる（MAM-SITE-0304）。
@@ -381,7 +410,7 @@ func TestConformance(t *testing.T) {
 
 | ファイル | 内容 |
 |---|---|
-| `src/lib.emel` | 種類ごとの型と関数。`Mamela.provided(graph, "kv-example", "KVItem", name, spec)` を呼ぶ。使う人は `Kv.kv_item(...)` と書くだけで、型の検査を受けられる。kit の種類なら `mamela provider pome` で生成する |
+| `src/lib.emel` | 種類ごとの型・handle・effect と、範囲の関数 `Kv.provider(providers, \|kv\| ...)`（root を受け取り、自分の provider を開く）。中で `Mamela.Provided` の `p.provided("KVItem", name, spec, after)` を呼ぶ。使う人は `kv.kv_item(KvItem(...))` と書くだけで、型の検査を受けられる。kit の種類なら `mamela provider pome` で生成する |
 | `provider.wasm` | プロバイダーのプログラム（WASM）。再現できる build にする（`go build -trimpath -buildvcs=false`。例では `examples/kv/build.sh`） |
 | `mamela-provider.toml` | `provider`・`version`（マニフェストと同じ）、`program`（Pome の中のパス）、`sha256`（プログラムの）、`[catalogs]`（同梱するカタログの名前とファイル） |
 | `catalogs/*.json` | API のカタログ（`mamela-catalog/v1`。上の「カタログを書いて同梱する」） |
@@ -396,16 +425,23 @@ Pome の版の中身は git のツリーそのもので、`Pome.lock` と sumdb 
 ### 使う人: import して plan・apply する
 
 1. 宣言の `Pome.toml` の `[dependencies]` に、プロバイダーの Pome を足す（`emela pome add <path>@<version>`）。どの版を使うかは、ここで決まる。
-2. 宣言で import して書く。
+2. 宣言で import して書く（[`examples/kv-demo`](../examples/kv-demo/src/main.emel)）。小さな宣言は、すべてを `main` に書く（型は推論されるので、何も書き足さなくてよい）。`main` は `Mamela.run` の root の `providers` を Pome の範囲の関数に渡し、Pome が自分の provider を開いて、その provider の資源だけを宣言する。`main` は provider の名前を書かない。
 
    ```emela
    import Mamela
    import Kv.{KvItem}
 
-   fn infrastructure() -> Mamela.Graph {
-     Mamela.empty() |> Kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
+   fn main() {
+     Mamela.run(|_nodes, providers| {
+       Kv.provider(providers, |kv| {
+         kv.kv_item(KvItem(name: "web", value: "v1", labels: ["prod"]))
+         kv.kv_item(KvItem(name: "db", value: "v1", labels: []))
+       })
+     })
    }
    ```
+
+   使い回すとき、他人にコードを渡すときは、レシピに分け、宣言する種類の effect だけを渡す（`fn items(kv: use Kv.KvItems)`）。
 
 3. API の場所と資格情報を `mamela.providers.toml` に書く。プロバイダーには渡らない。
 
@@ -422,10 +458,32 @@ Pome の版の中身は git のツリーそのもので、`Pome.lock` と sumdb 
 
    guard 用に別の読み取り専用の資格情報があるなら、`guard_token_id` と `guard_token_file` も書く。
 
-4. `mamela check <pome-dir>` で、各リソースに要る能力を確かめる。
-5. `mamela plan <pome-dir>` を実行する。プロバイダーが観測し、diff を計算する。plan は、変更ごとに対象と、送る要求をすべてパラメータまで表示する。承認するのはこの内容である。
-6. `mamela guard <pome-dir>` で、プロバイダーの guard の前の検査だけを確かめられる（読み取りだけ）。
-7. `mamela approve <digest>` で承認し、`mamela apply <digest>` で実行する。
+4. root を受け取る Pome（この Pome と Mamela の Pome）を、`src/` を読んでから `[trusted_pomes]` に固定する（下の「root を受け取る Pome を信用する」）。プログラムとカタログも固定する（その下の「プログラムとカタログを固定する」）。
+5. `mamela check <pome-dir>` で、各リソースに要る能力を確かめる。
+6. `mamela plan <pome-dir>` を実行する。プロバイダーが観測し、diff を計算する。plan は、変更ごとに対象と、送る要求をすべてパラメータまで表示する。承認するのはこの内容である。
+7. `mamela guard <pome-dir>` で、プロバイダーの guard の前の検査だけを確かめられる（読み取りだけ）。
+8. `mamela approve <digest>` で承認し、`mamela apply <digest>` で実行する。
+
+### root を受け取る Pome を信用する（ADR 0018）
+
+`Kv.provider(providers, ...)` のように root の capability（`Mamela.AnyProvider`、`Mamela.AnyNode`）を受け取る Pome は、何でも宣言できる。effect の意味を決める Mamela の Pome もそうである。宣言のツリーは依存の Pome（`Pome.toml`、`[replace]`、`Pome.lock`）を選べるので、どれを信用するかは運用者が決める。
+
+```toml
+strict_pins = true                       # 任意。信用していない、root を受け取る Pome を拒む
+
+[trusted_pomes]                          # Pome のソースのパス = Pome.lock の hash
+"github.com/ieyoukan/mamela/pome/mamela" = "h1:..."
+"github.com/ieyoukan/mamela/examples/kv/pome" = "h1:..."
+```
+
+- **値を出す:** `mamela provider pin [--providers <file>] [--check] <宣言のディレクトリ>`（provider を名指さないとき）が、root を受け取る Pome の `[trusted_pomes]` の行と、いまの設定との比べ（pinned・differs・not pinned）を出す。何も書き換えない。`[replace]` の Pome には値を出さない（信用するなら、公開した版を `Pome.lock` から使う）。Pome は Pome のキャッシュから読むので、先に `emela pome install` で入れておく。値は、Pome の `src/` を読んでから写す。
+- **何で見るか:** hash は `Pome.lock` のもの（`h1:...`）で、Emela の sumdb と `emela pome verify` が守る。Mamela は自分で hash を計算しない。root を受け取るかどうかは、`src/` の `.emel`（コメントの外）に `AnyNode`・`AnyProvider` の名前があるかで見る。型は推論しない。
+- **plan で確かめる:** 評価のすぐ後、プロバイダーを起動する前に、宣言の依存を確かめる。`mamela eval` と `mamela check` は設定を読まないので、確かめない。
+  - 固定した Pome が `[replace]` のディレクトリから来る、または `Pome.lock` の hash が固定と違う: 拒否（MAM-PRV-0013）。
+  - root を受け取る Pome が固定されていない: 警告。`strict_pins = true` なら拒否（MAM-PRV-0014）。`[replace]` の Pome は固定できないので、開発中の宣言（examples）は警告つきで plan でき、`strict_pins` では拒否される。
+  - 名前で見るので、生成した Pome は、2 段の形（`main` が開いた `use Mamela.Provided` を `declare_<kind>` に渡す）で使っても対象になる。
+- **版上げ:** 固定した Pome の版を上げる PR は、運用者が新しい hash を書くまで MAM-PRV-0013 で止まる。固定はソースごとに 1 つなので、書き換えると、古い版を使う宣言（まだ上げていない宣言、上げる PR をマージするまでの先頭）の plan が MAM-PRV-0013 で止まる。順序は [releasing.md の「公開したあと、利用側が依存を上げる」](releasing.md#公開したあと利用側が依存を上げる)。
+- **作者へ:** root を受け取る範囲の関数は、自分の provider（`PROVIDER`）や自分の種類だけを開き、ほかを宣言しない。運用者は `src/` を読んでそれを確かめる。
 
 ### プログラムとカタログを固定する（ADR 0015）
 
@@ -473,8 +531,25 @@ mamela import terraform --state /tmp/state.json <pome-dir>      # --dry-run で�
 
 1. 宣言が依存するプロバイダーが、自分の型（`aws_vpc` など）のリソースを宣言に変える。
    - 宣言は `<pome-dir>/src/imported.emel` に書かれる（関数 `Imported.imported`）。使う人のものなので、直してよい。
+   - `imported` は、プロバイダーごとに、取り込んだ種類の effect を受け取り（`pub fn imported(kv: use Kv.KvItems) -> Imported`）、取り込んだ物を宣言して、その handle の record `Imported` を返す。参照し合う物は、参照される物を先に宣言し、その handle で参照する。
    - 取り込めなかったリソースは、理由とともに表示する。Terraform が管理し続ける。
-2. 宣言で `import Imported` し、グラフに `|> Imported.imported` を足す。
+2. 宣言で `import Imported` し、そのプロバイダーの範囲の中で呼ぶ（呼び方は `imported.emel` の先頭のコメントにある）。返る record の handle で、新しく書く資源から取り込んだ物を参照できる。次は、ノードの種類の VM を取り込んだ宣言の形である（`Cloud` は `internal/pomegen/declare_test.go` の架空のプロバイダーで、このテストが、生成した Pome に対してコンパイルを確かめている）。
+
+   ```emela
+   import Mamela
+   import Cloud
+   import Imported
+
+   fn main() {
+     Mamela.run(|nodes, providers| {
+       old = Imported.imported(providers)
+       with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
+         m.package("nginx")
+       }
+     })
+   }
+   ```
+
 3. `mamela plan` では、取り込んだ物を「引き継ぐ対象」として示す（MAM-PLAN-0114）。何も変えない。
 4. 1 つずつ引き継ぐ。`import` が表示する `mamela act --confirm <name> <adopt-op> "<ID>" <pome-dir>` を、まず `--confirm` なしで見てから実行する。
 5. 引き継いだら、`terraform state rm <address>` で Terraform に忘れさせる。Mamela だけが管理するようになる。
@@ -571,7 +646,7 @@ EC2 のようなクエリ API と SigV4 の API にも、プロバイダーを�
 
 AWS のように、サービスごとに API が分かれ、クエリの API（EC2、IAM）と JSON の API（ECS、CloudWatch Logs、SSM）が混ざるクラウドにも、1 つのプロバイダーを書ける。guard と設定は 1 つにまとまる。完全な例は [`github.com/ieyoukan/mamela-aws`](https://github.com/ieyoukan/mamela-aws) にある（VPC、IAM、CloudWatch Logs、ECS on EC2 と Fargate Spot）。
 
-- **依存:** プロバイダーの Pome は、自分の型の値から Mamela の `Ref`（`import Mamela.{Ref}` して `Ref(kind: ..., name: ...)`）を作り、`Mamela.provided_after(graph, provider, kind, name, spec, after)` を呼ぶ。diff では、`Dependencies` にある依存先の ID（security group の ID、cluster の ARN）を変更に書く（上の「Diff」）。依存先として宣言されていないものの ID は推測しない（mamela-aws は、エラーにして `after` に足すよう示す）。1 回の apply では、待たないものだけが変わる。依存の深さだけ plan と apply を繰り返す。
+- **依存:** プロバイダーの Pome は、`Mamela.Provided` の `provided(kind, name, spec, after)` に、参照先の `Mamela.Ref` を `after` で渡す。`Ref` は `provided` だけが作り、宣言したリソースを指す。Pome はそれを種類ごとの handle に包んで返し、参照するフィールドはその handle を取る（生成した Pome はこの形になる。[graph-schema.md](graph-schema.md) の「依存」）。diff では、`Dependencies` にある依存先の ID（security group の ID、cluster の ARN）を変更に書く（上の「Diff」）。依存先として宣言されていないものの ID は推測しない（mamela-aws は、エラーにして `after` に足すよう示す）。1 回の apply では、待たないものだけが変わる。依存の深さだけ plan と apply を繰り返す。
 - **マニフェストの `APIs`:** `API` の代わりに `APIs`（`["ec2", "ecs", "logs", "ssm", "iam"]` など）を書く。呼び出し（`Call.API`）、承認する要求（`Approved.API`）、host への要求（`HostRequest.API`）で、どの API かを名指す。API の名前は、設定の節の名前とカタログの `api` と同じにする（mamela-aws の `pome:ecs` のカタログは `ecs`）。host は、要求をその API のカタログで分類し、その API の接続先に送る。
 - **JSON の API の呼び出し:** `X-Amz-Target` を固定のヘッダーにし、`JSON` に送ってよい本文のメンバーを並べる。
 

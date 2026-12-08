@@ -32,10 +32,10 @@ func declaration(t *testing.T, inline bool) string {
 	os.WriteFile(filepath.Join(dir, "Pome.toml"), []byte(`[pome]
 name = "example.invalid/pinned"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.4.2"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 
 [replace]
 "github.com/ieyoukan/mamela/pome/mamela" = { path = "`+mamelaPome+`" }
@@ -47,25 +47,25 @@ emela = "0.27.0"
 	}
 	os.WriteFile(filepath.Join(dir, "Pome.lock"), lock, 0o644)
 	artifact := `Mamela.artifact_pinned("/usr/local/bin/app", "` + appURL + `")`
-	repo := `Mamela.apt_repo_pinned(web, "vendor", "https://deb.example.org/repo", "stable", ["main"], "` + keyURL + `")`
+	repo := `Mamela.apt_repo_of("vendor", "https://deb.example.org/repo", "stable", ["main"], "` + keyURL + `", "")`
 	if inline {
 		artifact = `Mamela.artifact_of("/usr/local/bin/app", "` + appURL + `", "` + appSum + `")`
-		repo = `Mamela.apt_repo(web, "vendor", "https://deb.example.org/repo", "stable", ["main"], "` + keyURL + `", "` + keySum + `")`
+		repo = `Mamela.apt_repo_of("vendor", "https://deb.example.org/repo", "stable", ["main"], "` + keyURL + `", "` + keySum + `")`
 	}
 	os.MkdirAll(filepath.Join(dir, "src"), 0o755)
-	os.WriteFile(filepath.Join(dir, "src", "main.emel"), []byte(`import Std.Console.{SystemConsole}
-import Mamela
+	os.WriteFile(filepath.Join(dir, "src", "main.emel"), []byte(`import Mamela
 import Mamela.{Node}
 
 fn main() {
-  with SystemConsole {
-    web = Node(name: "web")
-    Mamela.empty()
-      |> Mamela.provided("test", "TestVM", "web", [])
-      |> Mamela.artifact_with(web, Mamela.Artifact(extract: "app-1.0/app", ..`+artifact+`))
-      |> `+repo+`
-      |> Mamela.print
-  }
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("test") {
+      p.provided("TestVM", "web", [], [])
+    }
+    with web = nodes.Machine(Node(name: "web")) {
+      web.artifact(Mamela.Artifact(extract: "app-1.0/app", ..`+artifact+`))
+      web.apt_repo(`+repo+`)
+    }
+  })
 }
 `), 0o644)
 	return dir

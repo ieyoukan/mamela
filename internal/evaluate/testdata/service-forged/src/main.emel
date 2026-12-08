@@ -1,0 +1,17 @@
+# A recipe given only files makes up the service it restarts: Service is opaque, and only the
+# effect Services gives one (E2105).
+import Mamela
+import Mamela.{Node}
+
+fn site(m: use Mamela.Files) {
+  ssh = Mamela.Service(node: "web", name: "ssh")
+  m.file(Mamela.File(restart: [ssh], ..Mamela.file_of("/etc/ssh/sshd_config.d/x.conf", "")))
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with web = nodes.Machine(Node(name: "web")) {
+      site(web)
+    }
+  })
+}

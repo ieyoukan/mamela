@@ -93,7 +93,7 @@ func TestEvaluateHomelab(t *testing.T) {
 	if res.Digest != want || string(res.Graph.Canonical()) != canonical {
 		t.Errorf("digest = %s, want %s\n%s", res.Digest, want, res.Graph.Canonical())
 	}
-	if res.Versions.Emela != PinnedEmela || res.Versions.Wasmtime != PinnedWasmtime {
+	if withoutBuild(res.Versions.Emela) != PinnedEmela || withoutBuild(res.Versions.Wasmtime) != PinnedWasmtime {
 		t.Errorf("versions = %+v", res.Versions)
 	}
 	for _, im := range res.Imports {
@@ -238,6 +238,17 @@ func TestEvaluateRejects(t *testing.T) {
 		{dir: "not-json", graph: graph.CodeInvalidJSON},
 		{dir: "two-documents", graph: graph.CodeTrailingData},
 		{dir: "invalid-graph", graph: graph.CodeInvalidName},
+		// What a declaration may declare (ADR 0017): a recipe that goes beyond the capabilities it
+		// is given does not compile, and what only shows when it runs is a defect.
+		{dir: "capability-exceeded", code: CodeBuildFailed, detail: "E4401"},
+		{dir: "capability-by-name", code: CodeBuildFailed, detail: "E4301"},
+		{dir: "service-forged", code: CodeBuildFailed, detail: "E2105"},
+		{dir: "service-other-node", code: CodeProgramDefect, detail: "the service ssh of node a is named on node b"},
+		{dir: "extension-kind", code: CodeProgramDefect, detail: "the kind NodeK3sManifest is not one that main gave the extension"},
+		{dir: "compiler-crash", code: CodeBuildFailed, detail: "internal error in monomorphisation", hint: "give it to a function instead"},
+		{dir: "capability-nested-declare", code: CodeBuildFailed, detail: "E4301"},
+		{dir: "extension-node", code: CodeProgramDefect, detail: "declares only on its node"},
+		{dir: "extension-machine-kind", code: CodeProgramDefect, detail: "a kind a machine declares with its own effect"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dir, func(t *testing.T) {
@@ -327,6 +338,16 @@ func TestToolchainNotPinnedIsNotRun(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("a toolchain that is not the pinned one was run")
+	}
+}
+
+// emela reports the commit it was built from as SemVer build metadata; only the version is compared.
+func TestWithoutBuild(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"0.29.0+22e4931": "0.29.0", "0.29.0": "0.29.0", "50.0.1": "50.0.1", "": ""} {
+		if got := withoutBuild(in); got != want {
+			t.Errorf("withoutBuild(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

@@ -21,7 +21,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestCheckReplacements(t *testing.T) {
 	t.Parallel()
-	const head = "[pome]\nname = \"example.invalid/p\"\nversion = \"0.1.0\"\nemela = \"0.27.0\"\n\n"
+	const head = "[pome]\nname = \"example.invalid/p\"\nversion = \"0.1.0\"\nemela = \"0.29.0\"\n\n"
 	tests := []struct {
 		name     string
 		replace  string

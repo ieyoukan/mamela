@@ -37,7 +37,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ## ファイルから取り込む（`contentFrom`）
 
-`NodeFile` と `NodeK3sManifest` の spec は、`content`（テキストそのもの）か `contentFrom`（宣言の Pome のルート、つまり `Pome.toml` のあるディレクトリからの相対パス）の、どちらか一方を持つ。両方あれば MAM-GRAPH-0106、どちらもなければ MAM-GRAPH-0004。宣言は Mamela Pome（0.4.1 から）の `Mamela.file_from(graph, node, path, "files/app.conf")`、`Mamela.file_from_with`、`Mamela.systemd_service_from`。K3s の Pome（0.1.2 から）の `K3s.manifest_from(graph, server, name, source)`。設計は [宣言の入力](design/declaration-inputs.md)。
+`NodeFile` と `NodeK3sManifest` の spec は、`content`（テキストそのもの）か `contentFrom`（宣言の Pome のルート、つまり `Pome.toml` のあるディレクトリからの相対パス）の、どちらか一方を持つ。両方あれば MAM-GRAPH-0106、どちらもなければ MAM-GRAPH-0004。宣言は Mamela Pome の `m.file_from(Mamela.file_from_of(path, "files/app.conf"))`（`with m = nodes.Machine(node)` の effect `Mamela.Files`）と `Mamela.systemd_service_from(m, name, source)`（0.4.1 から。0.5.0 より前は `Mamela.file_from(graph, node, path, source)`）。K3s の Pome では `manifest_from`（0.1.2 から。0.1.x は `K3s.manifest_from(graph, server, name, source)`、未公開の 0.2.0 は effect `K3s.Manifests` の操作）。設計は [宣言の入力](design/declaration-inputs.md)。
 
 - **正規形は同じ:** Go が、評価のとき、Graph を検査する前にファイルを読み、`contentFrom` を `content` に置き換える。正規形・digest・plan の digest・承認・revision に `contentFrom` は残らず、同じ中身を `content` に書いた宣言と 1 バイトも違わない。中身の検査（大きさ、MAM-GRAPH-0109 など）も、書いたときと同じに行い、問題の場所に `(from files/app.conf)` と、どのファイルかを添える。
 - **読むもの:** 評価した Pome のディレクトリの中の、通常のファイルだけ。パスは相対で、`path.Clean` したものと同じ（`./`、`//`、末尾の `/` なし）、`..` を含まない、`\` と制御文字を含まない、1024 バイトまで。パスのどの段もシンボリックリンクではいけない（Pome の中を指すものも）。名前付きパイプなどは開く前に断り、開いたものが見たものと同じ通常のファイルであることを確かめる。
@@ -75,6 +75,8 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ### NodePackage
 
+宣言は、`with m = nodes.Machine(node)` の `m.package(name)`（effect `Mamela.Packages`）。0.5.0 より前の Mamela Pome は `Mamela.package(graph, node, name)`。
+
 | フィールド | 型 | 規則 |
 |---|---|---|
 | `name` | string | `<node>/<package>` |
@@ -83,6 +85,8 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 | `spec.state` | string | `"Present"` のみ。削除は宣言できない |
 
 ### NodeService
+
+宣言は、`with m = nodes.Machine(node)` の `m.service(name, enabled, running)`（effect `Mamela.Services`）。有効にして動かすだけなら `Mamela.running(m, name)`。どちらも、ファイルや artifact の `restart`・`reload` に書く `Mamela.Service` を返す。宣言せずに名指すだけ（パッケージが作るサービスなど）なら `m.unit(name)`。0.5.0 より前の Mamela Pome は `Mamela.service(graph, node, name, enabled, running)`。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -98,7 +102,12 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ### NodeK3s
 
-k3s（軽量な Kubernetes）の server または agent。宣言は、K3s の Pome（`github.com/ieyoukan/mamela/pome/k3s`、モジュール `K3s`）の `K3s.server(graph, node, version, sha256)` と `K3s.agent(graph, node, server, version, sha256)` で書く（ADR 0007）。sha256 を `mamela.sum` に任せるときは、`K3s.server_pinned(graph, node, version)` と `K3s.agent_pinned(graph, node, server, version)`（0.1.2 から）。mamelet が、承認のあと一度だけ、GitHub のリリースからバイナリを取得し、sha256 が一致したときだけ `/usr/local/bin/k3s` に置いて、Mamela が決めた systemd unit を書く。起動は `NodeService`（`k3s`）で行う。
+k3s（軽量な Kubernetes）の server または agent。宣言は、K3s の Pome（`github.com/ieyoukan/mamela/pome/k3s`、モジュール `K3s`）で書く（ADR 0007）。
+
+- **0.1.x（公開済み）:** `Graph |>` の API。`K3s.server(graph, node, version, sha256)` と `K3s.agent(graph, node, server, version, sha256)`。sha256 を `mamela.sum` に任せるときは、`K3s.server_pinned(graph, node, version)` と `K3s.agent_pinned(graph, node, server, version)`（0.1.2 から）。Mamela Pome 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、0.5.0 の宣言とは一緒にビルドできない（Emela は依存の中で最も高い版を選ぶ）。
+- **0.2.0（未公開。ADR 0017 の 4、ADR 0018）:** `main` が `K3s.machine(nodes, node, |k3s| ...)` で root の `nodes` を K3s の Pome に渡し、Pome がそのノードの k3s の種類（`NodeK3s`、`NodeK3sManifest`）だけを開く（運用者が `[trusted_pomes]` で信用した Pome）。信用しないときは、`main` が `with ext = nodes.Extend(node, ["NodeK3s", "NodeK3sManifest"]) { K3s.machine_on(ext, |k3s| ...) }` で種類を絞ってから渡す。server は effect `K3s.Server`（`server`、`server_pinned`）の操作で書き、その操作はクラスタ（opaque な `K3s.Cluster`）を返す。agent は `K3s.Agent`（`agent(cluster, version, sha256)`、`agent_pinned(cluster, version)`）で、受け取ったクラスタにだけ参加する（join token が渡るので、型に出す）。拡張に渡していない種類、`Machine` の種類、spec の `node` で別のノードを書くと、評価は defect で止まる（MAM-EVAL-0302）。
+
+mamelet が、承認のあと一度だけ、GitHub のリリースからバイナリを取得し、sha256 が一致したときだけ `/usr/local/bin/k3s` に置いて、Mamela が決めた systemd unit を書く。起動は `NodeService`（`k3s`）で行う（Mamela Pome 0.5.0 では、同じノードの `nodes.Machine` の `Mamela.running(m, "k3s")`）。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -144,7 +153,7 @@ agent を宣言から消しても、Kubernetes にはそのノードが残る。
 
 ### NodeK3sManifest
 
-k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/manifests`）にある、1 つのマニフェストのファイル。k3s は、そこにあるものを cluster-admin の権限で適用し、ファイルが変わるたびにまた適用する（HelmChart、ワークロードなど）。宣言は、K3s の Pome（0.1.1 から）の `K3s.manifest(graph, server, name, content)`。
+k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/manifests`）にある、1 つのマニフェストのファイル。k3s は、そこにあるものを cluster-admin の権限で適用し、ファイルが変わるたびにまた適用する（HelmChart、ワークロードなど）。宣言は、K3s の Pome の `manifest`（0.1.1 から）。0.1.x は `K3s.manifest(graph, server, name, content)`、未公開の 0.2.0 は effect `K3s.Manifests` の操作（クラスタの中では root と同じなので、server・agent とは effect を分ける。ADR 0017 の 4）。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -161,7 +170,7 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 
 ### NodeMamelet
 
-ノードで動く mamelet の版を、宣言で固定する（k3s の binary と同じに、sha256 で）。宣言は、Mamela Pome の `Mamela.mamelet(graph, node, version, sha256)`（0.3.1 から。公開前は `Mamela.on_node(graph, node, "NodeMamelet", ...)`）。
+ノードで動く mamelet の版を、宣言で固定する（k3s の binary と同じに、sha256 で）。宣言は、`with m = nodes.Machine(node)` の `m.mamelet(version, sha256)`（effect `Mamela.Mamelet`）。Mamela Pome 0.3.1〜0.4.2 は `Mamela.mamelet(graph, node, version, sha256)`（その公開前は `Mamela.on_node(graph, node, "NodeMamelet", ...)`）。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -177,7 +186,10 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 
 ### NodeFile
 
-ノードの上の 1 つのファイル。宣言したとおりの内容・mode・所有者にする（linux 拡張、ADR 0016）。宣言は Mamela Pome（0.4.0 から）の `Mamela.file(graph, node, path, content)`（mode 0644、root の所有、再起動なし）、または `Mamela.file_with(graph, node, Mamela.File(mode: "0640", owner: "www-data", restart: ["nginx"], ..Mamela.file_of(path, content)))`。検査と reload は 0.4.2 から `Mamela.File(check: Some(Mamela.Nginx), reload: ["nginx"], ..Mamela.file_of(path, content))`（`FileFrom` も同じ）。内容を宣言の Pome の中のファイルから取るときは、0.4.1 から `Mamela.file_from(graph, node, path, source)`、または `Mamela.file_from_with(graph, node, Mamela.FileFrom(mode: "0640", ..Mamela.file_from_of(path, source)))`。systemd のサービスは `Mamela.systemd_service(graph, node, name, unit)`（`/etc/systemd/system/<name>.service` に unit を置き、書いたら再起動の対象にし〔`restart: [name]`〕、有効にして動かす〔`Mamela.running`〕）と、unit をファイルから取る `Mamela.systemd_service_from(graph, node, name, source)`。
+ノードの上の 1 つのファイル。宣言したとおりの内容・mode・所有者にする（linux 拡張、ADR 0016）。宣言は、`with m = nodes.Machine(node)` の `m.file(Mamela.file_of(path, content))`（effect `Mamela.Files`。mode 0644、root の所有、再起動なし）、または `m.file(Mamela.File(mode: "0640", owner: "www-data", restart: [nginx], ..Mamela.file_of(path, content)))`。検査と reload は `m.file(Mamela.File(check: Some(Mamela.Nginx), reload: [nginx], ..Mamela.file_of(path, content)))`（`FileFrom` も同じ）。内容を宣言の Pome の中のファイルから取るときは `m.file_from(Mamela.file_from_of(path, source))`、または `m.file_from(Mamela.FileFrom(mode: "0640", ..Mamela.file_from_of(path, source)))`。systemd のサービスは `Mamela.systemd_service(m, name, unit)`（`m` は `use Mamela.Files + Mamela.Services`。`/etc/systemd/system/<name>.service` に unit を置き、書いたら再起動の対象にし、有効にして動かす〔`Mamela.running`〕。そのサービスの `Mamela.Service` を返す）と、unit をファイルから取る `Mamela.systemd_service_from(m, name, source)`。
+
+- **再起動するサービスは handle で指す:** `restart`・`reload` は `List[Mamela.Service]` である。`Mamela.Service` は opaque な型で、作れるのは `Services` の `m.service`・`m.unit` と `Mamela.running` だけである（上の nginx は `nginx = Mamela.running(m, "nginx")`）。`use Mamela.Files` だけを受け取ったレシピは、再起動するサービスを自分では選べず、引数で受け取るか `Services` も受け取る（どちらも型に出る）。自分で作ろうとするとコンパイルで止まる（E2105）。入れ子の `Mamela.declare` で作って持ち出すことも、その本体が `uses {}` なので止まる（E4301）。別のノードのサービスを書くと、評価が defect で止まる（MAM-EVAL-0302）。
+- **0.5.0 より前の Mamela Pome:** `Mamela.file(graph, node, path, content)`・`Mamela.file_with(graph, node, ...)`（0.4.0 から）、`Mamela.file_from`・`Mamela.file_from_with`・`Mamela.systemd_service(graph, node, name, unit)`（0.4.1 から）、`check`・`reload`（0.4.2 から）。`restart`・`reload` はサービスの名前の文字列だった。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -185,7 +197,7 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 | `spec.node` | string | 同じ Graph のノード（provider のマシン） |
 | `spec.path` | string | 絶対 path。`filepath.Clean` したもの（`//`、`.`、`..`、末尾の `/` なし）、255 バイトまで。各部分は英数字と `. _ + @ = : , -` だけ。下の「書かない場所」は拒否する |
 | `spec.content` | string | テキスト（UTF-8、NUL なし、256 KiB まで）。改行とタブ以外の制御文字、bidi 制御、ゼロ幅文字は不可（MAM-GRAPH-0109）。空でもよい。1 つのノードのファイルの内容の合計は 1 MiB まで（承認した書き込みは revision に乗る） |
-| `spec.contentFrom` | string | `content` の代わりに、宣言の Pome の中のファイル（`"files/app.service"`）。評価のときに読み、`content` に置き換える（上の「ファイルから取り込む」）。`content` とどちらか一方。Mamela Pome（0.4.1 から）の `Mamela.file_from`、`Mamela.file_from_with`、`Mamela.systemd_service_from` |
+| `spec.contentFrom` | string | `content` の代わりに、宣言の Pome の中のファイル（`"files/app.service"`）。評価のときに読み、`content` に置き換える（上の「ファイルから取り込む」）。`content` とどちらか一方。Mamela Pome の `m.file_from`、`Mamela.systemd_service_from`（0.4.1 から） |
 | `spec.mode` | string | 省略できる（既定 `"0644"`）。8 進 4 桁。setuid・setgid・sticky と、誰でも書けるもの（`o+w`）は拒否 |
 | `spec.owner`、`spec.group` | string | 省略できる（既定 `"root"`）。ユーザー名・グループ名（`[a-z_][a-z0-9_-]`、32 字まで）。ノードにないと plan は Blocked（MAM-PLAN-0141） |
 | `spec.restart` | string の配列 | 省略できる。同じノードの systemd のサービス名。ファイルを書いたあと、動いていれば再起動する（`systemctl try-restart`。unit がまだない（読み込まれていない）サービスは動いていないので、何もしない。同じ周で unit のファイルがあとから書かれるときもこれ）。宣言していないサービスは警告（MAM-GRAPH-0204）。`mamelet`（`mamelet.service`）は不可（書き込みを行っている mamelet 自身を止めてしまう。graph と mamelet の両方が断る） |
@@ -207,7 +219,7 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 
 ### NodeUser
 
-ノードの上の 1 人のユーザー。なければ作り、宣言したグループに入れ、SSH の公開鍵を宣言したとおりにする（linux 拡張、ADR 0016）。宣言は Mamela Pome（0.4.0 から）の `Mamela.user(graph, node, name)`（ふつうのユーザー、補助グループなし、鍵は扱わない）、または `Mamela.user_with(graph, node, Mamela.User(groups: ["docker"], authorized_keys: Some([key]), ..Mamela.user_of(name)))`。
+ノードの上の 1 人のユーザー。なければ作り、宣言したグループに入れ、SSH の公開鍵を宣言したとおりにする（linux 拡張、ADR 0016）。宣言は、`with m = nodes.Machine(node)` の `m.user(Mamela.user_of(name))`（effect `Mamela.Users`。ふつうのユーザー、補助グループなし、鍵は扱わない）、または `m.user(Mamela.User(groups: ["docker"], authorized_keys: Some([key]), ..Mamela.user_of(name)))`。サービスを動かすユーザーには `Mamela.system_user(m, name)`（system ユーザー）。0.5.0 より前の Mamela Pome（0.4.0 から）は `Mamela.user(graph, node, name)`・`Mamela.user_with(graph, node, ...)`。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -233,7 +245,7 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 
 ### NodeAptRepo
 
-ノードの APT のソースと、それに署名する鍵（linux 拡張、ADR 0016）。宣言は Mamela Pome（0.4.0 から）の `Mamela.apt_repo(graph, node, name, uri, suite, components, key_url, key_sha256)`（URI と suite が 1 つ、ノードのすべてのアーキテクチャ）、または `Mamela.apt_repo_with(graph, node, Mamela.AptRepo(architectures: ["amd64"], ..Mamela.apt_repo_of(name, uri, suite, components, key_url, key_sha256)))`。鍵の sha256 を `mamela.sum` に任せるときは `Mamela.apt_repo_pinned(graph, node, name, uri, suite, components, key_url)`（0.4.1 から。`key_sha256` が `""` の `AptRepo` も同じ）。
+ノードの APT のソースと、それに署名する鍵（linux 拡張、ADR 0016）。宣言は、`with m = nodes.Machine(node)` の `m.apt_repo(Mamela.apt_repo_of(name, uri, suite, components, key_url, key_sha256))`（effect `Mamela.AptRepos`。URI と suite が 1 つ、ノードのすべてのアーキテクチャ）、または `m.apt_repo(Mamela.AptRepo(architectures: ["amd64"], ..Mamela.apt_repo_of(name, uri, suite, components, key_url, key_sha256)))`。鍵の sha256 を `mamela.sum` に任せるときは、`key_sha256` を `""` にする（0.4.1 から）。0.5.0 より前の Mamela Pome（0.4.0 から）は `Mamela.apt_repo(graph, node, name, uri, suite, components, key_url, key_sha256)`・`Mamela.apt_repo_with(graph, node, ...)`・`Mamela.apt_repo_pinned(graph, node, ...)`。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -276,27 +288,29 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 - **消さない:** 宣言から外したソースと鍵は、ノードに残り、apt はそれを読み続ける。plan は MAM-PLAN-0312（retained）で示し、apply のあと mamelet は観測しなくなる。消すなら手で（2 つのファイルを消して `apt-get update`）。
 - **mamelet の版:** `NodeFile` と同じく 0.10.0 から（それより前は MAM-PLAN-0122）。
 
-例（Docker の Ubuntu 24.04 向けのソースと docker-ce。**sha256 は例の値で、本物ではない**。使う前に鍵を取得して `sha256sum` で求め、Docker の文書の鍵の指紋と照らす。`web` は、プロバイダーの Pome が返す `Mamela.Node`）:
+例（Docker の Ubuntu 24.04 向けのソースと docker-ce。**sha256 は例の値で、本物ではない**。使う前に鍵を取得して `sha256sum` で求め、Docker の文書の鍵の指紋と照らす。`web` は、プロバイダーの Pome が返す `Mamela.Node`。`Mamela.run` の本体の中）:
 
 ```emela
-Mamela.empty()
-  |> Mamela.apt_repo(
-    web,
-    "docker",
-    "https://download.docker.com/linux/ubuntu",
-    "noble",
-    ["stable"],
-    "https://download.docker.com/linux/ubuntu/gpg",
-    "0000000000000000000000000000000000000000000000000000000000000000",
+with m = nodes.Machine(web) {
+  m.apt_repo(
+    Mamela.apt_repo_of(
+      "docker",
+      "https://download.docker.com/linux/ubuntu",
+      "noble",
+      ["stable"],
+      "https://download.docker.com/linux/ubuntu/gpg",
+      "0000000000000000000000000000000000000000000000000000000000000000",
+    ),
   )
-  |> Mamela.package(web, "docker-ce")
+  m.package("docker-ce")
+}
 ```
 
 最初の plan はソースを足し（承認が要る）、docker-ce は MAM-PLAN-0151 で待つ。apply のあとの plan が docker-ce の変更集合を示す。Docker のパッケージの origin（`Docker CE:noble`）を policy の `allowedAptOrigins` とノードの mamelet の `allowedOrigins` に足すまで、その導入は拒まれる。
 
 ### NodeAptUpgrades
 
-ノードに入っているパッケージの、保留中の更新のうち、宣言した APT の origin から来るもの（Debian のセキュリティ・アーカイブなど）を、承認のたびに、plan が示した版のとおりに上げる（linux 拡張、ADR 0016 の §9）。宣言は Mamela Pome（0.4.2 から）の `Mamela.apt_upgrades(graph, node, origins)`、または Debian のセキュリティ更新だけの `Mamela.debian_security_upgrades(graph, node)`（`origins` が `["Debian-Security:"]`）。
+ノードに入っているパッケージの、保留中の更新のうち、宣言した APT の origin から来るもの（Debian のセキュリティ・アーカイブなど）を、承認のたびに、plan が示した版のとおりに上げる（linux 拡張、ADR 0016 の §9）。宣言は、`with m = nodes.Machine(node)` の `m.apt_upgrades(origins)`（effect `Mamela.AptUpgrades`）、または Debian のセキュリティ更新だけの `Mamela.debian_security_upgrades(m)`（`origins` が `["Debian-Security:"]`）。0.5.0 より前の Mamela Pome（0.4.2 から）は `Mamela.apt_upgrades(graph, node, origins)`・`Mamela.debian_security_upgrades(graph, node)`。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -318,8 +332,9 @@ Mamela.empty()
 例（Debian 13 のマシン `web` のセキュリティ更新。policy の `allowedAptOrigins` とノードの mamelet の `allowedOrigins` に `Debian-Security:` と `Debian:` があること）:
 
 ```emela
-Mamela.empty()
-  |> Mamela.debian_security_upgrades(web)
+with m = nodes.Machine(web) {
+  Mamela.debian_security_upgrades(m)
+}
 ```
 
 plan の例:
@@ -337,7 +352,7 @@ plan の例:
 
 ### NodeArtifact
 
-ノードの上の 1 つのファイルを、https のダウンロードから、sha256 で固定して置く（linux 拡張、ADR 0016）。リリースのバイナリ、または `.tar.gz` の中の 1 つのファイル。宣言は Mamela Pome（0.4.0 から）の `Mamela.artifact(graph, node, path, url, sha256)`（ダウンロードそのもの、mode 0755、root の所有、再起動なし）、または `Mamela.artifact_with(graph, node, Mamela.Artifact(extract: "app-1.0/app", restart: ["app"], ..Mamela.artifact_of(path, url, sha256)))`。sha256 を `mamela.sum` に任せるときは `Mamela.artifact_pinned(path, url)`（0.4.1 から。`sha256` が `""` の `Artifact` も同じ）。
+ノードの上の 1 つのファイルを、https のダウンロードから、sha256 で固定して置く（linux 拡張、ADR 0016）。リリースのバイナリ、または `.tar.gz` の中の 1 つのファイル。宣言は、`with m = nodes.Machine(node)` の `m.artifact(Mamela.artifact_of(path, url, sha256))`（effect `Mamela.Artifacts`。ダウンロードそのもの、mode 0755、root の所有、再起動なし）、または `m.artifact(Mamela.Artifact(extract: "app-1.0/app", restart: [app], ..Mamela.artifact_of(path, url, sha256)))`（`restart` は `NodeFile` と同じく `Mamela.Service` の一覧。`app = Mamela.running(m, "app")` など）。sha256 を `mamela.sum` に任せるときは `Mamela.artifact_pinned(path, url)`（0.4.1 から。`sha256` が `""` の `Artifact` も同じ）。0.5.0 より前の Mamela Pome（0.4.0 から）は `Mamela.artifact(graph, node, path, url, sha256)`・`Mamela.artifact_with(graph, node, ...)`。
 
 | フィールド | 型 | 規則 |
 |---|---|---|
@@ -359,36 +374,31 @@ plan の例:
 - **消さない:** 宣言から外したものは、ノードにそのまま残る（MAM-PLAN-0313、retained）。apply のあと mamelet は観測しなくなる。
 - **mamelet の版:** `NodeFile` と同じ（0.10.0 から。MAM-PLAN-0122）。
 
-例（Prometheus の node_exporter を、リリースの `.tar.gz` から置き、`NodeFile` の unit で動かす）。**sha256 は例のための仮の値**で、本当の値はリリースの `sha256sums.txt` から写す。
+例（Prometheus の node_exporter を、リリースの `.tar.gz` から置き、`NodeFile` の unit で動かす）。**sha256 は例のための仮の値**で、本当の値はリリースの `sha256sums.txt` から写す。レシピは、受け取った 1 台のマシンの artifact・ファイル・サービスだけを宣言でき、その型に出る。宣言からは `with m = nodes.Machine(web) { node_exporter(m) }` と呼ぶ。
 
 ~~~emela
 import Mamela
 
 const UNIT = "[Unit]\nDescription=Prometheus node exporter\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/node_exporter\nDynamicUser=yes\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n"
 
-pub fn node_exporter(graph: Mamela.Graph, node: Mamela.Node) -> Mamela.Graph {
+pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
   dir = "node_exporter-1.8.2.linux-amd64"
-  exporter = Mamela.Artifact(
-    extract: "#{dir}/node_exporter",
-    restart: ["node_exporter"],
-    ..Mamela.artifact_of(
-      "/usr/local/bin/node_exporter",
-      "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/#{dir}.tar.gz",
-      "0000000000000000000000000000000000000000000000000000000000000000",
+  exporter = Mamela.systemd_service(m, "node_exporter", UNIT)
+  m.artifact(
+    Mamela.Artifact(
+      extract: "#{dir}/node_exporter",
+      restart: [exporter],
+      ..Mamela.artifact_of(
+        "/usr/local/bin/node_exporter",
+        "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/#{dir}.tar.gz",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+      ),
     ),
   )
-  graph
-    |> Mamela.artifact_with(node, exporter)
-    |> Mamela.file_with(
-      node,
-      Mamela.File(
-        restart: ["node_exporter"],
-        ..Mamela.file_of("/etc/systemd/system/node_exporter.service", UNIT),
-      ),
-    )
-    |> Mamela.service(node, "node_exporter", True, True)
 }
 ~~~
+
+`Mamela.systemd_service` は、unit のファイル（`restart` にそのサービス）と、有効で動いているサービスを宣言し、そのサービスの `Mamela.Service` を返す。artifact の `restart` はそれを使う。
 
 ## プロバイダーのリソース（`mamela-graph/v2`）
 
@@ -406,7 +416,14 @@ pub fn node_exporter(graph: Mamela.Graph, node: Mamela.Node) -> Mamela.Graph {
 | `spec` | JSON のオブジェクト。文字列・整数・真偽値・配列・オブジェクトだけ（`null` と小数は不可。文字列とメンバー名に、改行とタブ以外の制御文字などは不可、MAM-GRAPH-0109）。整数は ±(2^53−1) まで（正規形は数を倍精度で書くので、それを超える整数は別の値になる。黙って変えずに拒否する。大きな値は文字列で書く）。深さ 32 まで。Mamela は中身を解釈せず、正規形（RFC 8785）にしてプロバイダーに渡す |
 | `after` | 省略できる。先にできていなければならないプロバイダーのリソースの ID（`"Kind name"`）の配列（下の「依存」） |
 
-宣言では、プロバイダーの Pome の関数（`Kv.kv_item(...)`、`Ec2.instance(...)`）で書く。kit で書いたプロバイダーの Pome の関数は、`mamela provider pome` が manifest から生成する（ADR 0009）。それらは `Mamela.provided`（依存があれば `Mamela.provided_after`）を呼ぶ。マシンの上のものは、プロバイダーの Pome が返す `Mamela.Node`（`Ec2.node(app)` など）に対して `Mamela.package`・`Mamela.service` で書く。k3s は K3s の Pome の `K3s.server`・`K3s.agent` で書く（上の「NodeK3s」）。Mamela の Pome 0.3.0 には、0.2 の `*_on` の名前も `k3s_server`・`k3s_agent` もない（ADR 0007）。
+宣言では、`main` が root の `providers` をプロバイダーの Pome の範囲の関数に渡し、Pome が自分の名前で provider を開く（`Kv.provider(providers, |kv| ...)` の中で `kv.kv_item(KvItem(...))`、`Ec2.provider(providers, |ec2| ...)` の中で `ec2.launch(Instance(...))`）。root を受け取る Pome は、運用者が `[trusted_pomes]` で信用したものでなければ、plan が警告する（`strict_pins` では拒否。ADR 0018）。信用しない Pome には、`main` が `with p = providers.Provider("kv-example") { ... }` で、その provider の資源だけを宣言できる capability（`use Mamela.Provided`）を開いてから渡す（ADR 0017 の 2 段の形）。
+
+- **生成した Pome:** kit で書いたプロバイダーの Pome は、`mamela provider pome` が manifest から生成する（ADR 0009）。種類ごとに effect（`Kv.KvItems`、その操作 `kv_item`）を持ち、そのコメントに、Mamela がその種類で行う操作と、それに要る権限が書かれる。レシピには、宣言する種類の effect だけを渡す（`fn items(kv: use Kv.KvItems)`）。
+- **手で書く Pome:** 例の EC2 の Pome（`Ec2.provider`、effect `Ec2.Instances`）のように、範囲の関数を手で書いてもよい。
+- **中で呼ぶもの:** どちらも `Mamela.Provided` の `provided(kind, name, spec, after)` を呼ぶ。`Provided` は provider を名指せないので、受け取った Pome はほかの provider の資源を宣言できない。
+- **マシンの上のもの:** プロバイダーの Pome が返す `Mamela.Node`（`ec2.launch(...)` の結果。生成した Pome なら、ノードの種類の `<kind>_node(h)`）に `nodes.Machine` を開いて書く（上の各 kind）。k3s は K3s の Pome で書く（上の「NodeK3s」）。
+
+0.5.0 より前の Mamela の Pome では、プロバイダーの Pome の関数（`Kv.kv_item`、`Ec2.instance`）が Graph を受け取って返し、`Mamela.provided`（依存があれば `Mamela.provided_after`）を呼んでいた。Mamela の Pome 0.3.0 には、0.2 の `*_on` の名前も `k3s_server`・`k3s_agent` もない（ADR 0007）。
 
 **別の宣言が作った物:** Mamela が別の宣言（stack、Pome の名前。ADR 0013）のために作った物と同じ名前を宣言すると、plan はそのリソースを Blocked にする（MAM-PLAN-0307）。何も変えず、その上のパッケージ・サービス・k3s も待つ。同じ物を 2 つの宣言に書くのは間違いである。作った宣言から消す（プロバイダーがその kind を削除できるなら、削除の plan になる）か、名前を変える。作った宣言が記録される前に作った物（stack が空）は、これまでどおり、どの宣言からも変えられる。
 
@@ -426,7 +443,12 @@ pub fn node_exporter(graph: Mamela.Graph, node: Mamela.Node) -> Mamela.Graph {
 - **正規形:** 名前の順に並べ、重複を除く。空なら書かない（`after` のないリソースと同じ）。`after` は digest に入る。
 - **plan:** 依存先のどれかが、まだないか、Mamela のものと確かめられない（Foreign など）とき、そのリソースは待つ（MAM-PLAN-0113）。プロバイダーには、そのリソースの diff を求めない。依存先ができた次の plan で、変更が計画される。依存の深さだけ plan と apply を繰り返す。
 - **プロバイダーに渡すもの:** diff には、待たないリソースの依存先の観測（Mamela が所有を確かめた ID と状態）を `dependencies` として渡す（[provider-authoring.md](provider-authoring.md)）。
-- **宣言:** Mamela の Pome では `Mamela.provided_after(graph, provider, kind, name, spec, after)` と書く。`after` は、Mamela の Pome の型 `Ref(kind: ..., name: ...)` の一覧である。`Ref` は、プロバイダーの Pome が自分の型の値から作る。使う人は型の値を渡すだけなので、宣言にない名前を書き間違えない。
+- **宣言（handle）:** `after` は、Mamela の Pome の opaque な型 `Mamela.Ref` の一覧で、`Provided` の `provided(kind, name, spec, after)` に渡す。`Ref` を作れるのは `provided` だけなので、いつも宣言したリソースを指す（`Mamela.ref_kind`・`Mamela.ref_name` で kind と名前を読む）。
+  - プロバイダーの Pome は、それを種類ごとの opaque な handle（`Kv.KvItemRef`。生成した Pome では `<型>Ref`）に包み、宣言の操作の結果として返す。
+  - 参照するフィールドの型は、参照先の handle である（`AwsSubnet(vpc: AwsVpcRef, ...)`）。生成した関数は、spec に参照先の名前を、`after` にその `Ref`（`<kind>_ref(h)`）を入れる。
+  - handle は宣言の操作しか返さず、自分では作れない（E2105）。レシピが参照できるのは、自分で宣言した物か、引数で受け取った handle だけである（型に出る）。名前を文字列で書かないので、書き間違いもない。
+  - `mamela import terraform` が書く宣言も handle の record を返すので、取り込んだ物を、手で書いた宣言から参照できる。
+  - 0.5.0 より前の Mamela の Pome では `Mamela.provided_after(graph, provider, kind, name, spec, after)` と書き、`Ref(kind: ..., name: ...)` はプロバイダーの Pome が自分の型の値から作っていた。
 
 ## 配布物の sha256 と `mamela.sum`
 
@@ -435,8 +457,8 @@ pub fn node_exporter(graph: Mamela.Graph, node: Mamela.Node) -> Mamela.Graph {
 | kind | 省略できるメンバー | `mamela.sum` のキー（URL） | Pome の関数 |
 |---|---|---|---|
 | `NodeArtifact` | `sha256` | `url` | `Mamela.artifact_pinned(path, url)` |
-| `NodeAptRepo` | `keySha256` | `keyUrl`（署名鍵） | `Mamela.apt_repo_pinned(...)` |
-| `NodeK3s` | `sha256` | リリースの linux/amd64 のバイナリ（k3s 拡張が版から作る） | `K3s.server_pinned`、`K3s.agent_pinned` |
+| `NodeAptRepo` | `keySha256` | `keyUrl`（署名鍵） | `key_sha256` が `""` の `Mamela.AptRepo`（`Mamela.apt_repo_of(..., key_url, "")`。0.5.0 より前は `Mamela.apt_repo_pinned(...)`） |
+| `NodeK3s` | `sha256` | リリースの linux/amd64 のバイナリ（k3s 拡張が版から作る） | K3s の Pome の `server_pinned`、`agent_pinned` |
 
 `NodeMamelet` は公開の URL がないので、これまでどおり宣言に sha256 を書く。
 
@@ -478,6 +500,7 @@ Mamela のバイナリにはまだ版のタグがなく、`mamela version` は b
 | `pome/mamela` | 0.4.1 | `NodeFile` の `spec.contentFrom`（`Mamela.file_from`、`Mamela.file_from_with`、`Mamela.systemd_service_from`）。部品の `Mamela.running`、`Mamela.system_user`、`Mamela.systemd_service` は今の kind を出すだけ（0.4.0 のバイナリで読める）。`contentFrom` を古いバイナリは MAM-GRAPH-0003 で断る。`sha256` のない `NodeArtifact`（`Mamela.artifact_pinned`）と `keySha256` のない `NodeAptRepo`（`Mamela.apt_repo_pinned`）は sha256 を `mamela.sum` から取る。古いバイナリは MAM-GRAPH-0004 で断る | `contentFrom` は PR #52（`065d791`）以降。`mamela.sum` は PR #53（`4ac3755`）以降 |
 | `pome/mamela` | 0.4.2 | `NodeAptUpgrades`（`Mamela.apt_upgrades`、`Mamela.debian_security_upgrades`）。古いバイナリは MAM-GRAPH-0005 で断る。ノードの mamelet が linux を受け取る版（0.10.0 以降。この kind は、その 0.10.0 の linux の部分に足したもの）でなければ MAM-PLAN-0122 | この kind を足した PR 以降（マージのあとで、そのコミットを書く） |
 | `pome/mamela` | 0.4.2 | `NodeFile` の `spec.check`（`Mamela.Check` の `Nginx`）と `spec.reload`（`Mamela.File` と `Mamela.FileFrom` の `check`・`reload`）。`File` と `FileFrom` にメンバーが増えたので、`..Mamela.file_of(...)` を使わずにすべてのメンバーを書いていた宣言は直す（互換のない変更）。古いバイナリは `check`・`reload` を MAM-GRAPH-0003 で断る。検査を受け取るのは、この変更を含む mamelet（古い mamelet は、`check` のある書き込みを、知らないメンバーとして linux の部分ごと断り、何も書かない） | この変更の PR 以降 |
+| `pome/mamela` | 0.5.0 | 新しい kind・member はない。宣言の API を capability に置き換えた（ADR 0017。互換のない変更）: `Mamela.run`、`nodes.Machine`・`nodes.Extend`、`providers.Provider`、組み込みの種類ごとの effect。`Mamela.empty`・`Mamela.print` と、Graph に資源を足す関数（`Mamela.package(graph, ...)` など）はない（`Mamela.Graph` は、`Mamela.declare` が返し `Mamela.to_json` が書く opaque な値）。同じ宣言は同じ Graph の JSON・digest になる。`emela = "0.29.0"` で、ビルドに Emela 0.29.0 が要る。`Mamela.on_node(graph, ...)` を使う K3s の Pome 0.1.x とは一緒にビルドできない（K3s 0.2.0 を待つ） | Graph はこれまでのバイナリと同じに読めるが、ビルドに Emela 0.29.0 を固定したバイナリ（`toolchain.lock`。この変更の PR 以降）が要る。古いバイナリ（Emela 0.27）ではビルドが失敗する（MAM-EVAL-0101） |
 | `pome/k3s` | 0.1.0 | `NodeK3s`（`K3s.server`、`K3s.agent`）。`pome/mamela` 0.3.0 に依存 | PR #12（`d2c2d03`）以降 |
 | `pome/k3s` | 0.1.1 | `NodeK3sManifest`（`K3s.manifest`） | PR #18（`754c452`）以降 |
 | `pome/k3s` | 0.1.2 | `sha256` のない `NodeK3s`（`K3s.server_pinned`、`K3s.agent_pinned`。`mamela.sum` から）、`contentFrom` の `NodeK3sManifest`（`K3s.manifest_from`）。依存は `pome/mamela` 0.3.0 のまま | PR #53（`4ac3755`）以降（`K3s.manifest_from` の `contentFrom` は PR #52（`065d791`）以降）。古いバイナリは MAM-GRAPH-0004 / 0003 で断る |

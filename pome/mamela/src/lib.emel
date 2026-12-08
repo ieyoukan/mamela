@@ -1,11 +1,32 @@
-## Mamela: declare the desired state of infrastructure as a graph, and print it as one
-## `mamela-graph/v1` JSON document on standard output (`mamela-graph/v2` when it has resources
-## of providers).
+## Mamela: declare the desired state of infrastructure, and print it as one `mamela-graph/v1` JSON
+## document on standard output (`mamela-graph/v2` when it has resources of providers).
 ##
-## Building a graph is pure. Only `print` uses an effect (`Console`), so evaluating a
-## declaration cannot touch the network, files, the clock or randomness.
+## A declaration adds resources only through capabilities (Emela's `use E`), so the type of every
+## function says what it may declare (ADR 0017). `Mamela.run` gives the declaration's body two root
+## capabilities, which declare nothing themselves, and prints the graph once the body ends:
+##
+## - `nodes: use Mamela.AnyNode` opens a machine, `with m = nodes.Machine(node) { ... }`, which
+##   declares only on that node, and an extension for a role Pome, `nodes.Extend(node, kinds)`, which
+##   declares only those kinds on that node.
+## - `providers: use Mamela.AnyProvider` opens one provider, `with p = providers.Provider("aws")`,
+##   for its Pome to declare that provider's resources and no other's.
+##
+## Both open only as named items, so nothing is provided by name: a function uses what it is given
+## as an argument, and its type says it. A machine implements one effect for each built-in kind
+## (`Packages`, `Services`, `Files`, `Artifacts`, `Users`, `AptRepos`, `AptUpgrades`, `Mamelet`); a
+## recipe takes only those it needs (`fn site(m: use Mamela.Files + Mamela.Services)`), and the
+## compiler stops it from declaring anything else, anywhere else (E4401, E4403, E4301).
+##
+## The capabilities scope what code may declare; they grant nothing. What Mamela changes on its own,
+## what waits for a person's approval and what it refuses are decided by the Control Plane's policy,
+## approvals and guards, never by a declaration. What is no longer declared shows in the plan, not in
+## the types. Evaluating a declaration still cannot touch the network, files, the clock or
+## randomness. `run` writes the graph to standard output; anything else a declaration writes there (by
+## opening `SystemConsole` itself) makes the output more than one document, and Mamela refuses it
+## (MAM-GRAPH-0009).
 
-import Std.Console.{Console}
+import Std.Console.{Console, SystemConsole}
+import Std.State.{State}
 import Dynamic.{Dynamic, Text, Items}
 import Dynamic.Number
 import Json
@@ -26,101 +47,466 @@ pub enum Network {
   Static(address: String, gateway: String, dns: List[String])
 }
 
-## An APT package that should be present on a node.
-pub type Package(node: String, name: String)
+## A resource of a provider that a declaration declared: what another resource refers to (in its
+## spec, and in what it needs first). Only `Provided` makes one, so a reference always names something
+## declared. A provider's Pome wraps it in a handle of its own for each kind (`Aws.Kinds.AwsVpcRef`).
+pub opaque type Ref(kind: String, name: String)
 
-## A systemd service on a node.
-pub type Service(node: String, name: String, enabled: Bool, running: Bool)
-
-## A reference to a resource of a provider: its kind and name. A provider's Pome makes it from its
-## own typed values (`Aws.cluster_ref(c)`), so that a reference names something declared.
-pub type Ref(kind: String, name: String)
-
-## A resource of a provider's kind, and the resources it needs first (`after`). A provider's Pome
-## wraps `provided` in typed functions, so that a declaration writes `Kv.kv_item(...)`, not this.
-pub type Provided(
-  provider: String,
-  kind: String,
-  name: String,
-  spec: List[(String, Dynamic)],
-  after: List[Ref],
-)
-
-## A resource of a built-in kind that lives on a node (what mamelet does there), for Mamela's own
-## role Pomes such as `K3s`. Mamela accepts only the built-in kinds it knows.
-pub type OnNode(kind: String, name: String, spec: List[(String, Dynamic)])
-
-## The desired state. Resources keep the order in which they were added.
-pub opaque type Graph(
-  packages: List[Package],
-  services: List[Service],
-  on_nodes: List[OnNode],
-  by_providers: List[Provided],
-)
-
-pub fn empty() -> Graph {
-  Graph(packages: [], services: [], on_nodes: [], by_providers: [])
+## The kind of the resource `r` refers to.
+pub fn ref_kind(r: Ref) -> String {
+  r.kind
 }
 
-## Declares a resource of a provider: `kind` is a kind of the provider named `provider`, and
-## `spec` its fields (strings, integers, booleans, lists and objects). Mamela passes the spec to
-## the provider, which says what would change; Mamela checks every request it then sends.
-pub fn provided(
-  graph: Graph,
-  provider: String,
-  kind: String,
-  name: String,
-  spec: List[(String, Dynamic)],
-) -> Graph {
-  provided_after(graph, provider, kind, name, spec, [])
+## The name of the resource `r` refers to, as a provider's Pome writes it into a spec.
+pub fn ref_name(r: Ref) -> String {
+  r.name
 }
 
-## Declares a resource of a provider that needs other resources first: Mamela plans it once each
-## of them exists and is Mamela's, and gives the provider their IDs (a security group's, a
-## cluster's) to write into its changes.
-pub fn provided_after(
-  graph: Graph,
-  provider: String,
-  kind: String,
-  name: String,
-  spec: List[(String, Dynamic)],
-  after: List[Ref],
-) -> Graph {
-  r = Provided(provider:, kind:, name:, spec:, after:)
-  Graph(by_providers: List.append(graph.by_providers, [r]), ..graph)
-}
-
-## Declares a resource of a built-in kind on `node`, for Mamela's own role Pomes (`K3s`).
-pub fn on_node(
-  graph: Graph,
-  node: Node,
-  kind: String,
-  name: String,
-  spec: List[(String, Dynamic)],
-) -> Graph {
-  r = OnNode(kind:, name:, spec: List.append([("node", Text(node.name))], spec))
-  Graph(on_nodes: List.append(graph.on_nodes, [r]), ..graph)
-}
-
-## Declares the mamelet release `node` runs, by the sha256 of its binary (the one the Control Plane
-## serves: the site's `controlplane.mamelet_binary`). `version` is a label for people. A node that
-## runs another mamelet is updated, with an approval, one node at a time; the node keeps its
-## previous binary and goes back to it if the new one does not report.
-pub fn mamelet(graph: Graph, node: Node, version: String, sha256: String) -> Graph {
-  on_node(
-    graph,
-    node,
-    "NodeMamelet",
-    "#{node.name}/mamelet",
-    [("version", Text(version)), ("sha256", Text(sha256))],
-  )
-}
-
-## A machine mamelet runs on: a machine a provider makes (its Pome gives a function that returns
-## one, such as `Proxmox.node`). Taking a `Node` (not a name) keeps a reference from pointing at a
-## machine that was never declared by a typo.
+## A machine mamelet runs on: a machine a provider makes (its Pome gives the node of what it declared,
+## such as `px.named_lxc("aduki", ct)`), or one that exists already. `nodes.Machine(node)` opens what a
+## declaration may declare on it. A node that no declaration makes is refused when the graph is
+## checked (MAM-GRAPH-0103), unless the Control Plane knows it.
 pub type Node(name: String)
 
+## A systemd service of a node, as a file or an artifact names it to restart or reload: only
+## `Services` gives one (`service`, `unit`, `Mamela.running`), so that what may be restarted shows in
+## the types of what writes files.
+pub opaque type Service(node: String, name: String)
+
+## The root capability for resources on nodes. It declares nothing itself: it opens a machine
+## (`with m = nodes.Machine(node) { ... }`) or an extension for a role Pome (`nodes.Extend`), and
+## only as a named item. Keep it in `main`; give recipes and Pomes what it opens.
+pub effect AnyNode {
+  ## Opens what a declaration may declare on `node`: one effect for each built-in kind, `Packages`,
+  ## `Services`, `Files`, `Artifacts`, `Users`, `AptRepos`, `AptUpgrades` and `Mamelet`, whose
+  ## comments say what each does on the node and what it needs approved.
+  handler Machine(
+    node: Node,
+  ): Packages + Services + Files + Artifacts + Users + AptRepos + AptUpgrades + Mamelet
+
+  ## Opens, for a role Pome (`K3s.machine`), the kinds named in `kinds` on `node` and no other: not a
+  ## kind that `Machine` declares, and only on `node` (the extension writes the node itself).
+  handler Extend(node: Node, kinds: List[String]): Extension
+}
+
+## The root capability for resources of providers. It declares nothing itself: it opens one
+## provider (`with p = providers.Provider("aws") { ... }`), only as a named item, for that provider's
+## Pome. Keep it in `main`.
+pub effect AnyProvider {
+  ## Opens the resources of the provider named `provider` (as its manifest and the operator's
+  ## `mamela.providers.toml` name it), and no other provider's.
+  handler Provider(provider: String): Provided
+}
+
+## The resources of one provider, as `providers.Provider(name)` opens them: what a provider's Pome is
+## given to declare them.
+pub effect Provided {
+  ## Declares the resource `name` of the provider's kind `kind`, with the fields of `spec` (strings,
+  ## integers, booleans, lists and objects), once the resources of `after` exist and are Mamela's,
+  ## and gives back a reference to it. Mamela passes the spec to the provider, which says what would
+  ## change; Mamela checks every request it then sends.
+  fn provided(kind: String, name: String, spec: List[(String, Dynamic)], after: List[Ref]) -> Ref
+}
+
+## The kinds a role Pome declares on one node, as `nodes.Extend(node, kinds)` opens them.
+pub effect Extension {
+  ## The node the extension declares on.
+  fn node() -> Node
+
+  ## Declares the resource `name` of `kind` on the node, with the fields of `spec` (and `node`). A
+  ## kind that `main` did not give the extension is a defect, and Mamela accepts only the built-in
+  ## kinds it knows.
+  fn on_node(kind: String, name: String, spec: List[(String, Dynamic)]) -> ()
+}
+
+## The kinds that `Machine` declares, each through its own effect: an extension declares none of them.
+const MACHINE_KINDS = [
+  "NodePackage",
+  "NodeService",
+  "NodeFile",
+  "NodeArtifact",
+  "NodeUser",
+  "NodeAptRepo",
+  "NodeAptUpgrades",
+  "NodeMamelet",
+]
+
+## What the declaration's body has declared so far. Not public, so that no other module names it.
+type Collected(on_nodes: List[Dynamic], by_providers: List[Dynamic])
+
+fn collect_on_node(node: Node, kind: String, name: String, spec: List[(String, Dynamic)]) {
+  collected <- State[Collected]
+  r = resource(kind, name, List.append([("node", Text(node.name))], spec))
+  collected.update(|c| Collected(on_nodes: List.append(c.on_nodes, [r]), ..c))
+}
+
+fn collect_provided(
+  provider: String,
+  kind: String,
+  name: String,
+  spec: List[(String, Dynamic)],
+  after: List[Ref],
+) -> Ref {
+  collected <- State[Collected]
+  r = provided_json(provider, kind, name, spec, after)
+  collected.update(|c| Collected(by_providers: List.append(c.by_providers, [r]), ..c))
+  Ref(kind:, name:)
+}
+
+## The services of `services` by name, all of them services of `node`.
+fn names_on(node: Node, services: List[Service]) -> List[String] {
+  services.map(|s: Service| {
+    if s.node != node.name {
+      panic(
+        "the service #{s.name} of node #{s.node} is named on node #{node.name}: a file or an artifact restarts and reloads the services of its own node",
+      )
+    }
+    s.name
+  })
+}
+
+handler NodeSink: AnyNode {
+  handler Machine(
+    node: Node,
+  ): Packages + Services + Files + Artifacts + Users + AptRepos + AptUpgrades + Mamelet {
+    init(node: Node) {
+      Self(node:)
+    }
+
+    fn package(name) {
+      collect_on_node(
+        self.node,
+        "NodePackage",
+        "#{self.node.name}/#{name}",
+        [("package", Text(name)), ("state", Text("Present"))],
+      )
+    }
+
+    fn service(name, enabled, running) {
+      collect_on_node(
+        self.node,
+        "NodeService",
+        "#{self.node.name}/#{name}",
+        [("service", Text(name)), ("enabled", boolean(enabled)), ("running", boolean(running))],
+      )
+      Service(node: self.node.name, name:)
+    }
+
+    fn unit(name) {
+      Service(node: self.node.name, name:)
+    }
+
+    fn file(f) {
+      collect_on_node(
+        self.node,
+        "NodeFile",
+        "#{self.node.name}/file#{f.path}",
+        file_spec(
+          f.path,
+          ("content", Text(f.content)),
+          f.mode,
+          f.owner,
+          f.group,
+          names_on(self.node, f.restart),
+          f.check,
+          names_on(self.node, f.reload),
+        ),
+      )
+    }
+
+    fn file_from(f) {
+      collect_on_node(
+        self.node,
+        "NodeFile",
+        "#{self.node.name}/file#{f.path}",
+        file_spec(
+          f.path,
+          ("contentFrom", Text(f.source)),
+          f.mode,
+          f.owner,
+          f.group,
+          names_on(self.node, f.restart),
+          f.check,
+          names_on(self.node, f.reload),
+        ),
+      )
+    }
+
+    fn artifact(a) {
+      collect_on_node(
+        self.node,
+        "NodeArtifact",
+        "#{self.node.name}/artifact#{a.path}",
+        artifact_spec(a, names_on(self.node, a.restart)),
+      )
+    }
+
+    fn user(u) {
+      collect_on_node(self.node, "NodeUser", "#{self.node.name}/user/#{u.name}", user_spec(u))
+    }
+
+    fn apt_repo(r) {
+      collect_on_node(
+        self.node,
+        "NodeAptRepo",
+        "#{self.node.name}/apt-repo/#{r.name}",
+        apt_repo_spec(r),
+      )
+    }
+
+    fn apt_upgrades(origins) {
+      collect_on_node(
+        self.node,
+        "NodeAptUpgrades",
+        "#{self.node.name}/apt-upgrades",
+        [("origins", Items(origins.map(Text)))],
+      )
+    }
+
+    fn mamelet(version, sha256) {
+      collect_on_node(
+        self.node,
+        "NodeMamelet",
+        "#{self.node.name}/mamelet",
+        [("version", Text(version)), ("sha256", Text(sha256))],
+      )
+    }
+  }
+
+  handler Extend(node: Node, kinds: List[String]): Extension {
+    init(node: Node, kinds: List[String]) {
+      Self(node:, kinds:)
+    }
+
+    fn node() {
+      self.node
+    }
+
+    fn on_node(kind, name, spec) {
+      if spec.any(|f: (String, Dynamic)| f match { (key, _) -> key == "node" }) {
+        panic(
+          "the extension on node #{self.node.name} declares #{kind} #{name} with a node of its own in its spec: an extension declares only on its node, which Mamela writes (take \"node\" out of the spec)",
+        )
+      }
+      if MACHINE_KINDS.any(|k: String| k == kind) {
+        panic(
+          "the extension on node #{self.node.name} declares #{kind}, a kind a machine declares with its own effect: declare it with nodes.Machine (m.package, m.file, m.user, ...), not an extension",
+        )
+      }
+      if !self.kinds.any(|k: String| k == kind) {
+        panic(
+          "the kind #{kind} is not one that main gave the extension on node #{self.node.name} (#{List.join(self.kinds, ", ")})",
+        )
+      }
+      collect_on_node(self.node, kind, name, spec)
+    }
+  }
+}
+
+handler ProviderSink: AnyProvider {
+  handler Provider(provider: String): Provided {
+    init(provider: String) {
+      Self(provider:)
+    }
+
+    fn provided(kind, name, spec, after) {
+      collect_provided(self.provider, kind, name, spec, after)
+    }
+  }
+}
+
+## The desired state that a declaration's body declared.
+pub opaque type Graph(on_nodes: List[Dynamic], by_providers: List[Dynamic])
+
+## Runs `body` with the two root capabilities, and returns what it declared (what `body` gives back is
+## dropped). `body` uses no effect but the capabilities it is given (`uses {}`), so that nothing made
+## in one `declare` (a `Service`, a handle) reaches another through a State or a capability of the
+## caller: a declaration's values come only from its own body. Resources keep the order in which they were declared, which carries no meaning: Mamela
+## orders the work by dependencies.
+pub fn declare[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) -> Graph {
+  (_, c) = State.run(Collected(on_nodes: [], by_providers: []), || {
+    with nodes = NodeSink, providers = ProviderSink {
+      body(nodes, providers)
+    }
+  })
+  Graph(on_nodes: c.on_nodes, by_providers: c.by_providers)
+}
+
+## Runs `body` with the two root capabilities (`declare`), and writes what it declared as one line
+## to standard output: what a declaration's `main` does (`fn main() { Mamela.run(|nodes, providers|
+## { ... }) }`). It writes standard output itself, so that the declaration does not open `Console`
+## for what it calls (code that opens `SystemConsole` on its own makes Mamela refuse the output).
+pub fn run[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) {
+  json = to_json(declare(body))
+  with SystemConsole {
+    console <- Console
+    console.print_line(json)
+  }
+}
+
+## The `mamela-graph/v1` (or v2) JSON text of `graph`, written by `x/json`: no whitespace, and object
+## keys in sorted order (the order of `Map`).
+pub fn to_json(graph: Graph) -> String {
+  schema = if List.is_empty(graph.by_providers) { SCHEMA } else { SCHEMA_V2 }
+  resources = List.append(graph.on_nodes, graph.by_providers)
+  Json.to_string(Dynamic.object([("schema", Text(schema)), ("resources", Items(resources))]))
+}
+
+## Packages of a node (`NodePackage`). Each install is simulated first; the plan shows the exact
+## change set and waits for an approval, and the policy's `allowedAptOrigins` must allow every origin.
+## A package's maintainer scripts run as root, and Debian starts the services a package installs.
+pub effect Packages {
+  ## Declares that the APT package `name` is installed: with an approval of the exact change set the
+  ## plan shows (simulated again just before), only from the origins the policy allows. Its maintainer
+  ## scripts run as root, and Debian starts the services it installs at once. A package that is no
+  ## longer declared stays installed: Mamela never removes a package.
+  fn package(name: String) -> ()
+}
+
+## systemd services of a node (`NodeService`).
+pub effect Services {
+  ## Declares the service `name` (the unit's name, without ".service") enabled or not, and running
+  ## or not, and gives it back to name in a file's `restart` or `reload`. Starting a stopped one is
+  ## automatic for the names of the policy's `autoStartServices` (then mamelet also starts it whenever
+  ## it finds it stopped, until the declaration changes); enabling, disabling, stopping and every other
+  ## start wait for an approval. A service that is no longer declared stays as it is.
+  fn service(name: String, enabled: Bool, running: Bool) -> Service
+
+  ## The service `name` of the node, to name in a file's `restart` or `reload`, without declaring it:
+  ## one that a package or another declaration makes. Mamela declares nothing for it, and warns
+  ## (MAM-GRAPH-0204) that no declaration says it runs.
+  fn unit(name: String) -> Service
+}
+
+## Files of a node, written by mamelet (`NodeFile`). The plan shows the whole content and waits for an
+## approval; a file can name a check to run once it is written and services of the node to reload or
+## restart after it changes. A file that root runs or reads (a systemd unit, /etc/cron.d) is as much
+## as root on the node.
+pub effect Files {
+  ## Declares the file `f`: exactly its content, mode and owners at its path, with an approval of the
+  ## whole content (changing it is a new approval). Once the files of an apply are written, its check
+  ## (if any) runs and puts them all back if it fails; then the active services of `f.reload` are
+  ## reloaded and the running ones of `f.restart` restarted. A file root runs or reads (a unit,
+  ## /etc/cron.d) is as much as root. Mamela never writes through a symbolic link, and refuses the
+  ## places whose effect an approver would not see in the file (the kernel's, mamelet's and k3s's,
+  ## users and sudoers, APT's and dpkg's sources, keys and configuration, `.ssh/authorized_keys`:
+  ## docs/graph-schema.md lists them). Keep secrets out: the content is in clear text in the plan and
+  ## the Control Plane's database. A file that is no longer declared stays on the node as it is.
+  fn file(f: File) -> ()
+
+  ## Declares the file `f`, whose content is the declaration Pome's file `f.source`, read when the
+  ## declaration is evaluated; the plan, its approval, the check, reloads and restarts are those of
+  ## `file` with that content. A file root runs or reads is as much as root. A file that is no longer
+  ## declared stays on the node as it is.
+  fn file_from(f: FileFrom) -> ()
+}
+
+## Binaries of a node, downloaded over https and pinned by their sha256 (`NodeArtifact`).
+pub effect Artifacts {
+  ## Declares the artifact `a`: a binary downloaded over https and installed only if its sha256 is
+  ## the declared one, with an approval of its URL and sha256 (its content is not shown: it is a
+  ## program the node may run as root). The running services of `a.restart` are restarted after it
+  ## changes. mamelet keeps a record of what it installed, so that a file changed by hand is installed
+  ## again (with a new approval). An artifact that is no longer declared stays on the node as it is.
+  ## The paths it may not be are a file's.
+  fn artifact(a: Artifact) -> ()
+}
+
+## Users of a node and their SSH keys (`NodeUser`): who can log in, and through their groups
+## (`sudo`), what they can do.
+pub effect Users {
+  ## Declares the user `u`. A user that does not exist is made, with an approval; a user that is not
+  ## as declared is changed, with an approval, and the plan shows the SSH keys it adds and takes out,
+  ## by fingerprint. Its groups (`sudo`, `docker`) and keys are who can log in and what they can do.
+  ## A user that is no longer declared stays on the node as it is: Mamela never deletes a user, and
+  ## never manages root.
+  fn user(u: User) -> ()
+}
+
+## APT sources of a node and the keys it trusts for them (`NodeAptRepo`): where packages may come
+## from. A package of a higher version from a source can replace one from another origin.
+pub effect AptRepos {
+  ## Declares the APT source `r`, with an approval of the whole file: mamelet downloads the key, keeps
+  ## it only if its sha256 is `r.key_sha256` (or the one `mamela.sum` has for `r.key_url`, when it is
+  ## `""`), and writes it to /etc/apt/keyrings/mamela-<name>.asc (.gpg for a binary key) and the
+  ## source to /etc/apt/sources.list.d/mamela-<name>.sources, then runs apt-get update. A package of a
+  ## higher version from the source can replace one from another origin; a package of the node waits
+  ## for the source before it is installed, and is installed only from an origin that the policy
+  ## (`allowedAptOrigins`) and the node's mamelet allow. A source that is no longer declared stays on
+  ## the node.
+  fn apt_repo(r: AptRepo) -> ()
+}
+
+## Upgrades of the packages installed on a node (`NodeAptUpgrades`). Their maintainer scripts may
+## restart services.
+pub effect AptUpgrades {
+  ## Declares that the pending upgrades of the installed packages whose candidate version comes from
+  ## one of `origins` are applied, each time with an approval of the exact change set; the packages'
+  ## maintainer scripts run as root and may restart their services. An origin is written as apt shows
+  ## it, `<label>:<version>/<suite>`, or its beginning up to the ":" at least, as the policy's
+  ## `allowedAptOrigins` are: `"Debian-Security:"` is Debian's security archive
+  ## (`Mamela.debian_security_upgrades`), `"Debian:"` its point releases and stable-updates,
+  ## `"Ubuntu:24.04/noble-security"` Ubuntu's security pocket. The policy must allow each origin, and
+  ## every package the upgrade touches. mamelet works out what is pending, and the plan shows every
+  ## package with its versions and origin and the change set's digest; approved, mamelet upgrades
+  ## exactly that, only if a simulation just before gives the same change set. It never removes a
+  ## package, never reboots (the plan says when the machine asks for a reboot), and reads the package
+  ## lists again itself, without an approval, when they are older than 12 hours. One a node. No longer
+  ## declared, nothing more is upgraded, and nothing is undone.
+  fn apt_upgrades(origins: List[String]) -> ()
+}
+
+## The mamelet release a node runs (`NodeMamelet`).
+pub effect Mamelet {
+  ## Declares the mamelet release the node runs, by the sha256 of its binary (the one the Control
+  ## Plane serves: the site's `controlplane.mamelet_binary`). `version` is a label for people. A node
+  ## that runs another mamelet is updated, with an approval, one node at a time; the node keeps its
+  ## previous binary and goes back to it if the new one does not report. No longer declared, the node
+  ## keeps the release it runs.
+  fn mamelet(version: String, sha256: String) -> ()
+}
+
+## Declares that the systemd service `name` is enabled and running (`m.service(name, True, True)`),
+## and gives it back.
+pub fn running(m: use Services, name: String) -> Service {
+  m.service(name, True, True)
+}
+
+## Declares the systemd service `name` (the unit's name, without ".service") from its `unit`: the
+## file /etc/systemd/system/<name>.service with exactly `unit` (systemd reads its units again once
+## it is written, and the service is restarted after it changes, if it runs), and the service
+## enabled and running. The plan shows the unit and waits for an approval, as for any file.
+pub fn systemd_service(m: use Files + Services, name: String, unit: String) -> Service {
+  service = running(m, name)
+  m.file(File(restart: [service], ..file_of(unit_path(name), unit)))
+  service
+}
+
+## `systemd_service` with the unit taken from the declaration Pome's file `source` (as `file_from`).
+pub fn systemd_service_from(m: use Files + Services, name: String, source: String) -> Service {
+  service = running(m, name)
+  m.file_from(FileFrom(restart: [service], ..file_from_of(unit_path(name), source)))
+  service
+}
+
+fn unit_path(name: String) -> String {
+  "/etc/systemd/system/#{name}.service"
+}
+
+## Declares the system user `name` (`User(system: True, ..user_of(name))`), such as the user a
+## service runs as: made with useradd's choices for a system user (its shell is /usr/sbin/nologin,
+## and its home is not made), in no supplementary group, its SSH keys left alone.
+pub fn system_user(m: use Users, name: String) {
+  m.user(User(system: True, ..user_of(name)))
+}
+
+## Declares that the security updates of a Debian machine are applied, each time with an approval:
+## `m.apt_upgrades(["Debian-Security:"])`. The policy allows `"Debian-Security:"`, and `"Debian:"`
+## too when an update is also in the main archive (after a point release, apt names both origins of
+## such a version, and the policy must allow each).
+pub fn debian_security_upgrades(m: use AptUpgrades) {
+  m.apt_upgrades(["Debian-Security:"])
+}
 ## A program mamelet runs to check a file once it is written, before anything reloads or restarts a
 ## service with it. The list is fixed, compiled into mamelet: a declaration names one, and mamelet
 ## runs that program only (no command of the declaration). `Nginx` runs `nginx -t`.
@@ -131,20 +517,21 @@ pub enum Check {
 ## A file on a node (the linux extension's `NodeFile`): exactly `content` (text, at most 256 KiB) at
 ## the absolute `path`, with `mode` (four octal digits, without the setuid, setgid and sticky bits,
 ## not writable by everyone), `owner` and `group` (names that exist on the node), and the services of
-## `restart` on the node restarted, if they run, and those of `reload` reloaded, if they are active,
-## after it changes (a service is in one of them). With a `check`, mamelet runs it once the files of
+## `restart` restarted, if they run, and those of `reload` reloaded, if they are active, after it
+## changes (a service is in one of them; each is a `Service` of the file's node, which only
+## `Services` gives). With a `check`, mamelet runs it once the files of
 ## the same apply on the node with that check are written; if it fails, it puts them all back as they
 ## were, and reloads and restarts nothing. `file_of` makes one with the defaults, to change with
-## `File(check: Some(Mamela.Nginx), reload: ["nginx"], ..Mamela.file_of(path, content))`.
+## `File(check: Some(Mamela.Nginx), reload: [nginx], ..Mamela.file_of(path, content))`.
 pub type File(
   path: String,
   content: String,
   mode: String,
   owner: String,
   group: String,
-  restart: List[String],
+  restart: List[Service],
   check: Option[Check],
-  reload: List[String],
+  reload: List[Service],
 )
 
 ## A file at `path` with `content`, mode "0644", owned by root, that nothing checks, and that reloads
@@ -159,33 +546,6 @@ pub fn file_of(path: String, content: String) -> File {
     restart: [],
     check: None,
     reload: [],
-  )
-}
-
-## Declares that `node` has the file at `path` with exactly `content`, mode "0644", owned by root
-## (`file_with` declares another mode, owner, services to restart or reload, or a check). The plan
-## shows the whole content and asks for an approval; changing it is a new approval. A file that is no longer
-## declared stays on the node as it is. Mamela never writes through a symbolic link, and refuses
-## the paths that are not files to write (the kernel's, mamelet's, k3s's, users and sudoers, the
-## APT sources and keys named `mamela-*`, `.ssh/authorized_keys`). Keep secrets out: the content
-## is in clear text in the plan and the Control Plane's database.
-pub fn file(graph: Graph, node: Node, path: String, content: String) -> Graph {
-  file_with(graph, node, file_of(path, content))
-}
-
-## Declares the file `f` on `node`.
-pub fn file_with(graph: Graph, node: Node, f: File) -> Graph {
-  node_file(
-    graph,
-    node,
-    f.path,
-    ("content", Text(f.content)),
-    f.mode,
-    f.owner,
-    f.group,
-    f.restart,
-    f.check,
-    f.reload,
   )
 }
 
@@ -205,9 +565,9 @@ pub type FileFrom(
   mode: String,
   owner: String,
   group: String,
-  restart: List[String],
+  restart: List[Service],
   check: Option[Check],
-  reload: List[String],
+  reload: List[Service],
 )
 
 ## A file at `path` whose content is the Pome's file `source`, mode "0644", owned by root, that
@@ -225,103 +585,6 @@ pub fn file_from_of(path: String, source: String) -> FileFrom {
   )
 }
 
-## Declares that `node` has the file at `path` with exactly the content of the Pome's file `source`,
-## mode "0644", owned by root (`file_from_with` declares another mode, owner, services to restart
-## or reload, or a check). Everything else is as `file`.
-pub fn file_from(graph: Graph, node: Node, path: String, source: String) -> Graph {
-  file_from_with(graph, node, file_from_of(path, source))
-}
-
-## Declares the file `f` on `node`, its content taken from the Pome's file `f.source`.
-pub fn file_from_with(graph: Graph, node: Node, f: FileFrom) -> Graph {
-  node_file(
-    graph,
-    node,
-    f.path,
-    ("contentFrom", Text(f.source)),
-    f.mode,
-    f.owner,
-    f.group,
-    f.restart,
-    f.check,
-    f.reload,
-  )
-}
-
-## The name of a check, as the graph has it.
-fn check_name(c: Check) -> String {
-  c match {
-    Nginx -> "nginx"
-  }
-}
-
-## A `NodeFile` whose content is `content`: the text itself, or the Pome's file that has it.
-fn node_file(
-  graph: Graph,
-  node: Node,
-  path: String,
-  content: (String, Dynamic),
-  mode: String,
-  owner: String,
-  group: String,
-  restart: List[String],
-  check: Option[Check],
-  reload: List[String],
-) -> Graph {
-  restarted = if List.is_empty(restart) {
-    []
-  } else {
-    [("restart", Items(restart.map(Text)))]
-  }
-  checked = check match {
-    Some(c) -> [("check", Text(check_name(c)))]
-    None    -> []
-  }
-  reloaded = if List.is_empty(reload) {
-    []
-  } else {
-    [("reload", Items(reload.map(Text)))]
-  }
-  on_node(
-    graph,
-    node,
-    "NodeFile",
-    "#{node.name}/file#{path}",
-    List.append(
-      [
-        ("path", Text(path)),
-        content,
-        ("mode", Text(mode)),
-        ("owner", Text(owner)),
-        ("group", Text(group)),
-      ],
-      List.append(restarted, List.append(checked, reloaded)),
-    ),
-  )
-}
-
-## Declares the systemd service `name` (the unit's name, without ".service") on `node` from its
-## `unit`: the file /etc/systemd/system/<name>.service with exactly `unit` (systemd reads its units
-## again once it is written, and the service is restarted after it changes, if it runs), and the
-## service enabled and running (`running`). The plan shows the unit and asks for an approval, as for
-## any file.
-pub fn systemd_service(graph: Graph, node: Node, name: String, unit: String) -> Graph {
-  graph
-    |> file_with(node, File(restart: [name], ..file_of(unit_path(name), unit)))
-    |> running(node, name)
-}
-
-## `systemd_service` with the unit taken from the Pome's file `source` (as `file_from`).
-pub fn systemd_service_from(graph: Graph, node: Node, name: String, source: String) -> Graph {
-  graph
-    |> file_from_with(node, FileFrom(restart: [name], ..file_from_of(unit_path(name), source)))
-    |> running(node, name)
-}
-
-fn unit_path(name: String) -> String {
-  "/etc/systemd/system/#{name}.service"
-}
-
 ## A file on a node downloaded over https and pinned by its sha256 (the linux extension's
 ## `NodeArtifact`): a release's binary at the absolute `path`, downloaded from `url` (https, without a
 ## user or a fragment), whose bytes have `sha256` (64 lowercase hex digits, as the release's checksum
@@ -337,7 +600,7 @@ pub type Artifact(
   mode: String,
   owner: String,
   group: String,
-  restart: List[String],
+  restart: List[Service],
 )
 
 ## An artifact at `path`, the download of `url` with `sha256` itself, mode "0755", owned by root,
@@ -365,52 +628,6 @@ pub fn artifact_pinned(path: String, url: String) -> Artifact {
   artifact_of(path, url, "")
 }
 
-## Declares that `node` has at `path` the download of `url` whose sha256 is `sha256`, mode "0755",
-## owned by root (`artifact_with` declares a member of a `.tar.gz`, another mode, owner, or services
-## to restart). The plan shows the URL and the sha256 and asks for an approval; mamelet installs
-## nothing whose sha256 is another, and keeps a record of what it installed, so that a file changed
-## by hand is installed again (with a new approval). An artifact that is no longer declared stays on
-## the node as it is. The paths it may not be are a file's.
-pub fn artifact(graph: Graph, node: Node, path: String, url: String, sha256: String) -> Graph {
-  artifact_with(graph, node, artifact_of(path, url, sha256))
-}
-
-## Declares the artifact `a` on `node`. An `a.sha256` of `""` is left out of the graph: the
-## sha256 is the one `mamela.sum` has for `a.url` (`artifact_pinned`).
-pub fn artifact_with(graph: Graph, node: Node, a: Artifact) -> Graph {
-  sum = if a.sha256 == "" {
-    []
-  } else {
-    [("sha256", Text(a.sha256))]
-  }
-  extract = if a.extract == "" {
-    []
-  } else {
-    [("extract", Text(a.extract))]
-  }
-  restart = if List.is_empty(a.restart) {
-    []
-  } else {
-    [("restart", Items(a.restart.map(Text)))]
-  }
-  on_node(
-    graph,
-    node,
-    "NodeArtifact",
-    "#{node.name}/artifact#{a.path}",
-    List.append(
-      [
-        ("path", Text(a.path)),
-        ("url", Text(a.url)),
-        ("mode", Text(a.mode)),
-        ("owner", Text(a.owner)),
-        ("group", Text(a.group)),
-      ],
-      List.append(sum, List.append(extract, restart)),
-    ),
-  )
-}
-
 ## A user on a node (the linux extension's `NodeUser`): `name` (lowercase letters, digits, `_` and
 ## `-`; never `root`), a system user or not, and what Mamela makes it with when it does not exist:
 ## `uid` (never 0), `shell` (an absolute path) and `home`, each useradd's choice when `None` (a
@@ -436,57 +653,6 @@ pub type User(
 ## alone, made with useradd's choices.
 pub fn user_of(name: String) -> User {
   User(name:, system: False, uid: None, shell: None, home: None, groups: [], authorized_keys: None)
-}
-
-## Declares that `node` has the system user `name` (`User(system: True, ..user_of(name))`), such as
-## the user a service runs as: made with useradd's choices for a system user (its shell is
-## /usr/sbin/nologin, and its home is not made), in no supplementary group, its SSH keys left alone.
-pub fn system_user(graph: Graph, node: Node, name: String) -> Graph {
-  user_with(graph, node, User(system: True, ..user_of(name)))
-}
-
-## Declares that `node` has the user `name` (`user_with` declares its groups, SSH keys, and how it
-## is made). A user that does not exist is made, with an approval; a user that is not as declared
-## is changed, with an approval, and the plan shows the SSH keys it adds and takes out, by
-## fingerprint. A user that is no longer declared stays on the node as it is: Mamela never deletes a
-## user, and never manages root.
-pub fn user(graph: Graph, node: Node, name: String) -> Graph {
-  user_with(graph, node, user_of(name))
-}
-
-## Declares the user `u` on `node`.
-pub fn user_with(graph: Graph, node: Node, u: User) -> Graph {
-  uid = u.uid match {
-    Some(n) -> [("uid", integer(n))]
-    None    -> []
-  }
-  shell = u.shell match {
-    Some(s) -> [("shell", Text(s))]
-    None    -> []
-  }
-  home = u.home match {
-    Some(h) -> [("home", Text(h))]
-    None    -> []
-  }
-  groups = if List.is_empty(u.groups) {
-    []
-  } else {
-    [("groups", Items(u.groups.map(Text)))]
-  }
-  keys = u.authorized_keys match {
-    Some(lines) -> [("authorizedKeys", Items(lines.map(Text)))]
-    None        -> []
-  }
-  on_node(
-    graph,
-    node,
-    "NodeUser",
-    "#{node.name}/user/#{u.name}",
-    List.append(
-      [("name", Text(u.name)), ("system", boolean(u.system))],
-      List.append(uid, List.append(shell, List.append(home, List.append(groups, keys)))),
-    ),
-  )
 }
 
 ## An APT source of a node (the linux extension's `NodeAptRepo`), and the key that signs it: apt
@@ -527,47 +693,113 @@ pub fn apt_repo_of(
   )
 }
 
-## Declares that `node` has the APT source `name` (`apt_repo_with` declares several URIs or suites,
-## or the architectures): mamelet downloads the key, keeps it only if its sha256 is `key_sha256`, and
-## writes it to /etc/apt/keyrings/mamela-<name>.asc (.gpg for a binary key) and the source to
-## /etc/apt/sources.list.d/mamela-<name>.sources, then runs apt-get update. The plan shows the whole
-## file and asks for an approval; a package of the node waits for the source before it is installed.
-## A package of the source is installed only from an origin that the policy (`allowedAptOrigins`)
-## and the node's mamelet allow. A source that is no longer declared stays on the node.
-pub fn apt_repo(
-  graph: Graph,
-  node: Node,
-  name: String,
-  uri: String,
-  suite: String,
-  components: List[String],
-  key_url: String,
-  key_sha256: String,
-) -> Graph {
-  apt_repo_with(graph, node, apt_repo_of(name, uri, suite, components, key_url, key_sha256))
+## The name of a check, as the graph has it.
+fn check_name(c: Check) -> String {
+  c match {
+    Nginx -> "nginx"
+  }
 }
 
-## Declares that `node` has the APT source `name`, as `apt_repo` does, signed by the key at
-## `key_url` whose sha256 is the one the declaration's `mamela.sum` has for `key_url` (an `AptRepo`
-## whose `key_sha256` is `""` takes it from there, so `apt_repo_with` and `apt_repo_of(..., key_url,
-## "")` work the same way). `mamela pin <pome-dir>` downloads the key once and writes its sha256 into
-## `mamela.sum`: it pins the key it downloaded then, so compare the key's fingerprint with the one
-## its vendor publishes before you commit `mamela.sum`. Evaluating never downloads.
-pub fn apt_repo_pinned(
-  graph: Graph,
-  node: Node,
-  name: String,
-  uri: String,
-  suite: String,
-  components: List[String],
-  key_url: String,
-) -> Graph {
-  apt_repo_with(graph, node, apt_repo_of(name, uri, suite, components, key_url, ""))
+## The spec of a `NodeFile` whose content is `content`: the text itself, or the Pome's file that has
+## it.
+fn file_spec(
+  path: String,
+  content: (String, Dynamic),
+  mode: String,
+  owner: String,
+  group: String,
+  restart: List[String],
+  check: Option[Check],
+  reload: List[String],
+) -> List[(String, Dynamic)] {
+  restarted = if List.is_empty(restart) {
+    []
+  } else {
+    [("restart", Items(restart.map(Text)))]
+  }
+  checked = check match {
+    Some(c) -> [("check", Text(check_name(c)))]
+    None    -> []
+  }
+  reloaded = if List.is_empty(reload) {
+    []
+  } else {
+    [("reload", Items(reload.map(Text)))]
+  }
+  List.append(
+    [
+      ("path", Text(path)),
+      content,
+      ("mode", Text(mode)),
+      ("owner", Text(owner)),
+      ("group", Text(group)),
+    ],
+    List.append(restarted, List.append(checked, reloaded)),
+  )
 }
 
-## Declares the APT source `r` on `node`. An `r.key_sha256` of `""` is left out of the graph: the
-## key's sha256 is the one `mamela.sum` has for `r.key_url` (`apt_repo_pinned`).
-pub fn apt_repo_with(graph: Graph, node: Node, r: AptRepo) -> Graph {
+## The spec of a `NodeArtifact`, restarting the services `restart`. An `a.sha256` of `""` is left
+## out: the sha256 is the one `mamela.sum` has for `a.url` (`artifact_pinned`).
+fn artifact_spec(a: Artifact, restart: List[String]) -> List[(String, Dynamic)] {
+  sum = if a.sha256 == "" {
+    []
+  } else {
+    [("sha256", Text(a.sha256))]
+  }
+  extract = if a.extract == "" {
+    []
+  } else {
+    [("extract", Text(a.extract))]
+  }
+  restarts = if List.is_empty(restart) {
+    []
+  } else {
+    [("restart", Items(restart.map(Text)))]
+  }
+  List.append(
+    [
+      ("path", Text(a.path)),
+      ("url", Text(a.url)),
+      ("mode", Text(a.mode)),
+      ("owner", Text(a.owner)),
+      ("group", Text(a.group)),
+    ],
+    List.append(sum, List.append(extract, restarts)),
+  )
+}
+
+## The spec of a `NodeUser`.
+fn user_spec(u: User) -> List[(String, Dynamic)] {
+  uid = u.uid match {
+    Some(n) -> [("uid", integer(n))]
+    None    -> []
+  }
+  shell = u.shell match {
+    Some(s) -> [("shell", Text(s))]
+    None    -> []
+  }
+  home = u.home match {
+    Some(h) -> [("home", Text(h))]
+    None    -> []
+  }
+  groups = if List.is_empty(u.groups) {
+    []
+  } else {
+    [("groups", Items(u.groups.map(Text)))]
+  }
+  keys = u.authorized_keys match {
+    Some(lines) -> [("authorizedKeys", Items(lines.map(Text)))]
+    None        -> []
+  }
+  List.append(
+    [("name", Text(u.name)), ("system", boolean(u.system))],
+    List.append(uid, List.append(shell, List.append(home, List.append(groups, keys)))),
+  )
+}
+
+## The spec of a `NodeAptRepo`. An `r.key_sha256` of `""` is left out: the key's sha256 is the one
+## `mamela.sum` has for `r.key_url`.
+fn apt_repo_spec(r: AptRepo) -> List[(String, Dynamic)] {
   key_sum = if r.key_sha256 == "" {
     []
   } else {
@@ -578,69 +810,16 @@ pub fn apt_repo_with(graph: Graph, node: Node, r: AptRepo) -> Graph {
   } else {
     [("architectures", Items(r.architectures.map(Text)))]
   }
-  on_node(
-    graph,
-    node,
-    "NodeAptRepo",
-    "#{node.name}/apt-repo/#{r.name}",
-    List.append(
-      [
-        ("name", Text(r.name)),
-        ("uris", Items(r.uris.map(Text))),
-        ("suites", Items(r.suites.map(Text))),
-        ("components", Items(r.components.map(Text))),
-        ("keyUrl", Text(r.key_url)),
-      ],
-      List.append(key_sum, architectures),
-    ),
+  List.append(
+    [
+      ("name", Text(r.name)),
+      ("uris", Items(r.uris.map(Text))),
+      ("suites", Items(r.suites.map(Text))),
+      ("components", Items(r.components.map(Text))),
+      ("keyUrl", Text(r.key_url)),
+    ],
+    List.append(key_sum, architectures),
   )
-}
-
-## Declares that the pending upgrades of the packages installed on `node` whose candidate version
-## comes from one of `origins` are applied, each time with an approval (the linux extension's
-## `NodeAptUpgrades`). An origin is written as apt shows it, `<label>:<version>/<suite>`, or its
-## beginning up to the ":" at least, as the policy's `allowedAptOrigins` are: `"Debian-Security:"` is
-## Debian's security archive (`debian_security_upgrades`), `"Debian:"` its point releases and
-## stable-updates, `"Ubuntu:24.04/noble-security"` Ubuntu's security pocket. The policy must allow each
-## origin, and every package the upgrade touches. mamelet works out what is pending, and the plan shows
-## every package with its versions and origin and the change set's digest; approved, mamelet upgrades
-## exactly that (`apt-get install --only-upgrade <package>=<version> ...`), only if a simulation just
-## before gives the same change set. It never removes a package, never reboots (the plan says when the
-## machine asks for a reboot), and reads the package lists again (`apt-get update`) itself when they
-## are older than 12 hours, as apt-daily does. One a node.
-pub fn apt_upgrades(graph: Graph, node: Node, origins: List[String]) -> Graph {
-  on_node(
-    graph,
-    node,
-    "NodeAptUpgrades",
-    "#{node.name}/apt-upgrades",
-    [("origins", Items(origins.map(Text)))],
-  )
-}
-
-## Declares that the security updates of the Debian machine `node` are applied, each time with an
-## approval: `apt_upgrades(graph, node, ["Debian-Security:"])`. The policy allows `"Debian-Security:"`,
-## and `"Debian:"` too when an update is also in the main archive (after a point release, apt names both
-## origins of such a version, and the policy must allow each).
-pub fn debian_security_upgrades(graph: Graph, node: Node) -> Graph {
-  apt_upgrades(graph, node, ["Debian-Security:"])
-}
-
-## Declares that `name` is installed on `node`.
-pub fn package(graph: Graph, node: Node, name: String) -> Graph {
-  Graph(packages: List.append(graph.packages, [Package(node: node.name, name:)]), ..graph)
-}
-
-## Declares a systemd service on `node`.
-pub fn service(graph: Graph, node: Node, name: String, enabled: Bool, running: Bool) -> Graph {
-  s = Service(node: node.name, name:, enabled:, running:)
-  Graph(services: List.append(graph.services, [s]), ..graph)
-}
-
-## Declares that the systemd service `name` on `node` is enabled and running
-## (`service(graph, node, name, True, True)`).
-pub fn running(graph: Graph, node: Node, name: String) -> Graph {
-  service(graph, node, name, True, True)
 }
 
 fn integer(n: Int) -> Dynamic {
@@ -653,6 +832,31 @@ fn boolean(b: Bool) -> Dynamic {
 
 fn resource(kind: String, name: String, spec: List[(String, Dynamic)]) -> Dynamic {
   Dynamic.object([("kind", Text(kind)), ("name", Text(name)), ("spec", Dynamic.object(spec))])
+}
+
+fn ref_text(r: Ref) -> Dynamic {
+  Text("#{r.kind} #{r.name}")
+}
+
+fn provided_json(
+  provider: String,
+  kind: String,
+  name: String,
+  spec: List[(String, Dynamic)],
+  after: List[Ref],
+) -> Dynamic {
+  fields = [
+    ("kind", Text(kind)),
+    ("name", Text(name)),
+    ("provider", Text(provider)),
+    ("spec", Dynamic.object(spec)),
+  ]
+  afters = if List.is_empty(after) {
+    []
+  } else {
+    [("after", Items(after.map(ref_text)))]
+  }
+  Dynamic.object(List.append(fields, afters))
 }
 
 ## A network as a machine's spec writes it, for a provider's Pome.
@@ -670,71 +874,4 @@ pub fn network_spec(n: Network) -> Dynamic {
       )
     }
   }
-}
-
-fn package_json(p: Package) -> Dynamic {
-  resource(
-    "NodePackage",
-    "#{p.node}/#{p.name}",
-    [("node", Text(p.node)), ("package", Text(p.name)), ("state", Text("Present"))],
-  )
-}
-
-fn service_json(s: Service) -> Dynamic {
-  resource(
-    "NodeService",
-    "#{s.node}/#{s.name}",
-    [
-      ("node", Text(s.node)),
-      ("service", Text(s.name)),
-      ("enabled", boolean(s.enabled)),
-      ("running", boolean(s.running)),
-    ],
-  )
-}
-
-fn on_node_json(r: OnNode) -> Dynamic {
-  resource(r.kind, r.name, r.spec)
-}
-
-fn ref_text(r: Ref) -> Dynamic {
-  Text("#{r.kind} #{r.name}")
-}
-
-fn provided_json(p: Provided) -> Dynamic {
-  fields = [
-    ("kind", Text(p.kind)),
-    ("name", Text(p.name)),
-    ("provider", Text(p.provider)),
-    ("spec", Dynamic.object(p.spec)),
-  ]
-  after = if List.is_empty(p.after) {
-    []
-  } else {
-    [("after", Items(p.after.map(ref_text)))]
-  }
-  Dynamic.object(List.append(fields, after))
-}
-
-fn graph_json(graph: Graph) -> Dynamic {
-  resources = List.append(
-    graph.packages.map(package_json),
-    List.append(
-      graph.services.map(service_json),
-      List.append(graph.on_nodes.map(on_node_json), graph.by_providers.map(provided_json)),
-    ),
-  )
-  schema = if List.is_empty(graph.by_providers) { SCHEMA } else { SCHEMA_V2 }
-  Dynamic.object([("schema", Text(schema)), ("resources", Items(resources))])
-}
-
-## The `mamela-graph/v1` (or v2) JSON text of `graph`, written by `x/json`: no whitespace, and object
-## keys in sorted order (the order of `Map`).
-pub fn to_json(graph: Graph) -> String {
-  Json.to_string(graph_json(graph))
-}
-
-## Writes the graph as one line to standard output.
-pub fn print(graph: Graph) {
-  (use Console).print_line(to_json(graph))
 }

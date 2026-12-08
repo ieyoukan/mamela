@@ -1,8 +1,11 @@
-// Package pomegen generates the Emela of a provider's Pome from its manifest (ADR 0009): for each
-// kind with a spec, a record type and a function that declares a resource of it; for each string
-// with values an enum; for each object a type. A reference to another kind is a field of that
-// kind's type: the generated function names the referenced resource in the spec and adds it to
-// after, so that a declaration cannot refer to something it never declared.
+// Package pomegen generates the Emela of a provider's Pome from its manifest (ADR 0009, 0017): for
+// each kind with a spec, a record type of its spec, an opaque handle of a declared resource, an
+// effect with one operation that declares one and gives its handle back, and a function that does
+// the same with the provider's capability `Mamela.Provided`; for each string with values an enum;
+// for each object a type; and `provider`, which opens every kind's effect for a declaration's body.
+// A reference to another kind is a field of that kind's handle: only declaring gives one, so a
+// declaration cannot refer to something it never declared, and the generated function names the
+// referenced resource in the spec and adds it to after.
 //
 // The output is deterministic: the same manifest gives the same bytes.
 package pomegen
@@ -38,9 +41,11 @@ func Names(kind protocol.ResourceKind) (typeName, fnName string) {
 }
 
 type kindInfo struct {
-	kind     protocol.Kind
-	typeName string // KvItem
-	fnName   string // kv_item
+	kind       protocol.Kind
+	typeName   string // KvItem: its spec
+	fnName     string // kv_item
+	handleName string // KvItemRef: a declared one
+	effectName string // KvItems: the capability that declares them
 }
 
 type gen struct {
@@ -65,13 +70,16 @@ func (g *gen) run(o Options) ([]byte, error) {
 			continue
 		}
 		ki := &kindInfo{kind: k, typeName: upper(string(k.Kind)), fnName: snake(string(k.Kind))}
-		if !validUpper(ki.typeName) || !validLower(ki.fnName) {
+		ki.handleName, ki.effectName = ki.typeName+"Ref", plural(ki.typeName)
+		if !validUpper(ki.typeName) || !validLower(ki.fnName) || reserved[ki.fnName] || ki.fnName == "provider" {
 			return nil, fmt.Errorf("kind %s: no Emela name can be made of it", k.Kind)
 		}
-		if prev, dup := names[ki.typeName]; dup {
-			return nil, fmt.Errorf("kinds %s and %s make the same Emela type %s", prev, k.Kind, ki.typeName)
+		for _, n := range []string{ki.typeName, ki.handleName, ki.effectName} {
+			if prev, dup := names[n]; dup || n == "Provider" || n == "Ref" {
+				return nil, fmt.Errorf("kinds %s and %s make the same Emela type %s", prev, k.Kind, n)
+			}
+			names[n] = string(k.Kind)
 		}
-		names[ki.typeName] = string(k.Kind)
 		g.kinds[k.Kind] = ki
 		g.order = append(g.order, k.Kind)
 	}
@@ -86,6 +94,7 @@ func (g *gen) run(o Options) ([]byte, error) {
 		}
 	}
 	g.header(o)
+	g.capability()
 	for _, k := range g.order {
 		if err := g.kindDecl(g.kinds[k]); err != nil {
 			return nil, err
@@ -206,15 +215,144 @@ func (g *gen) header(o Options) {
 	g.p("## %s: the resources of the Mamela provider %q, version %s.\n", module, g.m.Provider, g.m.Version)
 	g.p("##\n")
 	g.p("## %s\n", GeneratedMark)
-	g.p("## Importing this Pome is how a declaration uses the provider: the functions here declare its\n")
-	g.p("## resources, and the Pome holds the provider's program (mamela-provider.toml), which Mamela runs\n")
-	g.p("## isolated. A field that refers to another resource takes its value, so that the reference names\n")
-	g.p("## something declared; Mamela plans a resource once those it refers to exist.\n\n")
+	g.p("## Importing this Pome is how a declaration uses the provider: it declares the provider's resources,\n")
+	g.p("## and holds the provider's program (mamela-provider.toml), which Mamela runs isolated. A declaration\n")
+	g.p("## gives it the root capability `providers` of `Mamela.run`, and it opens its own provider:\n")
+	g.p("##\n")
+	g.p("##     %s.provider(providers, |r| { ... })\n", lastSegment(module))
+	g.p("##\n")
+	g.p("## The operator trusts it with that by its hash in Pome.lock (ADR 0018).\n")
+	g.p("##\n")
+	g.p("## Each kind has its own effect, whose comment says what Mamela does with it and what that needs; give\n")
+	g.p("## a recipe the effects of the kinds it declares. Declaring gives back a handle, and a field that\n")
+	g.p("## refers to another resource takes its handle, so that it names something declared; Mamela plans a\n")
+	g.p("## resource once those it refers to exist.\n\n")
 	g.p("import Mamela\nimport Mamela.{Ref}\nimport Dynamic.{Dynamic, Text, Items}\n")
 	if g.numbers {
 		g.p("import Dynamic.Number\n")
 	}
 	g.p("\n## The provider, as its manifest names it.\npub const PROVIDER = %q\n", g.m.Provider)
+}
+
+// capability writes the effect of each kind, the handler that implements them all with the
+// provider's capability Mamela.Provided, and provider, which opens it for a declaration's body.
+func (g *gen) capability() {
+	var effects []string
+	for _, k := range g.order {
+		ki := g.kinds[k]
+		effects = append(effects, ki.effectName)
+		g.p("\n## %ss of the provider %q: what a recipe given `use %s` declares.\n", k, g.m.Provider, ki.effectName)
+		g.operationDocs(ki.kind)
+		g.p("pub effect %s {\n", ki.effectName)
+		g.doc("  ", wrap(fmt.Sprintf("Declares the %s `r`, and gives back its handle, for what refers to it. %s", k, opSummary(ki.kind)), 96))
+		g.p("  fn %s(r: %s) -> %s\n}\n", ki.fnName, ki.typeName, ki.handleName)
+	}
+	g.p("\nhandler Provider(p: use Mamela.Provided): %s {\n", strings.Join(effects, " + "))
+	g.p("  init(p: use Mamela.Provided) {\n    Self(p:)\n  }\n")
+	for _, k := range g.order {
+		ki := g.kinds[k]
+		g.p("\n  fn %s(r) {\n    declare_%s(self.p, r)\n  }\n", ki.fnName, ki.fnName)
+	}
+	g.p("}\n")
+	g.p("\n## Opens every kind of the provider for `body`, with the root capability `providers` of `Mamela.run`: this\n")
+	g.p("## Pome opens its own provider (%q) with it, and declares nothing else. Give a recipe only the\n", g.m.Provider)
+	g.p("## effects of the kinds it declares. A Pome given a root capability is one the operator trusts (ADR\n")
+	g.p("## 0018: `[trusted_pomes]` pins it by its hash in Pome.lock).\n")
+	g.p("pub fn provider[A](providers: use Mamela.AnyProvider, body: fn(use %s) -> A) -> A {\n", strings.Join(effects, " + "))
+	g.p("  with p = providers.Provider(PROVIDER) {\n    with resources = Provider(p) {\n      body(resources)\n    }\n  }\n}\n")
+}
+
+// wrap breaks text into lines of at most width bytes, at spaces (a longer word stays whole).
+func wrap(text string, width int) string {
+	var lines []string
+	line := ""
+	for _, w := range strings.Fields(text) {
+		if line != "" && len(line)+1+len(w) > width {
+			lines = append(lines, line)
+			line = w
+			continue
+		}
+		if line != "" {
+			line += " "
+		}
+		line += w
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// opSummary is, for an operation's comment (what an editor shows over a call), what Mamela may do
+// with a resource of the kind: the operations it plans, and when it deletes one.
+func opSummary(k protocol.Kind) string {
+	var planned []string
+	removes := ""
+	for _, o := range k.Operations {
+		switch {
+		case o.Support != protocol.Supported:
+		case o.Removes:
+			removes = fmt.Sprintf(" It is deleted (`%s`) once the declaration no longer has it, if Mamela made it, with an approval on the Control Plane's host.", o.Op)
+		case o.Explicit || o.Adopts:
+		default:
+			planned = append(planned, "`"+string(o.Op)+"`")
+		}
+	}
+	s := ""
+	if len(planned) > 0 {
+		s = "Mamela may " + strings.Join(planned, ", ") + " it, each with an approval unless the policy allows its requests' effects on its own."
+	}
+	if removes != "" {
+		s += removes
+	} else {
+		s += " Removing it from the declaration keeps it."
+	}
+	return strings.TrimSpace(s)
+}
+
+// operationDocs says, for an effect's comment, what Mamela does with a kind's resources and what
+// each operation needs (the manifest's), so that the type a recipe takes leads to its permissions.
+func (g *gen) operationDocs(k protocol.Kind) {
+	var lines []string
+	for _, op := range k.Operations {
+		switch {
+		case op.Support == protocol.Unsupported:
+			why := op.Why
+			if why == "" {
+				why = "not carried out"
+			}
+			lines = append(lines, fmt.Sprintf("`%s`: never carried out: %s", op.Op, why))
+		default:
+			var needs []string
+			for _, n := range op.Needs {
+				needs = append(needs, n.Capability+" on "+n.Target.Type+" "+n.Target.Ref)
+			}
+			what := "planned, with an approval unless every request it sends is of an effect the policy's `autoProviderEffects` allows"
+			switch {
+			case op.Removes:
+				what = "planned once the declaration no longer has a resource Mamela made for it, approved on the Control Plane's host"
+			case op.Adopts:
+				what = "explicit (`mamela act`): adopts an object Mamela did not make"
+			case op.Explicit:
+				what = "explicit (`mamela act`), never planned"
+			}
+			line := fmt.Sprintf("`%s`: %s", op.Op, what)
+			if len(needs) > 0 {
+				line += "; needs " + strings.Join(needs, ", ")
+			}
+			lines = append(lines, line)
+		}
+	}
+	if !slices.ContainsFunc(k.Operations, func(o protocol.Operation) bool { return o.Removes && o.Support == protocol.Supported }) {
+		lines = append(lines, "Removing one from the declaration keeps it: no operation deletes it")
+	}
+	if len(lines) == 0 {
+		return
+	}
+	g.p("##\n")
+	for _, l := range lines {
+		g.doc("", strings.ReplaceAll(wrap("- "+l, 98), "\n", "\n  "))
+	}
 }
 
 func (g *gen) doc(indent, text string) {
@@ -244,7 +382,7 @@ func (g *gen) baseType(owner string, f protocol.Field) string {
 	case protocol.FieldBool:
 		return "Bool"
 	case protocol.FieldRef:
-		return g.kinds[f.Ref].typeName
+		return g.kinds[f.Ref].handleName
 	case protocol.FieldList:
 		e := *f.Elem
 		e.Name, e.Optional = f.Name, false
@@ -302,8 +440,11 @@ func (g *gen) kindDecl(ki *kindInfo) error {
 	g.doc("", doc)
 	g.fieldDocs(k.Spec)
 	g.record(ki.typeName, k.Spec, true)
-	g.p("\n## Declares the %s: Mamela makes it so, through the provider.\n", k.Kind)
-	g.p("pub fn %s(graph: Mamela.Graph, r: %s) -> Mamela.Graph {\n", ki.fnName, ki.typeName)
+	g.p("\n## A declared %s: what refers to it. Only declaring one gives it.\n", k.Kind)
+	g.p("pub opaque type %s(ref: Ref)\n", ki.handleName)
+	g.p("\n## Declares the %s `r` with `p`, the provider's capability, and gives back its handle: for the Pome's\n", k.Kind)
+	g.p("## own code (a declaration's recipes use `%s`).\n", ki.effectName)
+	g.p("pub fn declare_%s(p: use Mamela.Provided, r: %s) -> %s {\n", ki.fnName, ki.typeName, ki.handleName)
 	g.p("  spec = List.flatten(\n    [\n")
 	for _, f := range k.Spec {
 		g.item("      ", g.specEntry(ki.typeName, f, "r."+emelaField(f.Name)))
@@ -311,20 +452,20 @@ func (g *gen) kindDecl(ki *kindInfo) error {
 	g.p("    ],\n  )\n")
 	after := g.afterParts(ki.typeName, k.Spec, "r")
 	if len(after) == 0 {
-		g.p("  Mamela.provided(graph, PROVIDER, %q, r.name, spec)\n}\n", k.Kind)
+		g.p("  %s(ref: p.provided(%q, r.name, spec, []))\n}\n", ki.handleName, k.Kind)
 	} else {
 		g.p("  after = List.flatten(\n    [\n")
 		for _, a := range after {
 			g.item("      ", a)
 		}
 		g.p("    ],\n  )\n")
-		g.p("  Mamela.provided_after(graph, PROVIDER, %q, r.name, spec, after)\n}\n", k.Kind)
+		g.p("  %s(ref: p.provided(%q, r.name, spec, after))\n}\n", ki.handleName, k.Kind)
 	}
-	g.p("\n## A reference to the %s, for what needs it first.\n", k.Kind)
-	g.p("pub fn %s_ref(r: %s) -> Ref {\n  Ref(kind: %q, name: r.name)\n}\n", ki.fnName, ki.typeName, k.Kind)
+	g.p("\n## The reference of the declared %s `h`, for what needs it first.\n", k.Kind)
+	g.p("pub fn %s_ref(h: %s) -> Ref {\n  h.ref\n}\n", ki.fnName, ki.handleName)
 	if k.Node {
-		g.p("\n## The %s as a node: what mamelet runs on, to declare packages and services on.\n", k.Kind)
-		g.p("pub fn %s_node(r: %s) -> Mamela.Node {\n  Mamela.Node(name: r.name)\n}\n", ki.fnName, ki.typeName)
+		g.p("\n## The declared %s `h` as a node: what mamelet runs on, to open `nodes.Machine` on.\n", k.Kind)
+		g.p("pub fn %s_node(h: %s) -> Mamela.Node {\n  Mamela.Node(name: Mamela.ref_name(h.ref))\n}\n", ki.fnName, ki.handleName)
 	}
 	return nil
 }
@@ -356,7 +497,7 @@ func (g *gen) toDynamic(owner string, f protocol.Field, expr string) string {
 	case protocol.FieldBool:
 		return "Dynamic.Bool(" + expr + ")"
 	case protocol.FieldRef:
-		return "Text(" + expr + ".name)"
+		return "Text(Mamela.ref_name(" + expr + ".ref))"
 	case protocol.FieldList:
 		e := *f.Elem
 		e.Name, e.Optional = f.Name, false
@@ -390,7 +531,7 @@ func (g *gen) afterParts(owner string, fields []protocol.Field, expr string) []s
 func (g *gen) refsOf(owner string, f protocol.Field, expr string) string {
 	switch f.Type {
 	case protocol.FieldRef:
-		return fmt.Sprintf("[%s_ref(%s)]", g.kinds[f.Ref].fnName, expr)
+		return fmt.Sprintf("[%s.ref]", expr)
 	case protocol.FieldList:
 		e := *f.Elem
 		e.Name, e.Optional = f.Name, false
@@ -451,6 +592,19 @@ func (g *gen) helpers() {
 	if g.numbers {
 		g.p("\nfn integer(n: Int) -> Dynamic {\n  Dynamic.Number(Number.from_int(n))\n}\n")
 	}
+}
+
+// plural is the name of the effect of a kind's resources ("KvItem" -> KvItems, "AwsIamPolicy" ->
+// AwsIamPolicies, "Box" -> Boxes).
+func plural(name string) string {
+	switch {
+	case strings.HasSuffix(name, "s"), strings.HasSuffix(name, "x"), strings.HasSuffix(name, "z"),
+		strings.HasSuffix(name, "ch"), strings.HasSuffix(name, "sh"):
+		return name + "es"
+	case strings.HasSuffix(name, "y") && len(name) > 1 && !strings.ContainsRune("aeiou", rune(name[len(name)-2])):
+		return name[:len(name)-1] + "ies"
+	}
+	return name + "s"
 }
 
 // variants are the enum variants of string values ("ecs-tasks" -> EcsTasks).
@@ -524,7 +678,7 @@ var reserved = map[string]bool{}
 func init() {
 	for _, w := range strings.Fields(`fn type enum error const trait impl effect handler layer import pub opaque suspend
 		if else match fail escape use with assert self as var return while loop let mut in where do try catch throw
-		async yield defer macro mod graph spec after r o v x`) {
+		async yield defer macro mod graph spec after providers r o v x`) {
 		reserved[w] = true
 	}
 }

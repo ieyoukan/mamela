@@ -29,11 +29,13 @@ func TestDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"import Cloud.{CloudNetwork, CloudSecurityGroup, CloudVm, Large2x, Rule, Tcp, Udp}",
-		`  cloud_network_main = CloudNetwork(name: "main", cidr: "10.0.0.0/16")`,
+		"import Cloud.{CloudNetwork, CloudNetworkRef, CloudSecurityGroup, CloudSecurityGroupRef, CloudVm, CloudVmRef, Large2x, Rule, Tcp, Udp}",
+		`    cloud_network_main = cloud_kinds.cloud_network(CloudNetwork(name: "main", cidr: "10.0.0.0/16"))`,
 		`rules: [Rule(port: 443, protocol: Tcp, from_network: Some(cloud_network_main)), Rule(port: 53, protocol: Udp, from_network: None)]`,
-		`groups: [cloud_security_group_web], size: Large2x, cpus: Some(2), public: True, tags: ["a \"b\" \#{c}"], type_: None)`,
-		"    |> Cloud.cloud_network(cloud_network_main)\n    |> Cloud.cloud_security_group(cloud_security_group_web)\n    |> Cloud.cloud_vm(cloud_vm_app)",
+		`groups: [cloud_security_group_web], size: Large2x, cpus: Some(2), public: True, tags: ["a \"b\" \#{c}"], type_: None))`,
+		"pub fn imported(providers: use Mamela.AnyProvider) -> Imported {\n  Cloud.provider(providers, |cloud_kinds| {",
+		"pub type Imported(\n  cloud_network_main: CloudNetworkRef,\n  cloud_security_group_web: CloudSecurityGroupRef,\n  cloud_vm_app: CloudVmRef,\n)",
+		"(`old = Imported.imported(providers)`)",
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("no %q in:\n%s", want, src)
@@ -85,11 +87,11 @@ func checkDeclaration(t *testing.T, imported []byte) {
 		"cloud/Pome.toml": `[pome]
 name = "example.com/cloud"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 module = "Cloud"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.3.0"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 "github.com/emela-lang/x/dynamic" = "v0.5.1"
 
 [replace]
@@ -100,13 +102,13 @@ module = "Cloud"
 		"decl/Pome.toml": `[pome]
 name = "example.com/decl"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [build]
 target = "wasm"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.3.0"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
 "example.com/cloud" = "v0.1.0"
 
 [replace]
@@ -115,14 +117,17 @@ target = "wasm"
 `,
 		"decl/Pome.lock":         string(lock),
 		"decl/src/imported.emel": string(imported),
-		"decl/src/main.emel": `import Std.Console.{SystemConsole}
-import Mamela
+		"decl/src/main.emel": `import Mamela
+import Cloud
 import Imported
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty() |> Imported.imported |> Mamela.print
-  }
+  Mamela.run(|nodes, providers| {
+    old = Imported.imported(providers)
+    with m = nodes.Machine(Cloud.cloud_vm_node(old.cloud_vm_app)) {
+      m.package("nginx")
+    }
+  })
 }
 `,
 	}
@@ -138,5 +143,24 @@ fn main() {
 		"EMELA_POME_CACHE=" + filepath.Join(root, ".tools/pomes")}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the imported declarations do not compile: %v\n%s\n%s", err, out, numbered(imported))
+	}
+}
+
+// Two providers whose generated modules have the same name cannot be imported into one file (Emela
+// has no import alias): the refusal says how to import each into a file of its own.
+func TestDeclarationsOfTwoModulesOfOneName(t *testing.T) {
+	other := rich()
+	other.Provider = "other"
+	im := []Imports{
+		{Manifest: rich(), Module: "Cloud.Kinds", Resources: []protocol.Imported{imported("x.a", "CloudNetwork", "a", `{"cidr":"x"}`)}},
+		{Manifest: other, Module: "Other.Kinds", Resources: []protocol.Imported{imported("y.b", "CloudNetwork", "b", `{"cidr":"y"}`)}},
+	}
+	_, err := Declarations(im, DeclareOptions{})
+	if err == nil || !strings.Contains(err.Error(), "--provider other --out src/imported_other.emel") || !strings.Contains(err.Error(), "the same for cloud") {
+		t.Fatalf("two modules called Kinds: %v", err)
+	}
+	src, err := Declarations(im[:1], DeclareOptions{Module: "ImportedCloud"})
+	if err != nil || !strings.Contains(string(src), "old = ImportedCloud.imported(providers)") {
+		t.Fatalf("a file of its own: %v\n%s", err, src)
 	}
 }

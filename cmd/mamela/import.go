@@ -46,6 +46,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	db := fs.String("db", envOr("MAMELA_DB", defaultDB), "state database (SQLite)")
 	statePath := fs.String("state", "-", "the JSON of `terraform show -json` (- for standard input)")
 	out := fs.String("out", "src/imported.emel", "the Emela file to write, in <pome-dir>")
+	only := fs.String("provider", "", "import only what this provider imports (one file a provider, when two providers' generated modules have the same name)")
 	force := fs.Bool("force", false, "replace the file if it exists")
 	dryRun := fs.Bool("dry-run", false, "show what would be imported; write and record nothing")
 	by := fs.String("by", envOr("USER", ""), "who imports")
@@ -137,7 +138,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	var skipped []protocol.ImportSkip
 	for _, p := range pkgs {
 		objs := byProvider[p.Provider]
-		if len(objs) == 0 {
+		if len(objs) == 0 || (*only != "" && p.Provider != *only) {
 			continue
 		}
 		s, _ := rt.Session(p.Provider)
@@ -176,7 +177,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		printNotImported(stdout, skipped, unknown)
 		return 1
 	}
-	src, err := pomegen.Declarations(all, pomegen.DeclareOptions{Source: "a Terraform state"})
+	src, err := pomegen.Declarations(all, pomegen.DeclareOptions{Source: "a Terraform state", Module: moduleOfFile(*out)})
 	if err != nil {
 		return report(stderr, fmt.Errorf("MAM-IMP-0005: %w", err))
 	}
@@ -217,7 +218,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 	}
 	fmt.Fprintf(stdout, "\nwrote %s and recorded %d resources to adopt. Next:\n\n", path, len(adoptions))
-	fmt.Fprintf(stdout, "  1. In the declaration: import Imported, and add |> Imported.imported to its graph.\n")
+	fmt.Fprintf(stdout, "  1. In the declaration: import Imported, and call Imported.imported with each provider's capability (see its comment).\n")
 	fmt.Fprintf(stdout, "  2. mamela plan %s       each shows as to adopt (MAM-PLAN-0114); nothing changes them\n", dir)
 	fmt.Fprintf(stdout, "  3. Adopt each (it becomes Mamela's; read what it sends first, without --confirm):\n")
 	for _, a := range adoptions {
@@ -291,4 +292,15 @@ func emelaFmt(ctx context.Context, emela string, src []byte) ([]byte, error) {
 		return nil, fmt.Errorf("emela fmt of the generated source: %v\n%s", err, errb.String())
 	}
 	return out.Bytes(), nil
+}
+
+// moduleOfFile is the Emela module of a source file of a Pome: "src/imported_aws.emel" is
+// ImportedAws.
+func moduleOfFile(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	var b strings.Builder
+	for _, w := range strings.FieldsFunc(base, func(r rune) bool { return r == '_' || r == '-' }) {
+		b.WriteString(strings.ToUpper(w[:1]) + w[1:])
+	}
+	return b.String()
 }

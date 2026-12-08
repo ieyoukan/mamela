@@ -10,19 +10,19 @@
 # scripts/install-toolchain.sh && scripts/check.sh. Platforms are GOOS/GOARCH.
 
 [emela]
-version = "0.27.0"
+version = "0.29.0"
 
 [emela.platforms."darwin/arm64"]
-url = "https://github.com/emela-lang/emela/releases/download/v0.27.0/emela-v0.27.0-aarch64-apple-darwin.tar.gz"
-sha256 = "f2075416bc5fc1569ce96e656758cc39c5a29fd121f8ce87a25fe480ce3a3103"
+url = "https://github.com/emela-lang/emela/releases/download/v0.29.0/emela-v0.29.0-aarch64-apple-darwin.tar.gz"
+sha256 = "d9375e4ead24ebb55bacbd774f15d1fab31d3d6069d4d2e5967d8b69a8bc58a0"
 path = "emela"
-bin = "c4388bdb84fad52e0c5806098ea665307ff588a40696e207c91c6fee28a9986a"
+bin = "7e30652ee0cd5371ee43d372821ada57c06a700a2bfc1fbaeacc8394a59c22a7"
 
 [emela.platforms."linux/amd64"]
-url = "https://github.com/emela-lang/emela/releases/download/v0.27.0/emela-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
-sha256 = "db25af80d5fcd1ce32f37a1b21fb93cc3dd6650816f660cc526729b27057ea8c"
+url = "https://github.com/emela-lang/emela/releases/download/v0.29.0/emela-v0.29.0-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "471ec135da621de9328eea5720414990828d98d8c28f09f948dc72cb2a000b6e"
 path = "emela"
-bin = "7e9742ff7e8f66b518d68fa549495e35ec9e5be0df6f5dd5a51c0008aeb977fa"
+bin = "f60b4b8769d16181eedce9501cff4c5e1da45a91cec44874ce6794e30be612f6"
 
 [wasmtime]
 version = "50.0.1"

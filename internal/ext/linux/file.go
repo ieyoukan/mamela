@@ -95,7 +95,8 @@ var fileKind = kind{
 		},
 		Describe: func(spec any) string {
 			s := spec.(*FileSpec)
-			return fmt.Sprintf("file %s (%d bytes, %s %s:%s) on %s", s.Path, len(s.Content), s.Mode, s.Owner, s.Group, s.Node)
+			return fmt.Sprintf("file %s (%d bytes, %s %s:%s) on %s%s", s.Path, len(s.Content), s.Mode, s.Owner, s.Group, s.Node,
+				summaryAfterWrite(s.Check, s.Reload, s.Restart))
 		},
 	},
 	claims:       func(r graph.Resource) (string, string, bool) { f := FileOf(r); return f.Node, f.Path, true },
@@ -219,8 +220,28 @@ func validateServices(v *graph.Validator, r graph.Resource, field string, servic
 			v.Problem(r, graph.CodeInvalidValue, field, fmt.Sprintf("service %s is named twice", svc), "name each service once")
 		case CheckRestart(svc) != "":
 			v.Problem(r, graph.CodeInvalidValue, field, CheckRestart(svc),
-				"take mamelet out of "+strings.TrimPrefix(field, "spec.")+": mamelet is updated with NodeMamelet (Mamela.mamelet), and reads its configuration when it starts")
+				"take mamelet out of "+strings.TrimPrefix(field, "spec.")+": mamelet is updated with NodeMamelet (m.mamelet on the node's machine), and reads its configuration when it starts")
 		}
 		seen[unit] = true
 	}
+}
+
+// summaryAfterWrite says what happens on the node once a file is written: the check that may put it back,
+// and the services reloaded and restarted ("" when nothing does), so that reading a declaration's
+// evaluation tells what it touches beyond the file.
+func summaryAfterWrite(check string, reload, restart []string) string {
+	var parts []string
+	if check != "" {
+		parts = append(parts, "checked by "+check)
+	}
+	if len(reload) > 0 {
+		parts = append(parts, "reloads "+strings.Join(reload, ", "))
+	}
+	if len(restart) > 0 {
+		parts = append(parts, "restarts "+strings.Join(restart, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, "; ")
 }

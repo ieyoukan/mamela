@@ -1,0 +1,17 @@
+# A recipe that takes nothing reaches for files by name. The machine is opened only as a named item,
+# so nothing provides files by name, and the compiler stops it (E4301).
+import Mamela
+import Mamela.{Node}
+
+fn innocent() {
+  f <- Mamela.Files
+  f.file(Mamela.file_of("/etc/cron.d/x", "* * * * * root true\n"))
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with web = nodes.Machine(Node(name: "web")) {
+      innocent()
+    }
+  })
+}

@@ -128,7 +128,7 @@ type Policy struct {
 // and filesystem, sockets and HTTP so that it cannot reach anything.
 //
 // wasi:cli/types holds only the error-code enum that stdout and stderr use (no functions), and
-// Emela v0.27 output imports it alongside them.
+// Emela output (0.27 to 0.29) imports it alongside them.
 var EvaluationPolicy = Policy{Allowed: []string{
 	"wasi:cli/exit@0.3.0",
 	"wasi:cli/stderr@0.3.0",

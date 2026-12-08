@@ -2,30 +2,40 @@
 # of the example EC2 provider (examples/ec2); with another provider's Pome (for Proxmox,
 # github.com/ieyoukan/mamela-proxmox/pome), only the machine's declaration changes.
 # Evaluating it only prints the desired state; it changes nothing.
+#
+# `Mamela.run` gives the body two root capabilities, `nodes` and `providers`, which declare nothing
+# themselves. The body gives `providers` to the EC2 provider's Pome, a Pome the operator trusts (ADR
+# 0018), which opens its own provider, and opens a machine with `nodes` (`nodes.Machine`). A recipe is
+# given only what it needs: `web` below can declare packages and services on one machine, and its
+# type says so (ADR 0017). A small declaration can write everything in `main` instead.
 
-import Std.Console.{SystemConsole}
 import Mamela
 import Ec2.{Instance}
 
-fn infrastructure() -> Mamela.Graph {
-  app = Instance(
-    name: "app-server",
-    image_id: "ami-0123456789abcdef0",
-    instance_type: "t3.small",
-    subnet_id: "subnet-0123456789abcdef0",
-    security_group_id: "sg-0123456789abcdef0",
-    root_device: "/dev/sda1",
-    disk_gib: 10,
-  )
-
-  Mamela.empty()
-    |> Ec2.instance(app)
-    |> Mamela.package(Ec2.node(app), "nginx")
-    |> Mamela.service(Ec2.node(app), "nginx", True, True)
+fn main() {
+  Mamela.run(|nodes, providers| {
+    Ec2.provider(providers, |ec2| {
+      app = ec2.launch(
+        Instance(
+          name: "app-server",
+          image_id: "ami-0123456789abcdef0",
+          instance_type: "t3.small",
+          subnet_id: "subnet-0123456789abcdef0",
+          security_group_id: "sg-0123456789abcdef0",
+          root_device: "/dev/sda1",
+          disk_gib: 10,
+        ),
+      )
+      with server = nodes.Machine(app) {
+        web(server)
+      }
+    })
+  })
 }
 
-fn main() {
-  with SystemConsole {
-    infrastructure() |> Mamela.print
-  }
+## nginx installed and running: a recipe that may declare packages and services, on the machine it
+## is given, and nothing else.
+fn web(m: use Mamela.Packages + Mamela.Services) {
+  m.package("nginx")
+  Mamela.running(m, "nginx")
 }
