@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -224,6 +225,32 @@ func LoadConfig(configPath string) (Config, error) {
 	return cfg, nil
 }
 
+// apiStartWait is how long mamelacd waits at its start for the Control Plane's API to listen: at a
+// boot both services start together, and the API's socket comes a moment later.
+const apiStartWait = 2 * time.Minute
+
+// waitForAPI asks the API for its version until it answers, while its socket is not there yet or
+// refuses connections (the API is starting), for at most wait. Any other answer, such as an API of
+// another version, is returned at once.
+func waitForAPI(ctx context.Context, client *api.Client, wait time.Duration, sleep func(time.Duration), logf func(string, ...any)) error {
+	const step = 2 * time.Second
+	waited := time.Duration(0)
+	for {
+		_, err := client.Info(ctx)
+		if err == nil || !(errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)) {
+			return err
+		}
+		if waited >= wait || ctx.Err() != nil {
+			return fmt.Errorf("%w (waited %s for it to start)", err, waited)
+		}
+		if waited == 0 && logf != nil {
+			logf("mamelacd: waiting for the Control Plane's API (%s) to start", client.Socket)
+		}
+		sleep(step)
+		waited += step
+	}
+}
+
 // Open reads the configuration and the GitHub token, opens mamelacd's database, and checks that
 // the Control Plane's API answers in this version.
 func Open(ctx context.Context, configPath string, logf func(string, ...any)) (*Engine, func(), error) {
@@ -243,7 +270,7 @@ func Open(ctx context.Context, configPath string, logf func(string, ...any)) (*E
 		ghAPI = "https://api.github.com"
 	}
 	client := api.NewClient(cfg.MamelaSocket)
-	if _, err := client.Info(ctx); err != nil {
+	if err := waitForAPI(ctx, client, apiStartWait, time.Sleep, logf); err != nil {
 		return nil, nil, err
 	}
 	st, err := OpenStore(ctx, cfg.StateDB, time.Now)
