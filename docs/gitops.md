@@ -24,6 +24,8 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    - Pull requests: read and write
    - Commit statuses: read and write
 
+   `sync = "push"` で PR を使わない（main に直接 push する）なら、Pull requests は read でよい（mamelacd は PR の一覧を読むが、書くのは PR へのコメントだけ）。その場合、誰かが PR を開くと plan のコメントが書けず、その PR についてのエラーがログに出る（先頭の push の処理は続く）。
+
    PR のない先頭（`sync = "push"` の直接の push）の評価失敗や停止の理由は、commit status の description に出る。それに加えてコミットへのコメントも付けたいときは Contents: write が要る（任意）。ただし Contents: write は、そのトークンでブランチへ書けることでもある（`mamelacd` が乗っ取られたときの範囲が広がる）ので、勧めない。権限がなければ、`MAM-GIT-0002` を 1 度だけログに出し、コメントは付けない（理由は status とログにある）。
 
    `/etc/mamelacd/github-token` に置く（所有者 `mamelacd`、0600）。
