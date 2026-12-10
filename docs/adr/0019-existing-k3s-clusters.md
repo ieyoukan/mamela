@@ -53,7 +53,7 @@ mamelet が報告するもの（MAM-PLAN-0127 で plan に出す）:
 | etcd（server） | server の etcd のクライアント証明書で、ローカルの etcd のメンバー一覧と各メンバーの `/health`。名前、healthy、learner だけ |
 | 版上げの記録 | mamelet の状態ディレクトリの `k3s-existing-upgrade.json`（途中か、失敗か） |
 
-token ファイルと unit の環境ファイル（`k3s.service.env`、token を含みうる）は開かない。unit の ExecStart に `--token` があっても、モード・`--server`・`--cluster-init` 以外は持ち出さない。fingerprint も出さない（token が短ければ、hash から当てられる）。エラー文の IPv4 アドレスは `<address>` に置き換える（plan は PR のコメントになりうる）。
+token ファイルと unit の環境ファイル（`k3s.service.env`、token を含みうる）は開かない。unit の ExecStart に `--token` があっても、モード・`--server`・`--cluster-init` 以外は持ち出さない。fingerprint も出さない（token が短ければ、hash から当てられる）。エラー文の IPv4・IPv6 アドレスは `<address>` に、URL・名前解決・接続・証明書の名前に出るホスト名は `<host>` に置き換える（plan は PR のコメントになりうる）。etcd のメンバーのクライアント URL は、mamelet の記録（ノードの上だけ）に残し、報告しない。
 
 ### 4. 版上げ（`k3s.upgrade-existing`、MAM-POL-0216）
 
@@ -61,23 +61,26 @@ plan は、次をすべて満たすメンバー 1 台だけに版上げを出す
 
 1. メンバーが宣言どおり（MAM-PLAN-0206）: バイナリと unit がある、unit のモードが役割と同じ、`--server`（か config.yaml の `server`）が join URL と同じ（agent は必ずどちらかに書いてある）、server の見るノードにマシンと同じ名前のものがある、宣言の sha256 なのに古いプロセスが動いていない。**どれかのメンバーが違えば、クラスタのどのメンバーも上げない。**
 2. どのメンバーにも、同じ版への失敗の記録がない（MAM-PLAN-0207）。途中の記録があれば待つ（MAM-PLAN-0125）。
-3. 版は、動いている版（Kubernetes ノードの報告、なければバイナリ）から、戻らず、minor を 1 つまでしか進めない（MAM-PLAN-0208）。
+3. 版は、全メンバーの動いている版（Kubernetes ノードの報告、なければバイナリ）から決める（MAM-PLAN-0208）: どのメンバーの版より古くない、いちばん古いメンバーの minor の 1 つ上まで、メンバーの版がそろっていないあいだは、いちばん新しいメンバーの版（途中の版上げを終える）だけ。`k3s --version` が pre-release（`v1.33.6-rc1+k3s1`）を言えば、版とみなさない。
 4. ほかのメンバーが observe-only・保護でない（MAM-PLAN-0209）。自分が observe-only なら、plan は変更を示して拒否する（MAM-POL-0312）。mamelet には許可を出さない（`Protect`）。
 5. 全メンバーが新しく報告している。順番: server が名前の順に 1 台ずつ、全 server が宣言の版で動いてから agent が名前の順に 1 台ずつ（MAM-PLAN-0124）。
-6. 全メンバーの Kubernetes ノードが、どの server から見ても Ready。server を上げるときは、どの server から見ても etcd のメンバーが宣言した server の数ちょうどで、learner がなく、全員 healthy（MAM-PLAN-0125）。数が違うのは宣言の問題として止める（MAM-PLAN-0206）。
+6. 全メンバーの Kubernetes ノードが、どの server から見ても Ready。server を上げるときは、どの server から見ても etcd のメンバーが**名前で**宣言した server とちょうど同じで（k3s はメンバーを `<ノード名>-<16 進 8 桁>` と名づける。各 server にメンバーが 1 つ、どの server のでもないメンバーがない）、learner がなく、全員 healthy（MAM-PLAN-0125）。違うのは宣言の問題として止める（MAM-PLAN-0206）。
+7. この plan がクラスタのどのメンバーのマシンも再起動しない（MAM-PLAN-0124）。逆に、マシンの再起動は、クラスタのどのメンバーにも版上げの記録（途中・失敗）があるあいだは待つ（MAM-PLAN-0125）。マシンの再起動と k3s の再起動は、同じ plan に入らない（マシンが先）。
 
-承認するのは plan の diff にある値で、許可はそれだけを持つ: 版、sha256、置き換えるバイナリの sha256（plan が見たもの）、unit の名前、server では etcd のメンバー数とスナップショットの名前。plan の観測と違えば許可を出さない。削除を含まないので、ほかの版上げと同じく、`sync = "push"` の push でも承認されうる。
+承認するのは plan の diff にある値で、許可はそれだけを持つ: 版、sha256、置き換えるバイナリの sha256（plan が見たもの）、unit の名前、server では宣言した server の名前（etcd のメンバー全体）とスナップショットの名前。plan の観測と違えば許可を出さない。削除を含まないので、ほかの版上げと同じく、`sync = "push"` の push でも承認されうる。
 
 mamelet は、許可を受けると次の順に進む。どこで止まっても、それまでに変えたものを示す。
 
-1. 確かめる（何も変えずに断る: Refused）: 失敗の記録がない、unit の名前とモードが許可どおり、バイナリが plan の見たもの、k3s が動いて自分のノードが Ready、server は etcd がメンバー数ちょうどで全員 healthy。
-2. 版のバイナリを取り、sha256 を確かめる（失敗: 何も変えていない）。
-3. server は、もう一度 2 を確かめ、`k3s etcd-snapshot save --name mamela-pre-upgrade-<版>` を取る（失敗: 何も変えていない）。server の版上げごとに、その server の上で直前に取る。
-4. 今のバイナリを `/usr/local/bin/k3s.mamela-previous` に残し、記録（途中、期限つき）を書き、バイナリを置き換え（rename）、unit を再起動する。
-5. 5 分のうちに、unit が新しいバイナリで動き、自分のノードが新しい版で Ready、server は etcd がメンバー数ちょうどで全員 healthy になるのを待つ。なれば記録を消して Done。
-6. ならなければ、前のバイナリに戻して再起動し、3 分待ち、記録を「失敗」にする（Failed）。plan は以後、同じ版への版上げをクラスタ全体で止める（MAM-PLAN-0207）。
+1. 確かめる（何も変えずに断る: Refused）: 失敗の記録がない、unit の名前とモードが許可どおり、バイナリが plan の見たもの、k3s が動いて自分のノードが Ready、server は自分が許可の server に入っていて、etcd のメンバーが名前で宣言の server とちょうど同じで全員 healthy。空きの容量: バイナリのファイルシステムに、バイナリ 3 つ分（新しい版、残す前の版、戻すときの写し）を書いても 64 MiB とその 5% が残る。server はスナップショットのファイルシステム（config.yaml の `etcd-snapshot-dir`、なければ既定）にも、それに etcd のデータベースの 2 倍を足した分。
+2. 版のバイナリを取り（10 分まで）、sha256 を確かめる（失敗: 何も変えていない）。
+3. server は、もう一度 1 の健全さを確かめ、`k3s etcd-snapshot save --name mamela-pre-upgrade-<版>` を取る（5 分まで。失敗: 何も変えていない）。server の版上げごとに、その server の上で直前に取る。
+4. 今のバイナリを `/usr/local/bin/k3s.mamela-previous` に残し、記録（途中、期限つき。etcd のメンバーのクライアント URL も）を書く。**再起動の直前に、もう一度健全さを確かめ**（スナップショットと写しに数分かかりうる）、だめなら記録を消して断る。バイナリを置き換え（rename）、unit を再起動する。
+5. 5 分のうちに、unit が新しいバイナリで動き、自分のノードが新しい版で Ready、server は自分の etcd のメンバーと、ほかの全メンバーが healthy になるのを待つ。なれば記録を消して Done。
+6. ならなければ失敗（Failed）で、plan は以後、同じ版への版上げをクラスタ全体で止める（MAM-PLAN-0207）。**記録は、戻す前に「失敗」にする**（戻す途中で止まっても失敗が残り、`Recover` は失敗の記録に触らない）。そのうえで、問題が**このノード**にあるとき（unit が動かない、自分のノードが Ready でない、自分の etcd のメンバーが healthy でない）だけ戻す。戻すのも再起動なので、server では**再起動の直前に、ほかの etcd のメンバーが全員 healthy で、メンバーが宣言どおりか**を確かめ、そうでなければ戻さず、再起動しない（quorum を失いうる）。ローカルの etcd が答えなければ、記録したほかのメンバーの URL に直接 `/health` を聞く。ほかのメンバーだけが健全でないときは、新しい版のまま何も再起動しない。戻したら 3 分待つ。
 
-mamelet が途中で止まったとき（kill、電源断）は、次の回の始めに、記録から続きを決める（`Recover`）: 置き換える前なら記録を消す、新しい版で健全なら記録を消す、期限を過ぎても健全でなければ戻して「失敗」にする。
+mamelet が途中で止まったとき（kill、電源断）は、次の回の始めに、記録から続きを決める（`Recover`）: 置き換える前（バイナリが前の版で、プロセスがそれより新しい）なら記録を消す。新しい版で健全なら記録を消す。期限を過ぎても健全でなければ 6 と同じく失敗にする（戻すのは、このノードが問題で、ほかのメンバーが健全なときだけ）。**古いプロセスがまだ動いている**（置き換えたあと、再起動する前に止まった）とき、**バイナリが前の版でも新しい版でもない**（人が置き換えた）ときは、置き換えも再起動もせず、失敗として記録して止める。
+
+Control Plane は、この許可の結果を 35 分待つ（node provider の汎用の `Grant.Wait`。ほかの操作は 10 分のまま）。ダウンロード 10 分、スナップショット 5 分、待ち 5 分、戻して 3 分と、その間の確かめ（kubectl と etcd、1 回 30 秒まで）の合計より長いので、遅いが正常な版上げが「結果不明」で終わらない。許可の期限も、その分と猶予だけ延びる（承認の期限は越えない）。
 
 k3s の再起動は Pod を止めない（install スクリプトの unit は `KillMode=process` で、containerd とコンテナは動き続ける）。そのため既定では cordon も drain もしない。plan の diff は、何が再起動し（kubelet、server では API server と etcd のメンバー、残る etcd のメンバー数）、何が変わらないかを言う。
 
@@ -85,9 +88,9 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 
 - Mamela は token を作らず、読まず、書かない。config.yaml と unit を書かない。起動引数を足さない。入れ直さない。ノードを cordon・drain・削除しない（`remove-k3s-node` はこの kind にない）。マニフェストを置かない（`NodeK3sManifest` は `NodeK3s` の server だけ）。
 - 書くのは `/usr/local/bin/k3s`、`/usr/local/bin/k3s.mamela-previous`、mamelet の状態ディレクトリの記録だけ。実行するのは `systemctl show`・`systemctl restart <unit>`、`k3s --version`、`k3s kubectl get`、`k3s etcd-snapshot save` だけ。
-- 1 回の plan で、1 つのクラスタのメンバーを高々 1 台しか上げない。server は全員が健全で etcd が完全なときだけ。
+- 1 回の plan で、1 つのクラスタのメンバーを高々 1 台しか上げない。server は全員が健全で etcd が完全なときだけ。k3s の再起動（版上げと戻し）は、server ではいつも、直前にほかの etcd のメンバーが全員 healthy なときだけ。
 - 失敗は、人が見るまで次へ進まない。
-- メンバーのマシンの再起動（プロバイダーの変更）も、クラスタの中で 1 台ずつ、健全なあいだだけ（agent が先、server が最後）。
+- メンバーのマシンの再起動（プロバイダーの変更）も、クラスタの中で 1 台ずつ、健全なあいだだけ（agent が先、server が最後）。k3s の版上げと同じ plan には入らず、版上げの記録があるあいだは待つ。
 - 宣言から外しても、何も変えない。
 
 ## 結果
@@ -104,7 +107,8 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 - **実機での確認:** etcd のメンバー一覧と `/health` は、k3s の embedded etcd の HTTP gateway（`/v3/cluster/member/list`）を使う。テストは偽物で、実際のクラスタではまだ試していない。読めなければ plan は待つ（安全な側）。
 - **失敗の記録を消す操作:** 今はノードで人がファイルを消すか、別の版を宣言する。`mamela act` の明示操作にできる。
 - **スナップショットの片付け:** `mamela-pre-upgrade-*` は k3s の保持の設定に任せる。
-- **時間:** ダウンロード、スナップショット、5 分の待ち、戻すときの 3 分は、Control Plane が結果を待つ 10 分に収まる想定である。超えたら apply は結果不明になり、次の plan が観測し直す。
+- **時間:** apply は版上げ 1 台に最大 35 分かかる。mamelacd の apply もその間待つ。
+- **etcd のメンバー名:** k3s の名づけ（`<ノード名>-<16 進 8 桁>`）に頼る。違う名づけのクラスタでは、plan が MAM-PLAN-0206 で止まる（安全な側）。
 - **config.yaml.d** は読まない。
 
 ## 代わりに考えたもの
