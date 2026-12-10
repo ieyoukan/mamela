@@ -36,7 +36,7 @@
 | 6 | **境界に名指しで足す**: guard の設定に、引き継ぐ既存のゲスト（node と VMID）の一覧を足す。pool と VMID の範囲の外にあるゲストでも、名指ししたものだけを境界に入れる。Token の ACL も、そのゲスト（`/vms/<vmid>`）だけに足す。段 1 では `VM.Audit` だけ、段 2 で変更の権限を足す（bootstrap が書く） | mamela-proxmox | 実装した（Proxmox Pome 0.2.2。LXC だけ） |
 | 7 | **既存のマシンへの mamelet の導入**（enroll）: Control Plane が 1 回限りの token を発行し、人が読んでから root で実行するスクリプトを書く（`mamela controlplane enroll`）。Control Plane が自分でマシンに入ることはしない。LXC では `pct push` と `pct exec`、VM では SSH で実行する | mamela | 実装した |
 | 8 | **ProxmoxVM の、宣言の VMID による引き継ぎ**（Terraform なし）。今の `adopt-vm` は、import の記録か、旧組み込みプロバイダーの印を前提にしている | mamela-proxmox | 次 |
-| 9 | **NodeK3s の HA と引き継ぎ**: embedded etcd の server 3 台。install スクリプトで入れた k3s を読み（unit、`config.yaml`、バイナリの sha256）、宣言と同じなら in sync にする。版上げは 1 台ずつ、etcd の quorum を保ったまま進める（ほかの 2 台が健全なときだけ次へ）。上げる前に etcd のスナップショットを取る | mamela | 次 |
+| 9 | **NodeK3s の HA と引き継ぎ**: embedded etcd の server 3 台。install スクリプトで入れた k3s を読み（unit、`config.yaml`、バイナリの sha256）、宣言と同じなら in sync にする。版上げは 1 台ずつ、etcd の quorum を保ったまま進める（ほかの 2 台が健全なときだけ次へ）。上げる前に etcd のスナップショットを取る | mamela | 実装した（`NodeK3sExisting`、K3s Pome 0.2.1、mamelet 0.12.0。[ADR 0019](../adr/0019-existing-k3s-clusters.md)）。読むのと版上げだけで、設定と unit は書かない |
 | 10 | **確認が取れなければ戻す**: 適用したあと、決めた時間内に確認（疎通、名前解決など）が取れなければ、前の状態に戻す。締め出しの危険があるゲスト（SSH の経路、DNS）に要る | mamela | 次 |
 | 11 | **承認した更新**（`NodeAptUpgrades`）: 宣言した APT の origin（Debian のセキュリティ・アーカイブ、point release）から来る、入っているパッケージの保留中の更新を、plan が版の一覧と変更集合の digest で示し、承認したとおりにだけ上げる。一覧が 12 時間より古ければ mamelet が `apt-get update` する（observe-only では行わない） | mamela（linux 拡張） | 実装した（Mamela Pome 0.4.2、mamelet 0.11.0） |
 | 12 | **設定ファイルの検査と reload**（`NodeFile` の `check`、`reload`）: 書いたあと、決まった検査（`nginx -t`）を走らせ、通れば reload（止めない）、通らなければ書く前に戻す | mamela（linux 拡張） | 実装した（同上） |
@@ -119,7 +119,7 @@ ssh -t <user>@<address> 'sudo sh mamelet-enroll.sh && rm mamelet-enroll.sh'
 1. 止まっているもの、なくても困らないもの。
 2. 一般のサービス。
 3. k3s の worker。
-4. k3s の server。1 台ずつ、etcd の quorum を確かめながら進める（9 のあと）。
+4. k3s の server。1 台ずつ、etcd の quorum を確かめながら進める（9 の `NodeK3sExisting`。server を全部上げてから agent）。
 5. 締め出しの危険があるもの（SSH の経路、DNS、CI のランナー）。戻す仕組み（10）ができてから。
 
 具体的なゲストと順番は、公開しない宣言のリポジトリに書く。
@@ -179,6 +179,6 @@ ssh -t <user>@<address> 'sudo sh mamelet-enroll.sh && rm mamelet-enroll.sh'
 
 ## まだ決めていないこと
 
-- k3s の HA の宣言の形。server の 1 台目（`cluster-init`）と、2 台目以降の join をどう表すか。今の NodeK3s は server 1 台を前提にしている。
+- k3s の HA を Mamela が作ること。既存のクラスタは `NodeK3sExisting` で読み、版を上げられる（ADR 0019）が、`config.yaml`、unit、token は持たない。Mamela が一から HA を作る形（server の 1 台目の `cluster-init` と、2 台目以降の join）は、まだ決めていない。今の NodeK3s は server 1 台を前提にしている。
 - 境界に名指しで足したゲストを、あとで境界から外す手順。印とタグを消して、Foreign に戻す。
 - `sync = "push"` で、更新の承認を、そのファイルを変えたコミットに限るか（今は、どの宣言のディレクトリのコミットでも、全部の宣言の保留中の更新を承認しうる）。

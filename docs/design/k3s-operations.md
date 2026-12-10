@@ -149,3 +149,20 @@ Mamela 本体を k3s に寄せないために、次を守る。ノードの操�
 3. mamelet の更新（Control Plane が署名した版を、各ノードが自分で取り替える）
 4. MAM-PLAN-0110 のメッセージと条件を直す（そのノードが他のものを報告していれば、「このリソースの報告を待つ」と言う）
 5. 準備の自動化（`bootstrap.sh` の出力、site と providers の雛形、`mamela doctor` のような点検）
+
+## 既存の HA クラスタ（2026-12-10、ADR 0019）
+
+Mamela が入れていない k3s のクラスタ（embedded etcd の server と agent、install スクリプトで入れたもの）を、`NodeK3sExisting` で宣言する（[ADR 0019](../adr/0019-existing-k3s-clusters.md)、[graph-schema](../graph-schema.md)）。Mamela はこのクラスタの `config.yaml`、unit、token、マニフェストを書かない。変えるのは `/usr/local/bin/k3s` だけで、それも承認した版上げ（`k3s.upgrade-existing`、MAM-POL-0216）のときだけである。
+
+| 場面 | 今の保証 |
+|---|---|
+| 版と sha256 が宣言と同じ | in sync。観測（版、sha256、unit の種類、install スクリプトかどうか、Ready、etcd の健全さ）を facts に示す |
+| 版上げ | server を 1 台ずつ、すべて上げてから agent。全 server が Ready で etcd のメンバーが（名前で）宣言どおり、全部健全なときだけ。minor はクラスタ全体で 1 つずつ。server は上げる前に `k3s etcd-snapshot save`。再起動の直前にもう一度確かめる。空き容量が足りなければ断る |
+| 上げたあと Ready にならない | 5 分待ち、先に失敗を記録してから、このノードが問題で、ほかの etcd のメンバーが直前に全員 healthy なときだけ前のバイナリに戻す。ほかのメンバーが健全でなければ、何も再起動しない。記録がある間は、クラスタ全体の版上げを止める（MAM-PLAN-0207） |
+| 版上げの途中で mamelet が止まる | 次の round の初めに、記録から続きを確かめる（新しいバイナリで Ready、etcd が健全なら済み。期限を過ぎても良くならなければ、上と同じ条件で戻す）。古いプロセスが動いたまま、または人がバイナリを置き換えていたら、何もせず失敗にする |
+| マシンの再起動 | k3s の版上げと同じ plan に入らない（マシンが先）。版上げの記録があるあいだは待つ |
+| 宣言と違う join、役割 | 何もしない（MAM-PLAN-0206）。設定を書き換えて合わせることはしない |
+| drain | しない。Pod は再起動の間だけ止まる（PVC のデータは消えない） |
+| k3s を再起動する宣言（`NodeService`、ファイルの `restart`・`reload`） | メンバーのノードでは宣言を拒否する（MAM-GRAPH-0110）。順番と健全さの確認を通らないため |
+| observe-only・保護のノード | 版上げの許可を出さない。途中の版上げが残っていても、mamelet は再起動しない |
+

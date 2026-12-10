@@ -78,6 +78,10 @@ type Grant struct {
 	// Put puts the grant into the node's revision. once is the one-time permission of the
 	// operation for an action, with the core's operation, attempt and deadline.
 	Put func(rev *noderev.Revision, once func(action string) noderev.Once) error
+	// Wait is how long the operation may take on the node, when that is longer than the provider
+	// waits for any result (an upgrade waits for the node to come back): the apply waits that long for
+	// mamelet's result, and the grant lasts that long (and its grace), never past the approval.
+	Wait time.Duration
 }
 
 var (

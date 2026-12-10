@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/ieyoukan/mamela/internal/ext/k3s"   // as cmd/mamela has them
-	_ "github.com/ieyoukan/mamela/internal/ext/linux" // as cmd/mamela has them
+	_ "github.com/ieyoukan/mamela/internal/ext/k3s"         // as cmd/mamela has them
+	_ "github.com/ieyoukan/mamela/internal/ext/k3sexisting" // as cmd/mamela has them
+	_ "github.com/ieyoukan/mamela/internal/ext/linux"       // as cmd/mamela has them
 	"github.com/ieyoukan/mamela/internal/provider/node"
 	"github.com/ieyoukan/mamela/internal/provider/spec"
 )

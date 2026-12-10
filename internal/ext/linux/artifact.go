@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ieyoukan/mamela/internal/graph"
@@ -87,7 +88,8 @@ var artifactKind = kind{
 			s := spec.(*ArtifactSpec)
 			return canonArtifact{Extract: s.Extract, Group: s.Group, Mode: s.Mode, Node: s.Node, Owner: s.Owner, Path: s.Path, Restart: s.Restart, SHA256: s.SHA256, URL: s.URL}
 		},
-		Node: func(spec any) string { return spec.(*ArtifactSpec).Node },
+		Node:     func(spec any) string { return spec.(*ArtifactSpec).Node },
+		Services: func(spec any) []string { return slices.Clone(spec.(*ArtifactSpec).Restart) },
 		Fields: func(spec any) map[string]string {
 			s := spec.(*ArtifactSpec)
 			return map[string]string{"path": s.Path, "sha256": s.SHA256, "url": s.URL}

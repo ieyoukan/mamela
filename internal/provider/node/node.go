@@ -342,6 +342,7 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 		return err
 	}
 	var node, what string
+	wait := p.timeout() // how long the apply waits for mamelet's result (an extension's grant may say longer)
 	configure := step.Op == policy.OpConfigureService
 	var exp time.Time // when the grant below stops being handed out (set before it is issued)
 	var grant func(r *noderev.Revision) error
@@ -435,12 +436,15 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 			// The node whose mamelet was found to take the part above.
 			return fmt.Errorf("%s: the grant is for node %s, the resource is on %s", step.Op, g.Node, r.Node())
 		}
+		if wait, err = grantWait(wait, g.Wait); err != nil {
+			return fmt.Errorf("%s: %w", step.Op, err)
+		}
 		node, what = g.Node, g.What
 		grant = func(rev *noderev.Revision) error { return g.Put(rev, once) }
 	}
 
 	if !configure {
-		if exp, err = p.deadline(ctx, step); err != nil {
+		if exp, err = p.deadline(ctx, step, wait); err != nil {
 			return fmt.Errorf("%s on %s: %w", what, node, err)
 		}
 	}
@@ -461,7 +465,20 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 	if configure {
 		return nil
 	}
-	return p.await(ctx, node, what, step.OperationID, attempt)
+	return p.await(ctx, node, what, step.OperationID, attempt, wait)
+}
+
+// MaxGrantWait is the longest an extension's grant may ask the apply to wait for mamelet's result
+// (Grant.Wait): an operation that takes longer is not one a single apply waits for.
+const MaxGrantWait = 2 * time.Hour
+
+// grantWait is how long the apply waits for the result of a grant that asks for asked: the
+// provider's wait, or longer when the grant asks, never more than MaxGrantWait.
+func grantWait(wait, asked time.Duration) (time.Duration, error) {
+	if asked > MaxGrantWait {
+		return 0, fmt.Errorf("the grant asks the apply to wait %s for mamelet's result, more than %s", asked, MaxGrantWait)
+	}
+	return max(wait, asked), nil
 }
 
 // GrantGrace is how long a grant stays good after the apply that issued it has stopped waiting for
@@ -473,8 +490,8 @@ const GrantGrace = 15 * time.Minute
 // deadline is when a grant issued now for an operation of the approved plan stops being handed
 // out: while the apply waits for the result and the grace after it, or until the approval ends if
 // that is sooner. An operation that needs approval is not granted once the approval has ended.
-func (p *Provider) deadline(ctx context.Context, step reconcile.Step) (time.Time, error) {
-	end := p.Clock().Add(p.timeout() + GrantGrace)
+func (p *Provider) deadline(ctx context.Context, step reconcile.Step, wait time.Duration) (time.Time, error) {
+	end := p.Clock().Add(wait + GrantGrace)
 	approval, err := p.Store.ValidApproval(ctx, step.PlanDigest)
 	switch {
 	case err != nil:
@@ -517,8 +534,8 @@ func (p *Provider) timeout() time.Duration {
 	return p.Timeout
 }
 
-func (p *Provider) await(ctx context.Context, node, what, opID string, attempt int) error {
-	timeout, interval := p.timeout(), p.PollInterval
+func (p *Provider) await(ctx context.Context, node, what, opID string, attempt int, timeout time.Duration) error {
+	interval := p.PollInterval
 	if interval == 0 {
 		interval = 2 * time.Second
 	}
