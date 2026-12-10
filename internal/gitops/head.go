@@ -477,7 +477,11 @@ func (h *headSync) apply(ctx context.Context, rev string, p Plan) error {
 		return err
 	}
 	e.logf("mamelacd: %s plan %s %s", h.dir, short(p.Digest), outcome)
-	state := HeadUnplanned // applied: the head is planned again, now or at the next poll
+	if e.healthDue == nil {
+		e.healthDue = map[string]bool{}
+	}
+	e.healthDue[h.dir] = true // what the apply did shows in the health at once
+	state := HeadUnplanned    // applied: the head is planned again, now or at the next poll
 	if outcome == outcomeFailed {
 		state = HeadFailed
 	}

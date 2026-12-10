@@ -404,6 +404,8 @@ func (s *Session) ObserveClaimed(ctx context.Context, resources []protocol.Resou
 // adopt must be the one imported: its IDs include the imported ones.
 func (s *Session) ObserveWith(ctx context.Context, p protocol.ObserveParams) ([]protocol.Observed, []Request, error) {
 	g := s.gate(phaseObserve, s.manifest.ObserveCalls, nil)
+	// This host reads the objects' health (ADR 0020); a provider that does not know it ignores it.
+	p.Health = true
 	var out protocol.ObserveResult
 	err := s.call(ctx, g, protocol.MethodObserve, p, &out)
 	if err := firstRefusal(g, err); err != nil {

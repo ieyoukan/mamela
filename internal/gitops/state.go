@@ -89,6 +89,28 @@ CREATE TABLE principals (
   conflict_ms INTEGER NOT NULL DEFAULT 0
 );
 `,
+	// 3: the health of each declaration (ADR 0020): its state since when, the commit status posted
+	// for it, and the notification of its last change. Only a table is added.
+	`
+CREATE TABLE health (
+  repo            TEXT NOT NULL,
+  dir             TEXT NOT NULL,
+  state           TEXT NOT NULL,             -- ok, degraded, unhealthy, unknown
+  since_ms        INTEGER NOT NULL,          -- when it came to this state
+  checked_ms      INTEGER NOT NULL,          -- the last check (or attempt)
+  sha             TEXT NOT NULL,             -- the head it was checked at
+  summary         TEXT NOT NULL,             -- one line (the commit status's description)
+  reasons         TEXT NOT NULL,             -- the reasons of what is not ok, one per line
+  error           TEXT NOT NULL DEFAULT '',  -- why the last check could not be made ('' it could)
+  status_sha      TEXT NOT NULL DEFAULT '',  -- the commit status last posted: its commit
+  status_desc     TEXT NOT NULL DEFAULT '',  -- and its description
+  notified        TEXT NOT NULL DEFAULT '',  -- the state the last notification said
+  notified_ms     INTEGER NOT NULL DEFAULT 0,
+  notify_attempts INTEGER NOT NULL DEFAULT 0, -- failed attempts to notify the current state
+  notify_ms       INTEGER NOT NULL DEFAULT 0, -- the last attempt
+  PRIMARY KEY (repo, dir)
+);
+`,
 }
 
 // OpenStore opens (creating if needed) mamelacd's database.
@@ -460,4 +482,68 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// DirHealth is the health of a declaration at the head of the branch, as mamelacd last checked it
+// (ADR 0020).
+type DirHealth struct {
+	Dir                   string
+	State                 string
+	SinceMs               int64
+	CheckedMs             int64
+	SHA                   string
+	Summary               string
+	Reasons               string // one per line: "<code> <subject>: <message>"
+	Error                 string
+	StatusSHA, StatusDesc string
+	Notified              string
+	NotifiedMs            int64
+	NotifyAttempts        int
+	NotifyMs              int64
+}
+
+const healthColumns = `dir, state, since_ms, checked_ms, sha, summary, reasons, error, status_sha, status_desc, notified, notified_ms, notify_attempts, notify_ms`
+
+func scanHealth(scan func(...any) error) (DirHealth, error) {
+	var h DirHealth
+	err := scan(&h.Dir, &h.State, &h.SinceMs, &h.CheckedMs, &h.SHA, &h.Summary, &h.Reasons, &h.Error, &h.StatusSHA, &h.StatusDesc,
+		&h.Notified, &h.NotifiedMs, &h.NotifyAttempts, &h.NotifyMs)
+	return h, err
+}
+
+// Health returns the last health of a declaration (false: never checked).
+func (s *Store) Health(ctx context.Context, repo, dir string) (DirHealth, bool, error) {
+	h, err := scanHealth(s.db.QueryRowContext(ctx, `SELECT `+healthColumns+` FROM health WHERE repo = ? AND dir = ?`, repo, dir).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DirHealth{Dir: dir}, false, nil
+	}
+	return h, err == nil, err
+}
+
+// Healths returns the health of every declaration of the repository, by directory.
+func (s *Store) Healths(ctx context.Context, repo string) ([]DirHealth, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+healthColumns+` FROM health WHERE repo = ? ORDER BY dir`, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DirHealth
+	for rows.Next() {
+		h, err := scanHealth(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// SetHealth records the health of a declaration (every column, as h has it).
+func (s *Store) SetHealth(ctx context.Context, repo string, h DirHealth) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO health(repo, `+healthColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(repo, dir) DO UPDATE SET state = excluded.state, since_ms = excluded.since_ms, checked_ms = excluded.checked_ms, sha = excluded.sha,
+  summary = excluded.summary, reasons = excluded.reasons, error = excluded.error, status_sha = excluded.status_sha, status_desc = excluded.status_desc,
+  notified = excluded.notified, notified_ms = excluded.notified_ms, notify_attempts = excluded.notify_attempts, notify_ms = excluded.notify_ms`,
+		repo, h.Dir, h.State, h.SinceMs, h.CheckedMs, h.SHA, h.Summary, h.Reasons, h.Error, h.StatusSHA, h.StatusDesc, h.Notified, h.NotifiedMs, h.NotifyAttempts, h.NotifyMs)
+	return err
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -12,10 +13,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ieyoukan/mamela/internal/health"
 )
 
 type fakeBackend struct {
 	planned  []string
+	checked  []string
 	approved map[string]string
 }
 
@@ -39,6 +43,13 @@ func (b *fakeBackend) Approved(_ context.Context, digest string) (bool, error) {
 }
 func (b *fakeBackend) Apply(context.Context, string) (Applied, error) {
 	return Applied{OK: true, Text: "done"}, nil
+}
+func (b *fakeBackend) Health(_ context.Context, dir string) (health.Report, error) {
+	b.checked = append(b.checked, dir)
+	var hb health.Builder
+	hb.Add("NodeService web/nginx", "NodeService", "web/nginx", "", health.SourceCore,
+		health.New(health.Unhealthy, health.CodeServiceDown, "service nginx on web is declared running and does not run"))
+	return hb.Report(time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), "sha256:"+strings.Repeat("b", 64)), nil
 }
 
 func tarball(t *testing.T, entries map[string]byte) []byte {
@@ -288,5 +299,50 @@ func TestRequestsHaveReadLimits(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("a request over the limit: %d", resp.StatusCode)
+	}
+}
+
+// Health is read-only and answers a report; an older API (without the endpoint) is told apart, so
+// that mamelacd can go on without health (ADR 0020).
+func TestHealth(t *testing.T) {
+	ctx := context.Background()
+	c, b, _ := serve(t)
+	tree, err := c.Tree(ctx, tarball(t, map[string]byte{"infra/main.emel": tar.TypeReg}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := c.Health(ctx, tree, "infra")
+	if err != nil || h.State != health.Unhealthy || h.Schema != health.Schema || len(h.Entries) != 1 || h.Counts.Unhealthy != 1 {
+		t.Fatalf("health: %+v %v", h, err)
+	}
+	if len(b.checked) != 1 || len(b.planned) != 0 || len(b.approved) != 0 {
+		t.Fatalf("health planned or approved something: %+v", b)
+	}
+	if _, err := c.Health(ctx, tree, "../etc"); err == nil || !Refused(err) {
+		t.Fatalf("a directory out of the tree: %v", err)
+	}
+
+	// An API of before health: its mux has no /v1/health.
+	dir, err := os.MkdirTemp("", "mapi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "old.sock")
+	old := http.NewServeMux()
+	old.HandleFunc("GET /v1/info", func(w http.ResponseWriter, _ *http.Request) { reply(w, Info{API: Version, Mamela: "0.4.0"}) })
+	l, err := Listen(socket, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: old}
+	go hs.Serve(l)
+	t.Cleanup(func() { hs.Close() })
+	oc := NewClient(socket)
+	if _, err := oc.Info(ctx); err != nil {
+		t.Fatalf("an older API of the same version is still spoken to: %v", err)
+	}
+	if _, err := oc.Health(ctx, tree, "infra"); !errors.Is(err, ErrNoHealth) {
+		t.Fatalf("older API: %v", err)
 	}
 }

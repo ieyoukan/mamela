@@ -69,7 +69,8 @@ func init() {
 		Name: ExistingName,
 		Planners: map[graph.Kind]plan.Planner{
 			KindExisting: {
-				Plan: existingChange,
+				Plan:   existingChange,
+				Health: existingHealth,
 				Reported: func(k *plan.Kit, r graph.Resource) bool {
 					e, ok := k.Ext(ExistingOf(r).Node, ExistingName)
 					return ok && len(e.Payload) > 0

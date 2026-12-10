@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ieyoukan/mamela/internal/api"
+	"github.com/ieyoukan/mamela/internal/health"
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/reconcile"
@@ -210,6 +211,18 @@ func (b *apiBackend) Approved(ctx context.Context, digest string) (bool, error) 
 		return false, err
 	}
 	return a != nil, nil
+}
+
+// Health is `mamela health` of the declaration: it observes, runs the guards (read-only) and saves
+// nothing. Its reasons are redacted already (internal/health); the declaration's path is hidden from
+// an error, as from a plan.
+func (b *apiBackend) Health(ctx context.Context, dir string) (health.Report, error) {
+	r, err := declarationHealth(ctx, b.st, dir, healthOptions{SitePath: b.sitePath, ProvidersFile: b.providers,
+		PolicyFile: b.policy, Tools: b.findTools, Guards: true})
+	if err != nil {
+		return health.Report{}, errors.New(hidden(rendered(err), dir))
+	}
+	return r, nil
 }
 
 // Apply reports a failed apply in Applied (OK false, its text), not as an error: the API itself

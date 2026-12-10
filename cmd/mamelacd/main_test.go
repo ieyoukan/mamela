@@ -16,6 +16,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/api"
 	"github.com/ieyoukan/mamela/internal/gitops"
 	"github.com/ieyoukan/mamela/internal/gitops/fakegithub"
+	"github.com/ieyoukan/mamela/internal/health"
 )
 
 // lockedBuffer is a log that the daemon writes while the test reads it.
@@ -44,6 +45,9 @@ func (nothingBackend) Revision(context.Context, string) (string, error)         
 func (nothingBackend) Approve(context.Context, string, string, time.Duration) error { return nil }
 func (nothingBackend) Approved(context.Context, string) (bool, error)               { return false, nil }
 func (nothingBackend) Apply(context.Context, string) (api.Applied, error)           { return api.Applied{}, nil }
+func (nothingBackend) Health(context.Context, string) (health.Report, error) {
+	return health.Report{Schema: health.Schema, State: health.Unknown}, nil
+}
 
 // site is a mamelacd configuration with a fake GitHub and a Control Plane's API on a socket.
 type site struct {

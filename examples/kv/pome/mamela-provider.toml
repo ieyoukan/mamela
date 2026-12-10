@@ -3,4 +3,4 @@
 provider = "kv-example"
 version = "0.1.0"
 program = "provider.wasm"
-sha256 = "fd0729ec78a6840c8c3cd456d08c07ed0ca1cfeae09ba8c35cdf206a2db7c05d"
+sha256 = "04919dbf84929ed119af4c4ca4a539150c57b50678ab8176335ad58a2a25b062"

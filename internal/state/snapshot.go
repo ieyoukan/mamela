@@ -81,6 +81,14 @@ func (s *Snapshot) AddProvided(provided map[string]Provided) {
 	if len(provided) == 0 {
 		return
 	}
+	// A provider's health of an object (ADR 0020) is not part of the observation a plan is made of:
+	// it changes no snapshot, plan or digest (the providers' runtime keeps it apart).
+	for id, p := range provided {
+		if p.Observed.Health != nil {
+			p.Observed.Health = nil
+			provided[id] = p
+		}
+	}
 	s.Provided = provided
 	for _, p := range provided {
 		o := p.Observed
