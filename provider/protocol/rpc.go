@@ -186,6 +186,9 @@ type ObserveParams struct {
 	// Adopting are declared resources to adopt (imported, ADR 0009): the provider reports the
 	// object with the IDs as Adoptable for the resource, though it carries no mark of Mamela's.
 	Adopting []Adopting `json:"adopting,omitempty"`
+	// Health: the host reads Observed.Health (ADR 0020). A provider sets it only then; a provider
+	// that does not know the member ignores it (members a provider does not know are ignored).
+	Health bool `json:"health,omitempty"`
 }
 
 // Observed is the real state of one resource.
@@ -213,7 +216,36 @@ type Observed struct {
 	State   jsontext.Value `json:"state,omitempty"`
 	// Node is set for an existing resource of a node kind (Kind.Node): a machine mamelet runs on.
 	Node *ObservedNode `json:"node,omitempty"`
+	// Health is how the object is doing, as its provider reads it (ADR 0020): optional. A provider
+	// sets it only when ObserveParams.Health says the host reads it (an older host refuses an
+	// observation with a member it does not know). Mamela never decides anything by it: it is shown
+	// (mamela health, mamelacd's commit status), never approved, applied or planned from.
+	Health *Health `json:"health,omitempty"`
 }
+
+// Health is a provider's reading of how one object is doing (ADR 0020).
+type Health struct {
+	// State is HealthOK, HealthDegraded, HealthUnhealthy or HealthUnknown.
+	State string `json:"state"`
+	// Reasons say why, for a person: at most 8, each with the provider's stable code ("PVE-0101")
+	// and a short message (at most 200 characters). Never a secret, an address or a host name:
+	// Mamela redacts what looks like one, and a reason may be shown in public (a commit status).
+	Reasons []HealthReason `json:"reasons,omitempty"`
+}
+
+// HealthReason is one reason of a health.
+type HealthReason struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// The states of a health.
+const (
+	HealthOK        = "ok"        // it does what it is for
+	HealthDegraded  = "degraded"  // it works, but something a person should look at is wrong
+	HealthUnhealthy = "unhealthy" // it does not do what it is for
+	HealthUnknown   = "unknown"   // the provider cannot tell
+)
 
 // ObservedNode is what Mamela needs to know of a machine mamelet runs on (ADR 0004).
 type ObservedNode struct {

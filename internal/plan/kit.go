@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ieyoukan/mamela/internal/graph"
+	"github.com/ieyoukan/mamela/internal/health"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/state"
 )
@@ -283,6 +284,11 @@ type Planner struct {
 	Reported func(k *Kit, r graph.Resource) bool
 	// Deleted names, for a person, what a change that deletes deletes ("Kubernetes node a2").
 	Deleted func(c Change) []string
+	// Health is how the resource is doing, from what mamelet reported of it (ADR 0020); nil: the
+	// extension says nothing of it. It decides nothing: it is shown, never planned from.
+	Health func(k *Kit, r graph.Resource) *health.Health
+
+	extension string // the extension's name (set by Register)
 }
 
 var (
@@ -352,7 +358,10 @@ func Register(e Extension) {
 	for _, c := range e.Codes {
 		codeOwners[c] = e.Name
 	}
-	maps.Copy(planners, e.Planners)
+	for kind, p := range e.Planners {
+		p.extension = e.Name
+		planners[kind] = p
+	}
 	if e.RestartGate != nil {
 		restartGates = append(restartGates, e.RestartGate)
 	}

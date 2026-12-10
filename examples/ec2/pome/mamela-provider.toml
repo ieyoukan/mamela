@@ -3,7 +3,7 @@
 provider = "ec2-example"
 version = "0.1.0"
 program = "provider.wasm"
-sha256 = "6350ea72e8effab9223498cc0883c27069073ed54f0d1c1d6a74226edaf3d0a5"
+sha256 = "14d786f7a8e05be303eb0af494eeddbc27a07828835b1f054a7170fd0a1e8a95"
 
 # The catalogs of the APIs the provider calls (ADR 0008): the operator names one in
 # mamela.providers.toml (catalog = "pome:ec2") for Mamela to classify the provider's requests with.

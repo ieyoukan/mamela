@@ -67,6 +67,13 @@ type Engine struct {
 	missing   map[string]time.Time
 	// warnedCommitComments: said that the token cannot comment on commits.
 	warnedCommitComments bool
+
+	// Notify posts a change of health (nil: to the webhook of notify_webhook_file). For tests.
+	Notify func(ctx context.Context, n Notification) error
+	// healthDue: declarations applied in this poll, whose health is checked at once.
+	healthDue map[string]bool
+	// noHealth: the Control Plane's API has no health (it is older): not asked again.
+	noHealth bool
 }
 
 // pollError is what a poll could not do: several things, each in its own words. It is one line.
@@ -219,6 +226,10 @@ func (e *Engine) syncBranch(ctx context.Context, closed []PR) (errs []error) {
 				break
 			}
 		}
+	}
+	if !anyFatal(errs) {
+		// How the declarations at the head are doing (ADR 0020): shown, never acted on.
+		e.checkHealth(ctx, head)
 	}
 	return errs
 }

@@ -111,6 +111,11 @@ func Status(ctx context.Context, cfg Config, now time.Time, w io.Writer) (health
 			fmt.Fprintf(w, "    %-16s %-10s at %s (since %s ago) %s\n", h.Dir, h.State, short7(h.SHA), ago(h.UpdatedMs), headDetail(h))
 		}
 	}
+	healths, err := st.Healths(ctx, cfg.Repo)
+	if err != nil {
+		return false, err
+	}
+	writeHealth(w, cfg, healths, ts, ago)
 	if len(pins) > 0 {
 		fmt.Fprintln(w, "  accounts (the GitHub id each login was pinned to):")
 		for _, p := range pins {
@@ -154,4 +159,37 @@ func Repin(ctx context.Context, cfg Config, login string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "forgot the account pinned for @%s: the next poll pins the account that has the login then (check it at https://github.com/%s). A running mamelacd needs no restart\n", login, login)
 	return nil
+}
+
+// writeHealth writes each declaration's health (ADR 0020): its state, since when, the last check,
+// and what is wrong. A resource that is not healthy is no PROBLEM of mamelacd's: the exit status of
+// status is about mamelacd itself.
+func writeHealth(w io.Writer, cfg Config, healths []DirHealth, ts, ago func(int64) string) {
+	if cfg.HealthIntervalOrDefault() <= 0 {
+		fmt.Fprintln(w, "  health:  not checked (health_interval = \"0\")")
+		return
+	}
+	if len(healths) == 0 {
+		fmt.Fprintln(w, "  health:  not checked yet")
+		return
+	}
+	fmt.Fprintln(w, "  health (mamela/health: <dir>; it decides nothing):")
+	for _, h := range healths {
+		fmt.Fprintf(w, "    %-16s %-9s since %s (%s ago), checked %s ago at %s\n", h.Dir, h.State, ts(h.SinceMs), ago(h.SinceMs), ago(h.CheckedMs), short7(h.SHA))
+		if h.Reasons != "" {
+			for _, line := range strings.Split(h.Reasons, "\n") {
+				fmt.Fprintf(w, "      %s\n", line)
+			}
+		}
+		if h.Error != "" {
+			fmt.Fprintf(w, "      the last check could not be made (%s): %s\n", CodeHealthCheck, h.Error)
+		}
+		switch {
+		case h.Notified == h.State || cfg.NotifyWebhookFile == "":
+		case h.NotifyAttempts >= maxNotifyAttempts:
+			fmt.Fprintf(w, "      the change to %s could not be notified (%s, %d attempts): see the log\n", h.State, CodeNotify, h.NotifyAttempts)
+		default:
+			fmt.Fprintf(w, "      the change to %s is to be notified (%d failed attempt(s))\n", h.State, h.NotifyAttempts)
+		}
+	}
 }

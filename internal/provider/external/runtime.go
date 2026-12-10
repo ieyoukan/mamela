@@ -35,6 +35,23 @@ type Runtime struct {
 	stack string
 	// warnings are for the operator: a provider that runs without a pin (MAM-PRV-0010).
 	warnings []string
+	// health is what the providers said of their objects' health at the last Observe, by graph ID
+	// (ADR 0020). Never part of a snapshot.
+	health map[string]protocol.Health
+}
+
+// Health is what the providers reported of their objects' health at the last Observe, by graph ID
+// (a copy). An object whose provider said nothing (an older provider) is not in it.
+func (rt *Runtime) Health() map[string]protocol.Health {
+	if rt == nil {
+		return nil
+	}
+	out := make(map[string]protocol.Health, len(rt.health))
+	for id, h := range rt.health {
+		h.Reasons = append([]protocol.HealthReason(nil), h.Reasons...)
+		out[id] = h
+	}
+	return out
 }
 
 // Programs converts discovered packages into the programs a plan stores.
@@ -376,6 +393,9 @@ func (rt *Runtime) Observe(ctx context.Context, g *graph.Graph, asOf time.Time) 
 		return nil, err
 	}
 	out := map[string]state.Provided{}
+	if rt != nil {
+		rt.health = nil // what this observation says, and nothing of an earlier one
+	}
 	declaredOf := map[string][]protocol.Resource{}
 	observedOf := map[string][]protocol.Observed{}
 	// 1. Every provider observes; its claims of ownership stand only if Mamela recorded that it
@@ -406,6 +426,15 @@ func (rt *Runtime) Observe(ctx context.Context, g *graph.Graph, asOf time.Time) 
 				return nil, err
 			}
 			observed[i] = protocol.Vouch(o, created)
+			// The health a provider reports (ADR 0020) is kept apart from the observation: it is not
+			// part of the snapshot, so it changes no plan, digest or approval.
+			if o.Health != nil {
+				if rt.health == nil {
+					rt.health = map[string]protocol.Health{}
+				}
+				rt.health[graph.Resource{Kind: o.Kind, Name: o.Name}.ID()] = *o.Health
+				observed[i].Health = nil
+			}
 		}
 		byID := map[string]protocol.Observed{}
 		for _, o := range observed {

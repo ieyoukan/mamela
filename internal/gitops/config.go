@@ -69,6 +69,15 @@ type Config struct {
 	// author. The token then needs no Pull requests permission (Contents: read and Commit
 	// statuses: read and write). Default true.
 	PullRequests *bool `toml:"pull_requests"`
+	// HealthInterval is how often the health of each declaration at the head is checked (ADR 0020;
+	// default 10m, 1m or more, "0" never), and after each apply. Health is shown in a commit status
+	// of its own (mamela/health: <dir>) and in the log when it changes; it approves, blocks and
+	// applies nothing.
+	HealthInterval string `toml:"health_interval"`
+	// NotifyWebhookFile is a file that holds a webhook's URL (a secret, like the token): a change of
+	// a declaration's health is posted there as JSON (with content and text for Discord and Slack).
+	// Empty: no notification (the commit status and the log only).
+	NotifyWebhookFile string `toml:"notify_webhook_file"`
 }
 
 // UsesPullRequests says whether pull requests are read (the default).
@@ -130,7 +139,31 @@ func (c Config) Check() error {
 	if c.RetryMax != nil && (*c.RetryMax < 0 || *c.RetryMax > 20) {
 		return fmt.Errorf("retry_max %d: 0 to 20", *c.RetryMax)
 	}
+	if _, err := c.healthInterval(); err != nil {
+		return err
+	}
+	if c.NotifyWebhookFile != "" && !path.IsAbs(c.NotifyWebhookFile) {
+		return fmt.Errorf("notify_webhook_file %q: an absolute path (the file holds the webhook's URL, a secret)", c.NotifyWebhookFile)
+	}
 	return nil
+}
+
+// healthInterval is how often the health of the declarations is checked (0: never).
+func (c Config) healthInterval() (time.Duration, error) {
+	if c.HealthInterval == "" {
+		return 10 * time.Minute, nil
+	}
+	d, err := time.ParseDuration(c.HealthInterval)
+	if err != nil || (d != 0 && d < time.Minute) {
+		return 0, fmt.Errorf("health_interval %q: 1m or more, or 0 for never", c.HealthInterval)
+	}
+	return d, nil
+}
+
+// HealthIntervalOrDefault is how often health is checked (0: never).
+func (c Config) HealthIntervalOrDefault() time.Duration {
+	d, _ := c.healthInterval()
+	return d
 }
 
 // activeInterval is how often GitHub is read while something is under way.

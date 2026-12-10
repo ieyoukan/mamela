@@ -1,6 +1,7 @@
 // Package api is the Control Plane's local API (ADR 0012): what `mamela api` serves on a Unix
 // socket to mamelacd, and the client mamelacd uses. It plans the declaration of a commit's tree,
-// approves a plan by its digest, says whether a plan is approved, and applies an approved plan.
+// approves a plan by its digest, says whether a plan is approved, applies an approved plan, and
+// says how the declared resources are doing (their health, ADR 0020: read-only, as `mamela health`).
 // Nothing else: no explicit operation, no import, no state, no credential.
 //
 // Whoever reaches the socket can plan, approve (as anyone) and apply within the policy, the guards
@@ -30,6 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ieyoukan/mamela/internal/health"
 	"github.com/ieyoukan/mamela/internal/tree"
 )
 
@@ -74,6 +76,9 @@ type Backend interface {
 	Approve(ctx context.Context, digest, by string, ttl time.Duration) error
 	Approved(ctx context.Context, digest string) (bool, error)
 	Apply(ctx context.Context, digest string) (Applied, error)
+	// Health observes the declaration's world, runs the guards (read-only) and says how its
+	// resources are doing (ADR 0020). It saves no plan and changes nothing.
+	Health(ctx context.Context, dir string) (health.Report, error)
 }
 
 type (
@@ -149,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/approve", s.locked(maxRequest, s.approve))
 	mux.HandleFunc("POST /v1/approved", s.locked(maxRequest, s.approved))
 	mux.HandleFunc("POST /v1/apply", s.locked(maxRequest, s.apply))
+	mux.HandleFunc("POST /v1/health", s.locked(maxRequest, s.health))
 	return mux
 }
 
@@ -353,6 +359,26 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	reply(w, a)
 }
 
+// health says how the resources of a tree's declaration are doing. Read-only: it observes and runs
+// the guards' reads, as a plan observes, and saves nothing.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	var ref TreeRef
+	if !decode(w, r, &ref) {
+		return
+	}
+	dir, err := s.declaration(ref)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	h, err := s.Backend.Health(r.Context(), dir)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	reply(w, h)
+}
+
 const maxRequest = 1 << 20
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -545,6 +571,23 @@ func (c *Client) Approved(ctx context.Context, digest string) (bool, error) {
 	}
 	err := c.post(ctx, "/v1/approved", DigestRequest{Digest: digest}, &out)
 	return out.Approved, err
+}
+
+// ErrNoHealth: the Control Plane's API is older than health (ADR 0020) and does not offer it.
+var ErrNoHealth = errors.New("MAM-HEALTH-0402: the Control Plane's API does not offer health (mamela is older than mamelacd): update mamela")
+
+// Health says how the resources of the declaration dir of a tree are doing (read-only).
+func (c *Client) Health(ctx context.Context, tree, dir string) (health.Report, error) {
+	var h health.Report
+	err := c.post(ctx, "/v1/health", TreeRef{Tree: tree, Dir: dir}, &h)
+	var e *Error
+	if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed) {
+		return h, ErrNoHealth
+	}
+	if err == nil && h.Schema != health.Schema {
+		return h, fmt.Errorf("the Control Plane's API answered health in %q, not %q: update mamela and mamelacd together", h.Schema, health.Schema)
+	}
+	return h, err
 }
 
 func (c *Client) Apply(ctx context.Context, digest string) (Applied, error) {

@@ -1,6 +1,6 @@
 # 理由コード
 
-Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）。
+Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）、`internal/health/health.go` と `internal/ext/k3sexisting/existing_health.go`（MAM-HEALTH）。
 
 使わなくなったコードも、行を消さずに「廃止」と書いて残す。別の意味で使い直さないためである。
 
@@ -323,6 +323,36 @@ mamelacd（`internal/gitops`）が、GitHub や自分の判断について出す
 | MAM-GIT-0301 | 設定の login で動いたのが、固定した GitHub アカウント（数値 ID）と違う。改名で空いた login を別の人が取った、またはアカウントを作り直した。そのアカウントの PR・承認・push は信頼しない | 本人でなければ何もしなくてよい（信頼されていない）。本人のアカウントが変わったなら `mamelacd repin --config <toml> --login <login>` |
 | MAM-GIT-0302 | 設定の authors・approvers の login が GitHub にない。何についても信頼されない | 設定の login を直す |
 | MAM-GIT-0501 | `mamelacd status` が、最後の poll の終わりが `interval` の 3 倍より古い（レート制限の待ちを除く）ことを見つけた、または heartbeat がない。止まっている疑い | `systemctl status mamelacd`、`journalctl -u mamelacd -n 100`。API（`mamela api`）が答えているか確かめる |
+| MAM-GIT-0601 | 健康の変わり目を webhook に送れなかった（ADR 0020）。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL（https か、ループバックへの http）と、webhook の側を確かめる。状態は commit status `mamela/health: <dir>` と `mamelacd status` にある。次の変わり目で数え直す |
+
+## MAM-HEALTH — 健康（ADR 0020）
+
+資源の健康（`ok`・`degraded`・`unhealthy`・`unknown`）の理由。`mamela health`、`mamela plan` の後の要約、commit status `mamela/health: <dir>`、mamelacd のログと通知に出る。健康は何も決めない（承認・停止・apply をしない）。プロバイダーの理由（`PVE-*` など）は、プロバイダーが決める。
+
+| コード | 状態 | 意味 | 対処 |
+|---|---|---|---|
+| MAM-HEALTH-0001 | unknown | プロバイダーが健康を返さない（`Observed.health` を知らない、古いプロバイダー） | 何もしなくてよい。マシンなら、mamelet の規則（0101 など）が状態を言う。プロバイダーの作者は [provider-authoring.md](provider-authoring.md) の「健康」 |
+| MAM-HEALTH-0002 | unknown | 観測されていない（まだない）、または観測が古くて言えない | 作る plan を apply する。古いなら、mamelet の規則（0102）を見る |
+| MAM-HEALTH-0003 | unknown | プロバイダーの健康の形が違う（知らない状態、コードのない理由、理由が 8 つより多い）。その部分は表示しない | プロバイダーの作者に知らせる |
+| MAM-HEALTH-0101 | unhealthy | 起動から 15 分を過ぎても、mamelet が一度も報告していない（MAM-PLAN-0110 と同じ判断） | 起動で止まっていないか（コンソール）、Control Plane に届くか。引き継いだマシンなら `mamela controlplane enroll` |
+| MAM-HEALTH-0102 | unhealthy | mamelet の最後の報告が、policy の `maxObservationAgeSeconds`（既定 10 分）より古い | マシンが落ちた、mamelet が止まった、Control Plane に届かない。`journalctl -u mamelet`、マシンの状態 |
+| MAM-HEALTH-0103 | unknown | マシンが止まっている。その上のものは観測されない | 止めたのが意図どおりなら何もしない。動かすのは宣言とプロバイダー |
+| MAM-HEALTH-0104 | degraded | mamelet が Control Plane の revision を拒んでいる。承認した変更がノードに届かない | `mamela plan` の MAM-PLAN-0130 の理由と hint |
+| MAM-HEALTH-0105 | unknown | マシンが起動したばかりで、mamelet がまだ報告していない | 待つ |
+| MAM-HEALTH-0201 | unhealthy | `running` と宣言したサービスが動いていない | `journalctl -u <service>`。ずれとして plan にも出る（`self_heal` で戻す、またはホストで承認） |
+| MAM-HEALTH-0202 | unknown | `running` と宣言したサービスが、まだ入っていない | それを入れる plan（パッケージなど）を apply する |
+| MAM-HEALTH-0301 | degraded | プロバイダーの guard が warn を出した（理由にプロバイダーのコード） | `mamela guard <pome-dir>`、プロバイダーの文書 |
+| MAM-HEALTH-0302 | unhealthy | プロバイダーの guard が block を出した。この状態では apply は何も送らない | `mamela guard <pome-dir>`、プロバイダーの文書 |
+| MAM-HEALTH-0303 | unknown | プロバイダーの guard を実行できなかった（API に届かない、設定がない） | `mamela guard <pome-dir>`、`mamela.providers.toml` の guard の設定 |
+| MAM-HEALTH-0401 | — | mamelacd が健康を聞けなかった（API が答えない、評価・観測に失敗した）。同じ理由は 1 度だけログに出し、`health_interval` ごとに聞き直す。状態と commit status は前のまま | `mamela api` の状態、Control Plane のホストで `mamela health <pome-dir>` |
+| MAM-HEALTH-0402 | — | Control Plane の API に health がない（`mamela` が mamelacd より古い）。1 度だけ出し、健康を見ずに動き続ける | `mamela` を更新し、mamelacd を再起動する |
+| MAM-HEALTH-1001 | unhealthy | 既存の k3s（`NodeK3sExisting`）: k3s が動いていない | `systemctl status k3s`（agent は `k3s-agent`）、`journalctl -u k3s` |
+| MAM-HEALTH-1002 | unhealthy / degraded | 既存の k3s: Kubernetes の node が Ready でない（unhealthy）、どの server も node を挙げない（degraded） | `kubectl get nodes`、kubelet のログ。ノード名がマシン名と同じか |
+| MAM-HEALTH-1003 | unhealthy | 既存の k3s: server が自分の etcd を読めない | その server の k3s と etcd。版上げは止まる（ADR 0019） |
+| MAM-HEALTH-1004 | degraded / unhealthy | 既存の k3s: etcd のメンバーに healthy でないものがある。過半数が healthy なら degraded、そうでなければ quorum を失っていて unhealthy | healthy でないメンバーの server を見る。quorum を失ったら k3s の復旧手順 |
+| MAM-HEALTH-1005 | degraded | 既存の k3s: etcd のメンバーが、宣言の server と違う（足りない、余分、learner） | すべての server を宣言する、またはメンバーを直す（MAM-PLAN-0206 と同じ） |
+| MAM-HEALTH-1006 | degraded | 既存の k3s: 版上げが失敗した記録がある。クラスタの版上げは止まる | `mamela plan` の MAM-PLAN-0207 の hint（原因を見て、記録を消す） |
+| MAM-HEALTH-1007 | unknown | 既存の k3s: mamelet が k3s を観測できない、報告を読めない | 理由の文。mamelet と Control Plane の版をそろえる |
 
 ## MAM-ACT — 明示操作（`mamela act`）
 

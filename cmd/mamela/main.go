@@ -41,6 +41,8 @@ Usage:
   mamela revoke <plan-digest>         end the approval of a plan (an apply under way stops before what it has not begun)
   mamela apply <plan-digest>          carry out an approved plan (each provider's guard checks before and after)
   mamela guard <pome-dir>             run the providers' safety checks, as before an apply (read-only)
+  mamela health [--json] <pome-dir>   how the declared resources are doing: ok, degraded, unhealthy or
+                                      unknown, with reasons (read-only; ADR 0020)
   mamela act <op> <resource> <pome-dir>  an explicit operation of a provider (delete, reboot, adopt...);
                                       shows it, and does it only with --confirm <resource name>
   mamela claim <pome-dir>             record that a declaration made what it declares and Mamela made before
@@ -93,6 +95,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runApply(ctx, args[1:], stdout, stderr)
 	case "guard":
 		return runGuard(ctx, args[1:], stdout, stderr)
+	case "health":
+		return runHealth(ctx, args[1:], stdout, stderr)
 	case "act":
 		return runAct(ctx, args[1:], stdout, stderr)
 	case "claim":

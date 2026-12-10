@@ -100,6 +100,10 @@ func runPlan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if res.Site != nil {
 		renderPlanUses(stdout, res.Site, p, res.Graph, res.Policy, res.Manifests)
 	}
+	// How the resources are doing, from the same observation: not part of the plan or its digest,
+	// and nothing is approved by it (ADR 0020). `mamela health` runs the guards too.
+	fmt.Fprintln(stdout)
+	plan.RenderHealth(stdout, res.Health)
 	fmt.Fprintf(stdout, "\nSaved to %s. To approve: mamela approve --db %s %s\n", *db, shellQuote(*db), p.Digest)
 	return 0
 }

@@ -24,7 +24,8 @@ Usage:
   mamelacd run --config <mamelacd.toml>      read GitHub every interval, until stopped
   mamelacd once --config <mamelacd.toml>     read GitHub once
   mamelacd status --config <mamelacd.toml>   what it is doing: the last poll, the next, each declaration
-                                             (exit 1 when it looks stopped, or its polls keep failing)
+                                             and its health (exit 1 when it looks stopped, or its polls
+                                             keep failing; not for a declaration's health)
   mamelacd repin --config <mamelacd.toml> --login <login>
                                              trust the GitHub account the login has now (after a rename)
   mamelacd version
@@ -32,6 +33,8 @@ Usage:
 It comments the plan of each pull request of a trusted author. An approver approves a plan by
 commenting "/mamela approve <digest>". An approved plan is applied once it is the declaration at
 the head of the branch. Planning, approving and applying are the Control Plane's (mamela api).
+Every health_interval it also sets each declaration's health as the commit status
+"mamela/health: <dir>" (ADR 0020); health decides nothing.
 
 A SIGHUP makes "run" read the token file again (systemctl kill -s HUP mamelacd); run "status" as the
 user mamelacd runs as.

@@ -314,6 +314,10 @@ SQLite の WAL モードとトランザクションを使い、**単一 Control 
 
 マシン Ready → Agent enrolled/healthy → NodePackage Ready → NodeService Ready の依存グラフで進める。Agent が未登録でもマシンを作り直さない。マシンの起動のような `late` の変更は、その実行のほかのすべての変更（作成）の後に行う。APT 操作はノードごとに直列化する。失敗時は指数 Backoff と回数制限を使う。jitter は乱数でなく、Operation ID から導いた値にして再現可能にする。
 
+### 健康（health、ADR 0020）
+
+plan とは別に、資源ごとの健康（`ok`・`degraded`・`unhealthy`・`unknown`、理由コード `MAM-HEALTH-*`）を、同じ観測から決定的に計算する（`internal/health`、`plan.Health`）。出どころは三つで、本体は基盤を知らないまま（ADR 0006）である。プロバイダーが観測で返す `health`（省略でき、返さなければ `unknown`）、ノード拡張が mamelet の報告から言うもの（`Planner.Health`。既存の k3s の Ready・etcd・版上げの失敗）、本体の規則（mamelet が報告しない・古い・revision を拒む、`running` と宣言したサービスが動いていない、guard の warn・block）。健康は plan・snapshot・その digest に入らず、承認・停止・apply の判断に使わない。`mamela health`、局所 API の `/v1/health`、mamelacd の commit status `mamela/health: <dir>`・ログ・任意の webhook で見る。理由はアドレス・ホスト名・秘密を伏せる（`health.Redact`）。
+
 ### Pull 型 Agent
 
 - Agent は自ノード宛ての構成のみ HTTPS で Pull する。

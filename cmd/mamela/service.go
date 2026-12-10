@@ -14,6 +14,7 @@ import (
 
 	"github.com/ieyoukan/mamela/internal/api"
 	"github.com/ieyoukan/mamela/internal/graph"
+	"github.com/ieyoukan/mamela/internal/health"
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/provider/external"
@@ -87,6 +88,9 @@ type planned struct {
 	Programs  []store.Program
 	Manifests spec.Providers
 	Warnings  []string // for a person to read; the plan is saved regardless
+	// Health is how the declared resources are doing, from the plan's observation (no guard): shown
+	// after the plan, never part of it or its digest (ADR 0020).
+	Health health.Report
 }
 
 // planDeclaration evaluates the declaration in dir, plans it against the observed world and saves
@@ -182,7 +186,8 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	out := &planned{Plan: p, Graph: res.Graph, Policy: pol, Site: site, Programs: rt.Programs(), Manifests: rt.Manifests(),
-		Warnings: append(rt.Warnings(), trustWarnings...)} // what is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018)
+		Warnings: append(rt.Warnings(), trustWarnings...), // what is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018)
+		Health:   plan.Health(res.Graph, snap, pol, plan.HealthInputs{Provided: rt.Health()})}
 	if site != nil && site.ControlPlane.Enabled() {
 		if w := mameletServedWarning(site, res.Graph); w != "" {
 			out.Warnings = append(out.Warnings, w)
