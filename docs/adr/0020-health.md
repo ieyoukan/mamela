@@ -62,7 +62,7 @@ host は、受け取った `health` を観測から外して、別に持つ（`e
 - `token`、`password`、`secret`、`api_key`、`authorization`、`cookie` の後の値と、`Bearer`・`Basic` の後の値、k3s の token の形（`K10...::...`）は `<redacted>`。
 - 1 行にし、見えない文字は書き出し（`safetext.Escape`）、300 文字で切る。
 
-ホスト名を完全には見分けられない（`pve1` のような、ドットのない名前は残る）。宣言の名前（ノード名）は plan にも出るので、残してよい。
+ホスト名を完全には見分けられない（`hv-a` のような、ドットのない名前は残る）。宣言の名前（ノード名）は plan にも出るので、残してよい。
 
 ### 4. plan の digest に入れない
 

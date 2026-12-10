@@ -14,9 +14,9 @@ import (
 func TestRedact(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"dial tcp 192.0.2.10:2379: connection refused", "dial tcp <address>:2379: connection refused"},
-		{"Get \"https://pve1.lab.example.com:8006/api2/json\": EOF", "Get \"https://<host>:8006/api2/json\": EOF"},
+		{"Get \"https://hv-a.lab.example.com:8006/api2/json\": EOF", "Get \"https://<host>:8006/api2/json\": EOF"},
 		{"lookup etcd.example.org: no such host", "lookup <host>: no such host"},
-		{"node pve2.home.internal is offline", "node <host> is offline"},
+		{"node hv-b.home.internal is offline", "node <host> is offline"},
 		{"peer [2001:db8::1]:2380 and fe80::1 down", "peer [<address>]:2380 and <address> down"},
 		{"x509: certificate is valid for a.example.com, b, not c.example.com", "x509: certificate is valid for <hosts>, not <host>"},
 		{"Authorization: PVEAPIToken=root@pam!mamela=0b4e-11ef", "Authorization: <redacted>"},

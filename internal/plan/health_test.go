@@ -69,10 +69,10 @@ func TestHealthFromProviders(t *testing.T) {
 	if e := healthEntry(t, Health(g, s, policy.Default, HealthInputs{}), "KVItem web"); e.State != health.Unknown || reasonCodes(e) != health.CodeNotReported || e.Provider != "kv" {
 		t.Errorf("an older provider: %+v", e)
 	}
-	in := HealthInputs{Provided: map[string]protocol.Health{"KVItem web": {State: "unhealthy", Reasons: []protocol.HealthReason{{Code: "KV-0101", Message: "the item cannot be read from 10.0.0.7"}}}}}
+	in := HealthInputs{Provided: map[string]protocol.Health{"KVItem web": {State: "unhealthy", Reasons: []protocol.HealthReason{{Code: "KV-0101", Message: "the item cannot be read from 203.0.113.7"}}}}}
 	r := Health(g, s, policy.Default, in)
 	e := healthEntry(t, r, "KVItem web")
-	if e.State != health.Unhealthy || r.State != health.Unhealthy || reasonCodes(e) != "KV-0101" || strings.Contains(e.Reasons[0].Message, "10.0.0.7") {
+	if e.State != health.Unhealthy || r.State != health.Unhealthy || reasonCodes(e) != "KV-0101" || strings.Contains(e.Reasons[0].Message, "203.0.113.7") {
 		t.Errorf("a provider's health: %+v", e)
 	}
 	in.Provided["KVItem web"] = protocol.Health{State: "on-fire"}
@@ -169,9 +169,9 @@ func TestHealthOfGuards(t *testing.T) {
 	g := desired(t)
 	in := HealthInputs{Guards: []GuardFindings{
 		{Provider: "proxmox", Findings: []protocol.Finding{{Code: "PVE-0001", Severity: protocol.SeverityOK, Message: "boundary kept"},
-			{Code: "PVE-0002", Severity: protocol.SeverityWarn, Message: "cluster quorum: node pve2 (192.168.1.12) is offline"}}},
+			{Code: "PVE-0002", Severity: protocol.SeverityWarn, Message: "cluster quorum: node node-b (198.51.100.12) is offline"}}},
 		{Provider: "kv", Findings: []protocol.Finding{{Code: "KV-0001", Severity: protocol.SeverityBlock, Message: "too many items"}}},
-		{Provider: "aws", Err: errors.New(`Get "https://ec2.example.internal/": dial tcp 10.1.2.3:443: i/o timeout`)},
+		{Provider: "aws", Err: errors.New(`Get "https://ec2.example.internal/": dial tcp 203.0.113.3:443: i/o timeout`)},
 	}}
 	r := Health(g, converged(), policy.Default, in)
 	if e := healthEntry(t, r, "guard proxmox"); e.State != health.Degraded || reasonCodes(e) != health.CodeGuardWarn || e.Kind != "Guard" {
@@ -187,7 +187,7 @@ func TestHealthOfGuards(t *testing.T) {
 		t.Errorf("report: %s %+v", r.State, r.Counts)
 	}
 	out, _ := json.Marshal(r)
-	for _, leak := range []string{"192.168.1.12", "10.1.2.3", "example.internal"} {
+	for _, leak := range []string{"198.51.100.12", "203.0.113.3", "example.internal"} {
 		if strings.Contains(string(out), leak) {
 			t.Errorf("leaks %s: %s", leak, out)
 		}
