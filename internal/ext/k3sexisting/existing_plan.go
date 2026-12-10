@@ -362,6 +362,14 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 				"mamelet finishes it, or puts the previous binary back when the node is not Ready in time; plan again in a few minutes")
 		}
 	}
+	// The binary is the declared one already (an upgrade has just replaced it and restarted k3s), but
+	// the release is not yet what its node reports: k3s is coming back. Nothing is planned again
+	// (an upgrade "to" the binary it runs would be refused by mamelet: it replaces only what the plan
+	// saw); the next plan sees it current. A process older than the binary is a mismatch (above).
+	if o.Binary.SHA256 == want.SHA256 {
+		return waiting(codeExistingHealth, fmt.Sprintf("the binary on %s is the declared release already; waits for k3s there to run it and its node to report %s", want.Node, want.Version),
+			"k3s is coming back after an upgrade: plan again in a minute; if it does not, look at journalctl -u "+unitOr(o.Unit.Name)+" on "+want.Node)
+	}
 	// One minor release at a time, and never back.
 	running := cl.running(me)
 	d, _ := ParseRelease(want.Version)
