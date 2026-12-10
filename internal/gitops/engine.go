@@ -140,13 +140,15 @@ func (e *Engine) poll(ctx context.Context) error {
 	if err := e.pinAccounts(ctx); err != nil {
 		return err
 	}
-	open, err := e.GitHub.OpenPRs(ctx)
-	if err != nil {
-		return err
-	}
-	closed, err := e.GitHub.PRs(ctx, "closed", recentPRs)
-	if err != nil {
-		return err
+	var open, closed []PR
+	if e.Config.UsesPullRequests() {
+		var err error
+		if open, err = e.GitHub.OpenPRs(ctx); err != nil {
+			return err
+		}
+		if closed, err = e.GitHub.PRs(ctx, "closed", recentPRs); err != nil {
+			return err
+		}
 	}
 	var errs []error
 	for _, phase := range []func() []error{
@@ -205,7 +207,7 @@ func (e *Engine) syncBranch(ctx context.Context, closed []PR) (errs []error) {
 		return []error{err}
 	}
 	owner := e.mergedAs(closed, head)
-	if owner == 0 && by == "" {
+	if owner == 0 && by == "" && e.Config.UsesPullRequests() {
 		if owner, err = e.olderMerge(ctx, head); err != nil {
 			return []error{err}
 		}

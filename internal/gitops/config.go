@@ -64,7 +64,15 @@ type Config struct {
 	// MamelaSocket is the Control Plane's local API (`mamela api`); StateDB mamelacd's own database.
 	MamelaSocket string `toml:"mamela_socket"`
 	StateDB      string `toml:"state_db"`
+	// PullRequests = false (with sync = "push") never reads pull requests: no plan comment on
+	// them, no approval by comment, and a merged pull request's head is only the push of its
+	// author. The token then needs no Pull requests permission (Contents: read and Commit
+	// statuses: read and write). Default true.
+	PullRequests *bool `toml:"pull_requests"`
 }
+
+// UsesPullRequests says whether pull requests are read (the default).
+func (c Config) UsesPullRequests() bool { return c.PullRequests == nil || *c.PullRequests }
 
 // The values of Config.Sync.
 const (
@@ -90,6 +98,8 @@ func (c Config) Check() error {
 		return fmt.Errorf("sync %q: %q or %q", c.Sync, SyncApproval, SyncPush)
 	case len(c.Authors) == 0 || (len(c.Approvers) == 0 && !c.PushSync()):
 		return fmt.Errorf("authors and approvers are required: whose pull requests are planned, and who approves (approvers may be empty with sync = %q)", SyncPush)
+	case !c.UsesPullRequests() && !c.PushSync():
+		return fmt.Errorf("pull_requests = false needs sync = %q: without pull requests only a push can approve", SyncPush)
 	case c.SelfHeal && !c.PushSync():
 		return fmt.Errorf("self_heal needs sync = %q (the author's push is what approves)", SyncPush)
 	case c.MamelaSocket == "":

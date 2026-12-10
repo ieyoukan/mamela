@@ -24,7 +24,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    - Pull requests: read and write
    - Commit statuses: read and write
 
-   `sync = "push"` で PR を使わない（main に直接 push する）なら、Pull requests は read でよい（mamelacd は PR の一覧を読むが、書くのは PR へのコメントだけ）。その場合、誰かが PR を開くと plan のコメントが書けず、その PR についてのエラーがログに出る（先頭の push の処理は続く）。
+   `sync = "push"` で PR を使わない（main に直接 push する）なら、設定に `pull_requests = false` を書く。mamelacd は PR を一切読まず（PR の一覧、コメント、マージ元の PR の検索をしない）、トークンには Pull requests の権限が要らない（Contents: read と Commit statuses: read and write だけ）。PR を開いても plan のコメントは付かず、コメントでの承認もない。マージされた先頭は、そのコミットの作者が `authors` にいれば push として扱う。`sync = "push"` でないと承認する手段がなくなるので、`pull_requests = false` だけを書いた設定は読み込みで拒否する。
 
    PR のない先頭（`sync = "push"` の直接の push）の評価失敗や停止の理由は、commit status の description に出る。それに加えてコミットへのコメントも付けたいときは Contents: write が要る（任意）。ただし Contents: write は、そのトークンでブランチへ書けることでもある（`mamelacd` が乗っ取られたときの範囲が広がる）ので、勧めない。権限がなければ、`MAM-GIT-0002` を 1 度だけログに出し、コメントは付けない（理由は status とログにある）。
 
@@ -47,6 +47,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    # retry = "5m"                  # apply が失敗したあと、同じ先頭をやり直すまでの間隔（既定 5m、"0" でやり直さない）。評価器が一時的に使えないときの再評価の間隔にも使う
    # retry_max = 3                 # やり直す回数の上限（既定 3、0 から 20）。同じ変更が戻ってくる（stale、または apply して plan がまだ同じ）回数の上限にも使う（retry_max + 1 回で止まる）
    # self_heal = true              # sync = "push" のとき、ずれを戻す plan を作者の名前で承認する
+   # pull_requests = false        # sync = "push" で PR を使わないとき。PR を読まない（トークンに Pull requests の権限が要らない）
    interval = "1m"                 # GitHub を読む間隔
    mamela_socket = "/run/mamela/api.sock"
    state_db = "/var/lib/mamelacd/state.db"
