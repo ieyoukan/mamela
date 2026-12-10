@@ -640,3 +640,23 @@ func TestExistingHeldPart(t *testing.T) {
 		t.Errorf("%+v", p.Member)
 	}
 }
+
+// Right after an upgrade replaced a server's binary and restarted k3s, its node may still report the
+// old release (seen on a real cluster: the next plan, 4 seconds later, planned the same upgrade again
+// and mamelet refused it). With the declared binary in place, nothing is planned: it waits, and the
+// next member is not upgraded until this one runs the release.
+func TestExistingMidRestartWaits(t *testing.T) {
+	w := newWorld()
+	w.upgraded("k3s-1")
+	w.obs["k3s-2"].Binary = BinaryState{SHA256: newSum, Version: newVer} // replaced; its node still says the old release
+	p := build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+	c := changeOf(t, p, "k3s-2")
+	if c.Status != plan.StatusWaiting || len(c.Operations) != 0 || !strings.Contains(c.Note.Message, "the declared release already") {
+		t.Fatalf("k3s-2 coming back: %s %+v %+v", c.Status, c.Operations, c.Note)
+	}
+	for _, n := range []string{"k3s-3", "k3s-4"} {
+		if c := changeOf(t, p, n); c.Status == plan.StatusChange {
+			t.Errorf("%s is upgraded while k3s-2 comes back", n)
+		}
+	}
+}
