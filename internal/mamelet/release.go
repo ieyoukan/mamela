@@ -17,4 +17,9 @@ package mamelet
 // 0.12.0 brought the k3s-existing extension (NodeK3sExisting, ADR 0019), a part of its own (version 1):
 // an older mamelet does not list it, so the Control Plane gives it no such part, and the plan of an
 // existing cluster's member there says to update mamelet (MAM-PLAN-0122).
-const Release = "0.12.0"
+//
+// 0.12.1 reads the etcd of k3s as it is served (the wire is the same): the member list and the local
+// member's /health from k3s's HTTP port of etcd (https://127.0.0.1:2382), and each member's status
+// with one gRPC call on its client port (2379 serves gRPC only). 0.12.0 asked 2379 over HTTP and could
+// never read it, so a server's plan waited (MAM-PLAN-0125) and no server was upgraded; update it.
+const Release = "0.12.1"

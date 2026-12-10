@@ -1,7 +1,6 @@
 package k3sexisting
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -11,9 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,7 +31,6 @@ const (
 	k3sConfig         = "/etc/rancher/k3s/config.yaml"
 	kubeletKubeconfig = "/var/lib/rancher/k3s/agent/kubelet.kubeconfig"
 	etcdTLSDir        = "/var/lib/rancher/k3s/server/tls/etcd"
-	etcdLocal         = "https://127.0.0.1:2379"
 	// recordName is mamelet's record of an upgrade it began, in its state directory.
 	recordName = "k3s-existing-upgrade.json"
 	maxSmall   = 256 << 10
@@ -53,7 +49,7 @@ var (
 		}
 	}
 	existingNow = time.Now
-	etcdProbe   = func(ctx context.Context, s system, peers map[string]string) (*EtcdState, map[string]string) {
+	etcdProbe   = func(ctx context.Context, s system, peers map[string]EtcdPeer) (*EtcdState, map[string]EtcdPeer) {
 		return s.etcdStatus(ctx, peers)
 	}
 )
@@ -252,19 +248,28 @@ func (s system) readSmall(path string) ([]byte, error) {
 // unitState reads the unit that runs k3s: k3s.service (the install script's name for a server, and
 // for an agent installed so), else k3s-agent.service.
 func (s system) unitState() (UnitState, error) {
+	name, text, err := s.unitText()
+	if err != nil || name == "" {
+		return UnitState{}, err
+	}
+	u := ParseUnit(text)
+	u.Name = name
+	return u, nil
+}
+
+// unitText is the name and text of the unit that runs k3s (unitState; "" when there is none).
+func (s system) unitText() (name, text string, err error) {
 	for _, c := range []struct{ name, path string }{{unitK3s, k3sUnit}, {unitK3sAgent, k3sAgentUnit}} {
 		b, err := s.readSmall(c.path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return UnitState{}, err
+			return "", "", err
 		}
-		u := ParseUnit(string(b))
-		u.Name = c.name
-		return u, nil
+		return c.name, string(b), nil
 	}
-	return UnitState{}, nil
+	return "", "", nil
 }
 
 // ParseUnit reads what Mamela needs of a k3s unit: who wrote it (as its text says), the mode its
@@ -275,8 +280,7 @@ func ParseUnit(text string) UnitState {
 	switch {
 	case isMameletUnit(text):
 		u.Origin = originMamelet
-	case strings.Contains(text, "Documentation=https://k3s.io") && strings.Contains(text, "EnvironmentFile=-/etc/systemd/system/") &&
-		strings.Contains(text, ".service.env") && strings.Contains(text, "KillMode=process"):
+	case isInstallUnit(text):
 		u.Origin = originInstall
 	default:
 		u.Origin = originOther
@@ -305,6 +309,23 @@ func ParseUnit(text string) UnitState {
 		u.JoinSHA256 = JoinDigest(server)
 	}
 	return u
+}
+
+// isInstallUnit is whether a unit looks like one the upstream install script wrote: its description
+// and documentation, and an ExecStart of /usr/local/bin/k3s. It is only reported (no decision rests
+// on it), so it is lenient: the script's environment files and limits vary with its version and
+// options.
+func isInstallUnit(text string) bool {
+	has := func(key, value string) bool {
+		for _, line := range strings.Split(text, "\n") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(k) == key && strings.TrimSpace(v) == value {
+				return true
+			}
+		}
+		return false
+	}
+	args := execStart(text)
+	return has("Description", "Lightweight Kubernetes") && has("Documentation", "https://k3s.io") && len(args) > 0 && args[0] == k3sBinary
 }
 
 // execStart is the ExecStart of a unit as words: its continuation lines joined, each word without
@@ -428,11 +449,11 @@ func (s system) kubeNodes(ctx context.Context, kubeconfig, name string) ([]NodeS
 	return nodes, nil
 }
 
-// etcdStatus asks the local etcd member for the members (with the server's own etcd client
-// certificate, as k3s does), and each member whether it is healthy; it returns their names and
-// health, and their client URLs (which are never reported). When the local member does not answer
-// and peers (member name to client URL) are known, it asks each of those for its health instead.
-func (s system) etcdStatus(ctx context.Context, peers map[string]string) (*EtcdState, map[string]string) {
+// etcdStatus reads etcd as this server sees it (etcdReader), with the server's own etcd client
+// certificate and etcd's server CA, as k3s does: the members' names, learners and health, and their
+// client URLs and IDs (which are never reported). When the local member does not answer and peers
+// (an earlier look's) are known, it asks those for their status instead.
+func (s system) etcdStatus(ctx context.Context, peers map[string]EtcdPeer) (*EtcdState, map[string]EtcdPeer) {
 	dir := s.Path(etcdTLSDir)
 	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "server-client.crt"), filepath.Join(dir, "server-client.key"))
 	if err != nil {
@@ -446,75 +467,54 @@ func (s system) etcdStatus(ctx context.Context, peers map[string]string) (*EtcdS
 	if !pool.AppendCertsFromPEM(ca) {
 		return &EtcdState{Error: "the etcd CA is not a PEM certificate"}, nil
 	}
-	client := &http.Client{Timeout: EtcdCallTimeout, Transport: &http.Transport{Proxy: nil,
-		TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12}}}
-	var list struct {
-		Members []struct {
-			Name       string   `json:"name"`
-			ClientURLs []string `json:"clientURLs"`
-			IsLearner  bool     `json:"isLearner"`
-		} `json:"members"`
+	r := newEtcdReader(&tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12})
+	defer r.close()
+	r.gateway, r.gatewayErr = s.etcdGateway()
+	if r.gatewayErr != nil {
+		r.gateway = ""
 	}
-	healthy := func(u string) bool {
-		var h struct {
-			Health string `json:"health"`
-		}
-		return etcdCall(ctx, client, "GET", strings.TrimSuffix(u, "/")+"/health", &h) == nil && h.Health == "true"
-	}
-	e := &EtcdState{}
-	if err := etcdCall(ctx, client, "POST", etcdLocal+"/v3/cluster/member/list", &list); err != nil {
-		if len(peers) == 0 {
-			return &EtcdState{Error: "the member list cannot be read: " + redact(err.Error())}, nil
-		}
-		names := slices.Sorted(maps.Keys(peers))
-		if len(names) > MaxEtcdMembers {
-			names = names[:MaxEtcdMembers]
-		}
-		for _, name := range names {
-			e.Members = append(e.Members, EtcdMember{Name: name, Healthy: healthy(peers[name])})
-		}
-		return e, peers
-	}
-	if len(list.Members) > MaxEtcdMembers {
-		return &EtcdState{Error: fmt.Sprintf("etcd has %d members, more than the %d mamelet asks for their health", len(list.Members), MaxEtcdMembers)}, nil
-	}
-	urls := map[string]string{}
-	for _, m := range list.Members {
-		em := EtcdMember{Name: m.Name, Learner: m.IsLearner}
-		if len(m.ClientURLs) > 0 {
-			if u, err := url.Parse(m.ClientURLs[0]); err == nil && u.Scheme == "https" {
-				em.Healthy = healthy(m.ClientURLs[0])
-				urls[m.Name] = m.ClientURLs[0]
-			}
-		}
-		e.Members = append(e.Members, em)
-	}
-	slices.SortFunc(e.Members, func(a, b EtcdMember) int { return strings.Compare(a.Name, b.Name) })
-	return e, urls
+	return r.read(ctx, peers)
 }
 
-func etcdCall(ctx context.Context, c *http.Client, method, u string, v any) error {
-	var body io.Reader
-	if method == "POST" {
-		body = bytes.NewReader([]byte("{}"))
+// newEtcdReader is an etcdReader with conf: HTTP/1.1 to the gateway, HTTP/2 only (ALPN h2) to the
+// members, no proxy, and EtcdCallTimeout for each call.
+func newEtcdReader(conf *tls.Config) etcdReader {
+	var h2 http.Protocols
+	h2.SetHTTP2(true)
+	return etcdReader{
+		http:    &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: conf.Clone()}},
+		grpc:    &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: conf.Clone(), Protocols: &h2}},
+		timeout: EtcdCallTimeout,
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, body)
+}
+
+func (r etcdReader) close() {
+	for _, c := range []*http.Client{r.http, r.grpc} {
+		c.CloseIdleConnections()
+	}
+}
+
+// etcdGateway is where the local etcd member serves its HTTP API: k3s's https://127.0.0.1:2382,
+// unless k3s's configuration (the unit, config.yaml, config.yaml.d) sets etcd's
+// listen-client-http-urls (etcd-arg) or names another config file, which mamelet does not resolve.
+func (s system) etcdGateway() (string, error) {
+	name, text, err := s.unitText()
 	if err != nil {
-		return err
+		return "", err
 	}
-	resp, err := c.Do(req)
+	if strings.Contains(text, "listen-client-http-urls") {
+		return "", fmt.Errorf("the unit %s sets etcd's listen-client-http-urls: mamelet reads the local etcd member only at k3s's own %s, and does not guess another", name, etcdGatewayURL)
+	}
+	files, err := s.k3sConfigFiles(execStart(text))
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
+	for _, f := range files {
+		if strings.Contains(f.text, "listen-client-http-urls") {
+			return "", fmt.Errorf("%s sets etcd's listen-client-http-urls: mamelet reads the local etcd member only at k3s's own %s, and does not guess another", f.name, etcdGatewayURL)
+		}
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, v)
+	return etcdGatewayURL, nil
 }
 
 // upgradeFile is mamelet's record of an upgrade it began: what it reports, and what it needs to
@@ -525,9 +525,11 @@ type upgradeFile struct {
 	Role string `json:"role"`
 	Unit string `json:"unit"`
 	// Servers are the declared servers (etcd's whole membership); Peers their etcd members' client
-	// URLs as the local member listed them before the upgrade, to ask them when it does not answer.
-	Servers []string          `json:"servers,omitempty"`
-	Peers   map[string]string `json:"peers,omitempty"`
+	// URLs and IDs as the local member listed them before the upgrade, to ask them when it does not
+	// answer. (mamelet 0.12.0 wrote "peers", URLs only, and never with an upgrade under way: it could
+	// not read k3s's etcd.)
+	Servers []string            `json:"servers,omitempty"`
+	Peers   map[string]EtcdPeer `json:"etcd_peers,omitempty"`
 	// Held: the last revision said the node is observe-only or protected (Recover restarts nothing).
 	Held      bool   `json:"held,omitempty"`
 	Operation string `json:"operation"`
@@ -634,9 +636,9 @@ func (s system) selfNode(ctx context.Context, role, node string) (NodeState, err
 type wellness struct {
 	self   string // why this node is not well ("" it is)
 	others string // why the rest of the cluster is not ("" it is; always "" on an agent)
-	// peers are etcd's members' client URLs, as the local member listed them (a server's; kept in the
-	// record, never reported).
-	peers map[string]string
+	// peers are etcd's members' client URLs and IDs, as the local member listed them (a server's; kept
+	// in the record, never reported).
+	peers map[string]EtcdPeer
 }
 
 // problem is why the node or the cluster is not well ("" when both are).
@@ -655,7 +657,7 @@ func (w wellness) problem() string {
 // the declared servers, this node's own healthy (self) and every other's healthy (others). When the
 // local etcd does not answer, it asks the members at peers (the URLs an earlier look found) for their
 // health.
-func (s system) look(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]string) wellness {
+func (s system) look(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]EtcdPeer) wellness {
 	var w wellness
 	var self []string
 	if running, stale := s.unitProcess(ctx, unit); !running {
@@ -695,10 +697,10 @@ func (s system) look(ctx context.Context, role, node, version, unit string, serv
 				switch {
 				case MemberOf(m.Name, node):
 					if !m.Healthy {
-						self = append(self, "its etcd member "+m.Name+" is not healthy")
+						self = append(self, "its etcd member "+m.Name+" is not healthy"+suffix(m.why))
 					}
 				case !m.Healthy:
-					sick = append(sick, m.Name)
+					sick = append(sick, m.Name+suffix(m.why))
 				}
 			}
 			if len(sick) > 0 {
@@ -713,7 +715,7 @@ func (s system) look(ctx context.Context, role, node, version, unit string, serv
 
 // waitWell waits up to timeout for the node and its cluster to be well, and says how they were last
 // seen.
-func (s system) waitWell(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]string, timeout time.Duration) wellness {
+func (s system) waitWell(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]EtcdPeer, timeout time.Duration) wellness {
 	end := existingNow().Add(timeout)
 	for {
 		if err := existingSleep(ctx, pollInterval); err != nil {
@@ -870,27 +872,17 @@ func (s system) roomAt(dir string, need int64, what string) string {
 // The unit's environment files (which may hold the token) are not read: a K3S_DATA_DIR or
 // K3S_ETCD_SNAPSHOT_DIR there is not seen.
 func (s system) k3sDirs(unit string) (snapshots string, err error) {
-	type source struct{ name, text string }
-	var sources []source
-	if b, err := s.readSmall(k3sConfig); err == nil {
-		sources = append(sources, source{k3sConfig, string(b)})
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%s cannot be read: %w", k3sConfig, err)
+	unitPath := k3sUnit
+	if unit == unitK3sAgent {
+		unitPath = k3sAgentUnit
 	}
-	entries, err := os.ReadDir(s.Path(k3sConfigDir))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%s cannot be read: %w", k3sConfigDir, err)
+	var args []string
+	if b, err := s.readSmall(unitPath); err == nil {
+		args = execStart(string(b))
 	}
-	for _, e := range entries { // sorted by name
-		if e.IsDir() || !(strings.HasSuffix(e.Name(), ".yaml") || strings.HasSuffix(e.Name(), ".yml")) {
-			continue
-		}
-		name := k3sConfigDir + "/" + e.Name()
-		b, err := s.readSmall(name)
-		if err != nil {
-			return "", fmt.Errorf("%s cannot be read: %w", name, err)
-		}
-		sources = append(sources, source{name, string(b)})
+	sources, err := s.k3sConfigFiles(args)
+	if err != nil {
+		return "", err
 	}
 	values := map[string]string{}
 	for _, src := range sources {
@@ -903,28 +895,13 @@ func (s system) k3sDirs(unit string) (snapshots string, err error) {
 			}
 		}
 	}
-	unitPath := k3sUnit
-	if unit == unitK3sAgent {
-		unitPath = k3sAgentUnit
-	}
-	if b, err := s.readSmall(unitPath); err == nil {
-		args := execStart(string(b))
-		for i := 0; i < len(args); i++ {
-			a := args[i]
-			for _, f := range []struct{ key, flag, short string }{{"data-dir", "--data-dir", "-d"}, {"etcd-snapshot-dir", "--etcd-snapshot-dir", ""}} {
-				v, found := "", false
-				switch {
-				case (a == f.flag || (f.short != "" && a == f.short)) && i+1 < len(args):
-					v, found = args[i+1], true
-				case strings.HasPrefix(a, f.flag+"="):
-					v, found = strings.TrimPrefix(a, f.flag+"="), true
+	for i := 0; i < len(args); i++ {
+		for _, f := range []struct{ key, flag, short string }{{"data-dir", "--data-dir", "-d"}, {"etcd-snapshot-dir", "--etcd-snapshot-dir", ""}} {
+			if v, found := flagValue(args, i, f.flag, f.short); found {
+				if !strings.HasPrefix(v, "/") {
+					return "", fmt.Errorf("%s of the unit %s is not an absolute path mamelet can read (%q)", f.flag, unit, v)
 				}
-				if found {
-					if !strings.HasPrefix(v, "/") {
-						return "", fmt.Errorf("%s of the unit %s is not an absolute path mamelet can read (%q)", f.flag, unit, v)
-					}
-					values[f.key] = filepath.Clean(v)
-				}
+				values[f.key] = filepath.Clean(v)
 			}
 		}
 	}
@@ -935,6 +912,55 @@ func (s system) k3sDirs(unit string) (snapshots string, err error) {
 		return d, nil
 	}
 	return snapshotsDir, nil
+}
+
+// flagValue is the value of the flag (--flag v, --flag=v, or the short -x v) at args[i], and whether
+// args[i] is that flag.
+func flagValue(args []string, i int, flag, short string) (string, bool) {
+	a := args[i]
+	switch {
+	case (a == flag || (short != "" && a == short)) && i+1 < len(args):
+		return args[i+1], true
+	case strings.HasPrefix(a, flag+"="):
+		return strings.TrimPrefix(a, flag+"="), true
+	}
+	return "", false
+}
+
+// configSource is one of k3s's config files: its path and text.
+type configSource struct{ name, text string }
+
+// k3sConfigFiles are k3s's config files as k3s reads them: config.yaml, then config.yaml.d/*.yaml
+// and *.yml in the order of their names (a later one wins). A unit (its ExecStart's args) that names
+// another config file (--config, -c) is refused: mamelet reads only the default one.
+func (s system) k3sConfigFiles(args []string) ([]configSource, error) {
+	for i := range args {
+		if v, found := flagValue(args, i, "--config", "-c"); found && filepath.Clean(v) != k3sConfig {
+			return nil, fmt.Errorf("the unit of k3s names the config file %s: mamelet reads only %s", v, k3sConfig)
+		}
+	}
+	var sources []configSource
+	if b, err := s.readSmall(k3sConfig); err == nil {
+		sources = append(sources, configSource{k3sConfig, string(b)})
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s cannot be read: %w", k3sConfig, err)
+	}
+	entries, err := os.ReadDir(s.Path(k3sConfigDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s cannot be read: %w", k3sConfigDir, err)
+	}
+	for _, e := range entries { // sorted by name
+		if e.IsDir() || !(strings.HasSuffix(e.Name(), ".yaml") || strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		name := k3sConfigDir + "/" + e.Name()
+		b, err := s.readSmall(name)
+		if err != nil {
+			return nil, fmt.Errorf("%s cannot be read: %w", name, err)
+		}
+		sources = append(sources, configSource{name, string(b)})
+	}
+	return sources, nil
 }
 
 // configKey is the top-level scalar key of a k3s config file, and whether the file has the key.
