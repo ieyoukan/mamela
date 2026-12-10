@@ -1,6 +1,6 @@
 # 理由コード
 
-Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）。
+Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）。
 
 使わなくなったコードも、行を消さずに「廃止」と書いて残す。別の意味で使い直さないためである。
 
@@ -102,6 +102,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-GRAPH-0207〜0214 | 予約（linux 拡張の警告。NodeAptRepo が使う） |
 | MAM-GRAPH-0215 | `NodeArtifact` の `restart` に、その node で宣言していないサービスがある。動いていれば再起動されるが、名前の誤りかもしれない。`m.unit(name)` で名指したサービスを、`m.service`（`Mamela.running`）で宣言するか、名前を確かめる |
 | MAM-GRAPH-0216〜0219 | 予約（linux 拡張の警告。NodeArtifact） |
+| MAM-GRAPH-0220 | 既存の k3s クラスタ（`NodeK3sExisting`、ADR 0019）の server が 1 台か 2 台。版上げは server を 1 台ずつ再起動するので、1 台ならその間 API が止まり、2 台なら etcd が quorum を失う（2 台中 2 台が要る）。HA なら server を 3 台（か 5 台）宣言する。実際にもっとあるなら全部宣言する（server の版上げは、etcd のメンバーを宣言した server と照合する） |
 
 ## MAM-POL — ポリシーの判定
 
@@ -123,6 +124,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-POL-0213 | ApprovalRequired | k3s の自動適用ディレクトリへのマニフェストの書き込み。k3s は cluster-admin の権限で適用し、変わるたびにまた適用する。plan に全文が出る |
 | MAM-POL-0214 | ApprovalRequired | Kubernetes のノードを、クラスタから消す（Ready なら先に drain する）。宣言に無いノードだけ。削除なので、承認は Control Plane のホストだけが行う（`mamela approve`） |
 | MAM-POL-0215 | ApprovalRequired | mamelet 自身を、宣言した sha256 の binary（Control Plane が配る）に置き換えて再起動する。前の binary は残し、新しいものが報告しなければ戻る。ノードは 1 台ずつ |
+| MAM-POL-0216 | ApprovalRequired | 既存の k3s クラスタ（ADR 0019）のメンバーの版上げ（`k3s.upgrade-existing`）。`/usr/local/bin/k3s` を sha256 で固定した版に置き換え（置き換えたものは `/usr/local/bin/k3s.mamela-previous` に残す）、k3s の unit を再起動する。Pod は動き続ける（`KillMode=process` で containerd とコンテナは止まらない）が、ノードはしばらく Ready でなく、server では API server と etcd のメンバーが再起動する。server は先に etcd のスナップショットを取る。token、config.yaml、unit は書かない。時間内に Ready にならなければ、mamelet が前のバイナリに戻し、クラスタの版上げは止まる（MAM-PLAN-0207）。削除を含まないので、push 同期でも承認されうる |
 | MAM-POL-0220 | ApprovalRequired | `linux.write-file`（`NodeFile`）。root としてファイルを、plan のとおりの内容・mode・owner で書き、挙げたサービスを（動いていれば）再起動する。plan に全文が出る。`check` があれば、同じ検査の同じノードのファイルを書いたあとに mamelet の固定の検査（`nginx -t`）を一度走らせ、失敗すればそれらを元に戻し、何も reload も再起動もしない。`reload` のサービスは、active なときだけ reload する（plan の `check:` と `reload:` の行） |
 | MAM-POL-0221 | ApprovalRequired | `linux.create-user`（`NodeUser`）。ユーザーを作る（`useradd`。plan のとおりの shell・home・uid と、ユーザーの名前のグループ）。宣言したグループに入れ、SSH の公開鍵を書く。そのユーザーは、その鍵でログインでき、グループが許すことができる |
 | MAM-POL-0222 | ApprovalRequired | `linux.change-user`（`NodeUser`）。あるユーザーを、宣言したグループに入れ（`usermod --append`。外さない）、宣言した shell にし、`authorized_keys` を宣言した鍵だけにする。plan が、足す鍵と外す鍵を fingerprint で示す |
@@ -172,6 +174,10 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0120 | mamelet の更新は 1 台ずつ、名前の順。前のノードが宣言した版で動くまで待つ。前のノードの更新が失敗したなら、それが先に直す |
 | MAM-PLAN-0122 | ノードの mamelet が、その拡張（`linux` など、汎用の通信の形の拡張）を受け取らない（Blocked）。報告の `extensions` に拡張がない、または古い版だけ（mamelet が拡張より古い。`linux` は 0.10.0 から）か、revision の拡張の部分を断った（報告の `extRefused`。理由が出る）。Control Plane は、受け取らないノードの revision に拡張の部分を入れない（古い mamelet が revision 全体を断らないように）ので、承認しても何も起きない。先に mamelet を更新する（[mamelet の更新](mamelet-update.md)。Control Plane が先、mamelet があと）。部分を断った理由が、読めないこと（知らない拡張・メンバー）でなく、読んだうえでの値や数なら、hint は更新でなく、理由が言うものを直すことを言う（どちらでもなければ Control Plane と mamelet の版の違い）。いまの mamelet は受け取るが、宣言の `NodeMamelet` が拡張より古いラベルの版（`0.9.3` など）を置く（戻す）ときも、これ。0.10.0 以降を宣言するか、拡張の資源をそのノードから外す |
 | MAM-PLAN-0123 | ノードの mamelet が拡張（`linux` など）を受け取らないが、同じ plan がそのノードの mamelet を更新する（`NodeMamelet` が change か、前のノードの更新を待つ MAM-PLAN-0120）ので、拡張の資源はその更新を待つ（Waiting。[mamelet の更新](mamelet-update.md)の手順どおりに、更新と拡張の資源を一度に宣言したとき）。更新を apply すると、次の plan で拡張の資源が計画される。宣言した版のラベルが拡張の版より古い更新（`0.9.3` など）や、保護されたノードの更新（拒否される）は、拡張を持ってこないので MAM-PLAN-0122 の Blocked のまま |
+| MAM-PLAN-0124 | 既存の k3s クラスタ（ADR 0019）のメンバーの版上げの順番待ち（Waiting）。server が先に、名前の順に 1 台ずつ、そのあと agent が名前の順に 1 台ずつ。前のメンバーが宣言した版で動くまで待つ。メンバーのどれかを mamelet がまだ報告していない（新しく）ときも、クラスタのどのメンバーも上げない。マシンの再起動（プロバイダーの変更）も、クラスタの中で 1 台ずつ（agent が先、server が最後） |
+| MAM-PLAN-0125 | 既存の k3s クラスタの版上げ（またはメンバーのマシンの再起動）は、クラスタが健全なあいだだけ進む（Waiting）。全メンバーの Kubernetes ノードが、どの server から見ても Ready であること。server を上げるときは、どの server から見ても etcd のメンバーが宣言した server の数ちょうどで、learner がなく、全員 healthy であること。server がノードや etcd を報告していない、またはメンバーの版上げが途中（mamelet が終えていない）のときも待つ |
+| MAM-PLAN-0126 | mamelet からの、既存の k3s のメンバーの報告を待つ |
+| MAM-PLAN-0127 | 情報。既存の k3s のメンバーで動いているもの: unit（`k3s.service` など。install スクリプトのものか、mamelet のものか、手で書いたものか。判定はしない）とそのモード、バイナリの版と sha256、動いているか、join URL、cluster-init、Kubernetes ノードの Ready と版、server では etcd の healthy なメンバーの数、残した前のバイナリ。token とアドレスは出さない。状態も操作も変えない |
 | MAM-PLAN-0140 | mamelet からのファイル（`NodeFile`）の報告を待つ。宣言を変えた直後に、所有者・グループがあるかの報告を待つときもこれ |
 | MAM-PLAN-0141 | `NodeFile` の owner または group が、そのノードにない（Blocked）。それを作るパッケージを宣言するか、`NodeUser` で宣言するか、ある owner（root など）にする。同じ宣言の `NodeUser` が作るユーザー（とその名前のグループ）や、同じノードにまだ入っていない `NodePackage` があるときは、MAM-PLAN-0143 の待ちになる |
 | MAM-PLAN-0142 | サービスの起動が、そのサービスを `restart` に挙げた `NodeFile` が書かれるのを待つ（設定を置いてから起動する） |
@@ -203,6 +209,11 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0201 | 観測が古いので判断しない（Blocked） |
 | MAM-PLAN-0202 | mamelet がパッケージを観測・シミュレーションできない（Blocked。例: apt source にない） |
 | MAM-PLAN-0204 | mamelet が k3s を観測できない（Blocked。例: unit が手で変えられた） |
+| MAM-PLAN-0205 | mamelet が既存の k3s のメンバーを観測できない、または報告を読めない（Blocked）。mamelet の示す理由をノードで直す。報告の形が読めないなら mamelet を更新する |
+| MAM-PLAN-0206 | 既存の k3s のメンバーが、宣言と違う（Blocked）。`/usr/local/bin/k3s` がない、`k3s.service`・`k3s-agent.service` がない、unit のモード（server・agent）が宣言の役割と違う、unit の `--server` か config.yaml の `server` が宣言の join URL と違う、agent がどちらにも join URL を書いていない（環境ファイルは token を含みうるので読まない）、server の見る Kubernetes ノードにマシンと同じ名前のものがない、宣言の sha256 のバイナリなのに古いプロセスが動いている（再起動せずに置き換えられた）、etcd のメンバーの数が宣言した server の数と違う（全員 healthy なのに）。メンバーのどれかがこうなら、クラスタのどのメンバーも上げない。Mamela はメンバーの役割・設定を変えないので、宣言かノードを直す |
+| MAM-PLAN-0207 | 既存の k3s クラスタのメンバーの版上げが失敗し、前のバイナリに戻した（Blocked）。同じ版への版上げは、クラスタのどのメンバーでも止まる。理由をノードで調べ（`journalctl -u k3s`）、mamelet の状態ディレクトリ（既定 `/var/lib/mamelet`）の `k3s-existing-upgrade.json` を消すとやり直せる。別の版を宣言してもよい |
+| MAM-PLAN-0208 | 既存の k3s のメンバーの版上げが、版を戻す、または minor を 2 つ以上進める（Blocked）。Kubernetes は minor を飛ばす版上げも、戻すことも支えない。1 つ上の minor の最新版を先に宣言し、クラスタ全体を上げてから次へ。戻すなら、その版のときの etcd スナップショットから k3s の手順で復旧する |
+| MAM-PLAN-0209 | 既存の k3s クラスタのほかのメンバーが observe-only（か保護）なので、このメンバーを上げない（Blocked）。クラスタは全体で上げるので、observe_only からはメンバー全部を一緒に外す |
 | MAM-PLAN-0210 | mamelet は、その path にファイルを書かない（Blocked）。path がシンボリックリンク・ディレクトリ・デバイス、または上のディレクトリがリンクかディレクトリでない。Mamela はリンクをたどらない。本当の path を宣言するか、手で置き換える。または、`/usr/local/sbin`・`/usr/local/bin` のファイルで、ノードの `/usr/sbin`・`/usr/bin`・`/sbin`・`/bin` に同じ名前のプログラムがある（root のシェルと systemd のサービスでは、その代わりに動く）。別の名前にするか、`/opt/<app>` に置く |
 | MAM-PLAN-0211 | mamelet がファイルを観測できない、またはその報告を Control Plane が読めない（Blocked。mamelet が path を断ったときもこれ）。mamelet の linux の報告が 512 KiB を超えるときは、詳しいことを除いて、それぞれに理由だけを書くので、これになる |
 | MAM-PLAN-0212 | mamelet は、そのユーザーの SSH の鍵を書かない（Blocked）。`~/.ssh` か `authorized_keys` か home がシンボリックリンク、home がない、または home がそのユーザーのものでない・`~/.ssh` がそのユーザーか root のものでない（ほかのユーザーの home。mamelet はそこに書かず、chown もしない。手で home を分けるか、そのユーザーのものにする）。Mamela はリンクをたどらない。手でディレクトリに置き換える（home を作る）か、`authorizedKeys` を省く |

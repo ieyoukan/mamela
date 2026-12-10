@@ -50,7 +50,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ## kind
 
-組み込みの kind は、核の `NodePackage`、`NodeService`、`NodeMamelet` と、ノード拡張（[ノード拡張](design/node-extensions.md)）の `NodeK3s`、`NodeK3sManifest`（k3s）、`NodeUser`、`NodeAptRepo`、`NodeArtifact`、`NodeFile`、`NodeAptUpgrades`（linux、ADR 0016）で、どれもマシンの上のものである。
+組み込みの kind は、核の `NodePackage`、`NodeService`、`NodeMamelet` と、ノード拡張（[ノード拡張](design/node-extensions.md)）の `NodeK3s`、`NodeK3sManifest`（k3s）、`NodeK3sExisting`（k3s-existing、ADR 0019）、`NodeUser`、`NodeAptRepo`、`NodeArtifact`、`NodeFile`、`NodeAptUpgrades`（linux、ADR 0016）で、どれもマシンの上のものである。
 
 **マシンは、プロバイダーの kind である**（ADR 0004、0006）。プロバイダーがマニフェストで `node: true` とした kind（Proxmox の VM、EC2 のインスタンスなど）のリソースが、mamelet の載るマシンになる。組み込みの `VirtualMachine` はなくなった。書くと MAM-GRAPH-0005 で拒否し、プロバイダーの Pome で宣言するよう示す。
 
@@ -167,6 +167,25 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 - **書き込み:** mamelet が、承認のあと一度だけ、そのとおりの内容を書く（0600、root。置き換えは原子的）。観測は、ファイルの sha256 だけである。
 - **消さない:** 宣言から消しても、ファイルは残る（k3s が適用したものも残る）。消すのはサーバー上で手で行う。削除は ADR 0013 の範囲で、このリソースにはまだない。
 - **大きなものは HelmChart で:** 内容が 64 KiB を超えるものは、`HelmChart`（k3s 組み込みの Helm コントローラー）のマニフェストでチャートを指す。
+
+### NodeK3sExisting
+
+Mamela が入れていない既存の k3s クラスタ（upstream の install スクリプトで入れた、embedded etcd の HA など）の、1 台のメンバー（ADR 0019）。Mamela は観測し、宣言した版へ 1 台ずつ上げることだけをする。token、`/etc/rancher/k3s/config.yaml`、systemd の unit を書かない。入れ直さない。起動引数を足さない。ノードを cordon・drain・削除しない。宣言は K3s の Pome 0.2.1 の `K3s.existing(nodes, K3s.Existing(name:, join:, servers:, agents:), K3s.release_pinned(version))`（`K3s.release(version, sha256)` でもよい）で、クラスタを 1 度に書く。信用しない運用者は、各メンバーで `with ext = nodes.Extend(node, ["NodeK3sExisting"]) { K3s.existing_on(ext, cluster, release) }`。
+
+| フィールド | 型 | 規則 |
+|---|---|---|
+| `name` | string | `<node>/k3s` |
+| `spec.node` | string | 同じ Graph のマシン。Kubernetes のノード名はマシンの名前と同じとみなす |
+| `spec.cluster` | string | クラスタの名前（`[a-z0-9-]`、63 字まで）。同じ名前のメンバーが 1 つのクラスタ |
+| `spec.role` | string | `server`（etcd のメンバー）か `agent`。unit のモードと違えば MAM-PLAN-0206 |
+| `spec.join` | string | メンバーが参加する URL（VIP）。`https://<host>:<port>`（小文字、パスなし）。unit の `--server` か config.yaml の `server` と照合するだけで、書かない |
+| `spec.version` | string | k3s のリリース（`v1.33.6+k3s1`） |
+| `spec.sha256` | string | そのリリースの linux/amd64 のバイナリの sha256。書かなければ `mamela.sum`（`NodeK3s` と同じ URL） |
+
+- **クラスタの規則（MAM-GRAPH-0110、0106）:** 同じクラスタのメンバーは、join・version・sha256 が同じ。server が 1 台以上。`NodeK3s` と同じノードには宣言できない。server が 1〜2 台なら警告（MAM-GRAPH-0220）。
+- **観測:** mamelet（0.12.0 から、拡張 `k3s-existing`）が読み取りだけで報告する: バイナリの sha256 と `k3s --version`、unit（`k3s.service`、なければ `k3s-agent.service`）の名前・モード・`--server`・`--cluster-init`・書いたもの（install スクリプト・mamelet・その他。判定はしない）、config.yaml の `server` と `cluster-init` だけ、動いているか（バイナリより古いプロセスか）、server では Kubernetes ノードの一覧と etcd のメンバー（名前・healthy・learner。アドレスは出さない）、agent では自分のノード。token ファイル、環境ファイルは開かない。plan は、これを注記（MAM-PLAN-0127）に示す。
+- **版上げ:** `k3s.upgrade-existing`（MAM-POL-0216）。条件と順番は ADR 0019 と MAM-PLAN-0124〜0126、0205〜0209。
+- **消さない:** 宣言から外しても、何も変えない（観測をやめるだけ）。
 
 ### NodeMamelet
 
