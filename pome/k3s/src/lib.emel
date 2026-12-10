@@ -16,7 +16,13 @@
 ## Pome.lock (ADR 0018). For a Pome the operator does not trust, `main` opens the extension itself and
 ## gives it that (`with ext = nodes.Extend(node, ["NodeK3s"]) { K3s.machine_on(ext, ...) }`).
 ##
-## and a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
+## A cluster Mamela did not install (the upstream install script did: an HA cluster with embedded
+## etcd, say) is declared as a whole with `existing` (ADR 0019): Mamela observes its members and
+## upgrades them one at a time, and never writes their token, config.yaml or unit:
+##
+##     K3s.existing(nodes, home, K3s.release_pinned("v1.33.6+k3s1"))
+##
+## And a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
 ## it is given, and `Manifests` has the server apply manifests with cluster-admin rights, which within
 ## the cluster is as much as root on a node.
 
@@ -166,4 +172,88 @@ pub fn machine_on[A](
   with role = Role(ext) {
     body(role)
   }
+}
+
+## The kind of a member of an existing cluster, which `existing` opens on each of its nodes.
+pub const EXISTING_KINDS = ["NodeK3sExisting"]
+
+## A k3s cluster that Mamela did not install (the upstream install script did): its name, the URL its
+## members join at (the registration address, a VIP: as the agents' `--server` and config.yaml's
+## `server` say it), its servers (with embedded etcd, its etcd members) and its agents. Declare every
+## member: an upgrade checks etcd's membership against the servers declared here. The Kubernetes
+## node of each is named as its machine.
+pub type Existing(name: String, join: String, servers: List[Node], agents: List[Node])
+
+## A k3s release: its version and the sha256 of its binary (`""`: `mamela.sum`'s, as `release_pinned`).
+pub opaque type Release(version: String, sha256: String)
+
+## The release `version` whose linux/amd64 binary has `sha256`.
+pub fn release(version: String, sha256: String) -> Release {
+  Release(version:, sha256:)
+}
+
+## The release `version`, its binary's sha256 the one the declaration's `mamela.sum` has (run
+## `mamela pin <pome-dir>`, as for `server_pinned`).
+pub fn release_pinned(version: String) -> Release {
+  Release(version:, sha256: "")
+}
+
+## Declares the existing cluster `cluster` at `release` (`NodeK3sExisting` on each member), with the
+## root capability `nodes`: this Pome opens its kind on the cluster's nodes and no other. Mamela then
+## reports what each member runs (the binary and its release, the unit and whether it is the install
+## script's, Ready, etcd's members) and, while a member runs another release, plans its upgrade:
+## replace `/usr/local/bin/k3s` with the pinned release (keeping the previous one) and restart its
+## unit; the servers one at a time first (each takes an etcd snapshot before), then the agents; only
+## while every member is Ready and etcd has every server healthy as a member; one minor release at
+## a time. Each upgrade waits for an approval. A member that is not Ready on the new release in time
+## gets the previous binary back, and the cluster's upgrade stops there. Mamela never writes the
+## token, config.yaml or the unit, never cordons or drains, never removes a node; removing the
+## cluster from the declaration leaves everything as it is.
+pub fn existing(nodes: use Mamela.AnyNode, cluster: Existing, release: Release) {
+  existing_members(nodes, cluster, release, List.append(cluster.servers, cluster.agents))
+}
+
+fn existing_members(
+  nodes: use Mamela.AnyNode,
+  cluster: Existing,
+  release: Release,
+  members: List[Node],
+) {
+  members match {
+    [] -> ()
+    [n, ..rest] -> {
+      with ext = nodes.Extend(n, EXISTING_KINDS) {
+        existing_on(ext, cluster, release)
+      }
+      existing_members(nodes, cluster, release, rest)
+    }
+  }
+}
+
+## Declares the member of `cluster` that `ext` is on, an extension `main` opened itself for one of its
+## nodes (`nodes.Extend(node, ["NodeK3sExisting"])`): the form for an operator who does not trust this
+## Pome with `nodes`. Call it for every member. A node that is not one of the cluster's is a defect.
+pub fn existing_on(ext: use Mamela.Extension, cluster: Existing, release: Release) {
+  node = ext.node()
+  role = if cluster.servers.any(|s: Node| s.name == node.name) {
+    "server"
+  } else if cluster.agents.any(|a: Node| a.name == node.name) {
+    "agent"
+  } else {
+    panic(
+      "node #{node.name} is neither a server nor an agent of the existing cluster #{cluster.name}",
+    )
+  }
+  base = [
+    ("cluster", Text(cluster.name)),
+    ("role", Text(role)),
+    ("join", Text(cluster.join)),
+    ("version", Text(release.version)),
+  ]
+  spec = if release.sha256 == "" {
+    base
+  } else {
+    List.append(base, [("sha256", Text(release.sha256))])
+  }
+  ext.on_node("NodeK3sExisting", "#{node.name}/k3s", spec)
 }

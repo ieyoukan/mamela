@@ -13,4 +13,8 @@ package mamelet
 // 0.11.0 added members to the linux part (NodeAptUpgrades, NodeFile's check and reload) within its
 // Version 1: a 0.10.0 mamelet refuses a part that has them (MAM-PLAN-0122, "update it") and writes
 // nothing, and takes a part without them as before.
-const Release = "0.11.0"
+//
+// 0.12.0 brought the k3s-existing extension (NodeK3sExisting, ADR 0019), a part of its own (version 1):
+// an older mamelet does not list it, so the Control Plane gives it no such part, and the plan of an
+// existing cluster's member there says to update mamelet (MAM-PLAN-0122).
+const Release = "0.12.0"

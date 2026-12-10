@@ -310,13 +310,37 @@ func (s system) InstallK3s(ctx context.Context, k noderev.K3s) error {
 }
 
 func (s system) downloadK3s(ctx context.Context, version, wantSHA256 string) error {
+	tmp, err := s.fetchK3s(ctx, version, wantSHA256)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	return os.Rename(tmp, s.Path(k3sBinary))
+}
+
+// FetchBinary downloads the release's binary for this architecture into a new file next to
+// /usr/local/bin/k3s (mode 0755) and returns its path, only if its sha256 is wantSHA256 (otherwise
+// nothing is left): the existing-cluster extension replaces the binary with it.
+func FetchBinary(ctx context.Context, sys *mamelet.System, version, wantSHA256 string) (string, error) {
+	return system{sys}.fetchK3s(ctx, version, wantSHA256)
+}
+
+// IsMameletUnit reports whether a unit is one mamelet writes for NodeK3s, for some role.
+func IsMameletUnit(unit string) bool { return isMameletUnit(unit) }
+
+// NodesFormat is the kubectl output format of ParseK3sNodes.
+const NodesFormat = k3sNodesFormat
+
+// fetchK3s downloads the release's binary for this architecture into a new file next to the binary
+// (mode 0755), and returns its path: only if its sha256 is wantSHA256 (otherwise nothing is left).
+func (s system) fetchK3s(ctx context.Context, version, wantSHA256 string) (string, error) {
 	base := s.K3sReleases
 	if base == "" {
 		base = noderev.K3sReleases
 	}
 	u, err := K3sURL(base, version)
 	if err != nil {
-		return err
+		return "", err
 	}
 	client := s.HTTP
 	if client == nil {
@@ -324,25 +348,30 @@ func (s system) downloadK3s(ctx context.Context, version, wantSHA256 string) err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", u, err)
+		return "", fmt.Errorf("download %s: %w", u, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: status %d", u, resp.StatusCode)
+		return "", fmt.Errorf("download %s: status %d", u, resp.StatusCode)
 	}
 	dir := filepath.Dir(s.Path(k3sBinary))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return "", err
 	}
 	tmp, err := os.CreateTemp(dir, ".k3s-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name())
+	keep := false
+	defer func() {
+		if !keep {
+			os.Remove(tmp.Name())
+		}
+	}()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, maxK3sBinary+1))
 	if err == nil && n > maxK3sBinary {
@@ -355,15 +384,16 @@ func (s system) downloadK3s(ctx context.Context, version, wantSHA256 string) err
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("download %s: %w", u, err)
+		return "", fmt.Errorf("download %s: %w", u, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA256 {
-		return fmt.Errorf("the downloaded k3s %s has sha256 %s, not the approved %s; nothing was installed", version, got, wantSHA256)
+		return "", fmt.Errorf("the downloaded k3s %s has sha256 %s, not the approved %s; nothing was installed", version, got, wantSHA256)
 	}
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(tmp.Name(), s.Path(k3sBinary))
+	keep = true
+	return tmp.Name(), nil
 }
 
 // Manifest observes a manifest file: the sha256 of its content ("" when it is not there).
