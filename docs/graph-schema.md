@@ -183,9 +183,10 @@ Mamela が入れていない既存の k3s クラスタ（upstream の install �
 | `spec.sha256` | string | そのリリースの linux/amd64 のバイナリの sha256。書かなければ `mamela.sum`（`NodeK3s` と同じ URL） |
 
 - **クラスタの規則（MAM-GRAPH-0110、0106）:** 同じクラスタのメンバーは、join・version・sha256 が同じ。server が 1 台以上。`NodeK3s` と同じノードには宣言できない。server が 1〜2 台なら警告（MAM-GRAPH-0220）。
-- **観測:** mamelet（0.12.0 から、拡張 `k3s-existing`）が読み取りだけで報告する: バイナリの sha256 と `k3s --version`、unit（`k3s.service`、なければ `k3s-agent.service`）の名前・モード・`--server`・`--cluster-init`・書いたもの（install スクリプト・mamelet・その他。判定はしない）、config.yaml の `server` と `cluster-init` だけ、動いているか（バイナリより古いプロセスか）、server では Kubernetes ノードの一覧と etcd のメンバー（名前・healthy・learner。アドレスとホスト名は出さない。メンバー名は `<ノード名>-<16 進 8 桁>` として宣言の server と照合する）、agent では自分のノード。token ファイル、環境ファイルは開かない。plan は、これを注記（MAM-PLAN-0127）に示す。
+- **観測:** mamelet（0.12.0 から、拡張 `k3s-existing`）が読み取りだけで報告する: バイナリの sha256 と `k3s --version`、unit（`k3s.service`、なければ `k3s-agent.service`）の名前・モード・`--server` の sha256（URL そのものは出さない）・`--cluster-init`・書いたもの（install スクリプト・mamelet・その他。判定はしない）、config.yaml の `server` の sha256 と `cluster-init` だけ、動いているか（バイナリより古いプロセスか）、server では Kubernetes ノードの一覧と etcd のメンバー（名前・healthy・learner。アドレスとホスト名は出さない。メンバー名は `<ノード名>-<16 進 8 桁>` として宣言の server と照合する）、agent では自分のノード。token ファイル、環境ファイルは開かない。plan は、これを注記（MAM-PLAN-0127）に示す。
 - **版上げ:** `k3s.upgrade-existing`（MAM-POL-0216）。条件と順番は ADR 0019 と MAM-PLAN-0124〜0126、0205〜0209。
 - **消さない:** 宣言から外しても、何も変えない（観測をやめるだけ）。
+- **k3s に触れる宣言を拒否する（MAM-GRAPH-0110）:** メンバーのノードで、`k3s`・`k3s-agent` の `NodeService`、それを `restart`・`reload` に挙げた `NodeFile`・`NodeArtifact`。
 
 ### NodeMamelet
 
