@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ieyoukan/mamela/internal/names"
@@ -40,17 +42,18 @@ type Member struct {
 
 // ExistingUpgrade is an approved, one-time upgrade of a member: replace the binary whose sha256 is
 // Replaces (the one the plan saw) with the release Version whose binary has SHA256, keep the one it
-// replaces, restart Unit, and wait for the node to be Ready at Version (and, on a server, for etcd
-// to have Members healthy members). A server first takes the etcd snapshot Snapshot. Mamelet checks
-// again, just before, everything the plan's gates checked that it can see from the node, and
-// changes nothing while any of it does not hold.
+// replaces, restart Unit, and wait for the node to be Ready at Version (and, on a server, for etcd's
+// members to be exactly the declared Servers, all healthy). A server first takes the etcd snapshot
+// Snapshot. Mamelet checks again, just before, everything the plan's gates checked that it can see
+// from the node, and changes nothing while any of it does not hold.
 type ExistingUpgrade struct {
 	Version  string `json:"version"`
 	SHA256   string `json:"sha256"`
 	Replaces string `json:"replaces"`
 	Unit     string `json:"unit"`
 	Snapshot string `json:"snapshot,omitempty"`
-	Members  int    `json:"members,omitempty"`
+	// Servers are the cluster's declared servers (node names, sorted): etcd's whole membership.
+	Servers []string `json:"servers,omitempty"`
 	// Grant is the core's one-time permission (its deadline is the Control Plane's bookkeeping).
 	Grant noderev.Once `json:"grant"`
 }
@@ -127,17 +130,70 @@ type EtcdMember struct {
 	Learner bool   `json:"learner,omitzero"`
 }
 
-// Healthy is whether etcd has exactly want members, none a learner, all healthy.
-func (e *EtcdState) Healthy(want int) bool {
-	if e == nil || e.Error != "" || len(e.Members) != want || want == 0 {
+// Healthy is whether etcd's members are exactly the servers (node names), none a learner, all
+// healthy.
+func (e *EtcdState) Healthy(servers []string) bool {
+	if e == nil || e.Error != "" || len(servers) == 0 || e.Membership(servers) != "" {
 		return false
 	}
-	for _, m := range e.Members {
-		if !m.Healthy || m.Learner {
-			return false
+	return e.HealthyCount() == len(e.Members)
+}
+
+// memberSuffixRe is what k3s adds to a node's name to name its etcd member ("server-1-1a2b3c4d").
+var memberSuffixRe = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// MemberOf is whether the etcd member called name is the one of the node: k3s names a member after
+// its node (the part of the name before the first dot) and a suffix of 8 hexadecimal digits.
+func MemberOf(name, node string) bool {
+	short, _, _ := strings.Cut(node, ".")
+	rest, ok := strings.CutPrefix(name, short+"-")
+	return ok && memberSuffixRe.MatchString(rest)
+}
+
+// Membership says how etcd's members are not exactly the servers ("" when they are): every server
+// has exactly one member, every member is a server's, and none is a learner.
+func (e *EtcdState) Membership(servers []string) string {
+	if e == nil || e.Error != "" {
+		return "etcd's members are not known"
+	}
+	var problems []string
+	for _, s := range servers {
+		n := 0
+		for _, m := range e.Members {
+			if MemberOf(m.Name, s) {
+				n++
+			}
+		}
+		switch {
+		case n == 0:
+			problems = append(problems, "no member is the server "+s+"'s")
+		case n > 1:
+			problems = append(problems, fmt.Sprintf("%d members are the server %s's", n, s))
 		}
 	}
-	return true
+	for _, m := range e.Members {
+		if !slices.ContainsFunc(servers, func(s string) bool { return MemberOf(m.Name, s) }) {
+			problems = append(problems, "member "+m.Name+" is no declared server's")
+		}
+		if m.Learner {
+			problems = append(problems, "member "+m.Name+" is a learner")
+		}
+	}
+	return strings.Join(problems, "; ")
+}
+
+// Names are the members' names, as a list for a person.
+func (e *EtcdState) Names() string {
+	var ns []string
+	if e != nil {
+		for _, m := range e.Members {
+			ns = append(ns, m.Name)
+		}
+	}
+	if len(ns) == 0 {
+		return "none"
+	}
+	return strings.Join(ns, ", ")
 }
 
 // HealthyCount is how many members answer healthy.
@@ -291,13 +347,26 @@ func checkExistingPart(raw jsontext.Value) error {
 			return errors.New("k3s-existing: the upgrade replaces a binary with itself")
 		case u.Unit != unitK3s && u.Unit != unitK3sAgent:
 			return fmt.Errorf("k3s-existing: %q is not a unit of k3s", u.Unit)
-		case m.Role == noderev.K3sServer && (!snapshotRe.MatchString(u.Snapshot) || u.Members < 1 || u.Members > 9):
-			return errors.New("k3s-existing: a server's upgrade needs a snapshot name and 1 to 9 etcd members")
-		case m.Role == noderev.K3sAgent && (u.Snapshot != "" || u.Members != 0):
-			return errors.New("k3s-existing: an agent's upgrade has no snapshot and no etcd members")
+		case m.Role == noderev.K3sServer && (!snapshotRe.MatchString(u.Snapshot) || !validServers(u.Servers)):
+			return errors.New("k3s-existing: a server's upgrade needs a snapshot name and 1 to 9 servers (node names, sorted, each once)")
+		case m.Role == noderev.K3sAgent && (u.Snapshot != "" || len(u.Servers) != 0):
+			return errors.New("k3s-existing: an agent's upgrade has no snapshot and no servers")
 		case !noderev.ValidOnce(u.Grant, ActionUpgradeExisting):
 			return errors.New("k3s-existing: the upgrade's grant is not one for an upgrade")
 		}
 	}
 	return nil
+}
+
+// validServers is whether servers are 1 to 9 node names, sorted, each once.
+func validServers(servers []string) bool {
+	if len(servers) < 1 || len(servers) > 9 || !slices.IsSorted(servers) {
+		return false
+	}
+	for i, s := range servers {
+		if !noderev.ValidNode(s) || (i > 0 && servers[i-1] == s) {
+			return false
+		}
+	}
+	return true
 }

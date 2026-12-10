@@ -253,3 +253,14 @@ func sameCluster(rs []graph.Resource, cluster string) []graph.Resource {
 	slices.SortFunc(out, func(a, b graph.Resource) int { return strings.Compare(ExistingOf(a).Node, ExistingOf(b).Node) })
 	return out
 }
+
+// serverNames are the node names of the cluster's declared servers, sorted.
+func serverNames(rs []graph.Resource, cluster string) []string {
+	var out []string
+	for _, r := range sameCluster(rs, cluster) {
+		if s := ExistingOf(r); s.Role == RoleServer {
+			out = append(out, s.Node)
+		}
+	}
+	return out
+}

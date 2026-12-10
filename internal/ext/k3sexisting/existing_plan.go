@@ -3,7 +3,6 @@ package k3sexisting
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ const (
 	codeExistingFacts      = "MAM-PLAN-0127" // information: what the member runs
 	codeExistingUnobserved = "MAM-PLAN-0205" // mamelet cannot observe the member
 	codeExistingMismatch   = "MAM-PLAN-0206" // the node is not what the declaration says
-	codeExistingFailed     = "MAM-PLAN-0207" // an upgrade failed (rolled back): the cluster's upgrade stops
+	codeExistingFailed     = "MAM-PLAN-0207" // an upgrade failed (rolled back, or left for a person): the cluster's upgrade stops
 	codeExistingVersion    = "MAM-PLAN-0208" // a downgrade, or more than one minor release at a time
 	codeExistingHeld       = "MAM-PLAN-0209" // another member is observe-only or protected
 )
@@ -30,13 +29,19 @@ const (
 var existingCodes = []string{codeExistingOrder, codeExistingHealth, codeExistingAwait, codeExistingFacts,
 	codeExistingUnobserved, codeExistingMismatch, codeExistingFailed, codeExistingVersion, codeExistingHeld}
 
-// ReadyTimeout is how long mamelet waits, after it restarts k3s into a new release, for the node to be
-// Ready at it (and a server's etcd healthy with every member) before it puts the previous binary back;
-// RollbackTimeout how long it then waits for the node to come back on that one. Both, with a download
-// and a snapshot, stay within the 10 minutes the Control Plane waits for the result.
+// How long the parts of an upgrade may take on the node. ReadyTimeout is how long mamelet waits,
+// after it restarts k3s into a new release, for the node to be Ready at it (and a server's etcd
+// healthy with every member) before it decides the upgrade failed; RollbackTimeout how long it then
+// waits for the node to come back on the previous binary. UpgradeWait is longer than all the parts
+// together with the checks between them (each a few kubectl and etcd calls of at most 30 seconds),
+// and is how long the apply waits for mamelet's result and the grant lasts: a slow upgrade that goes
+// well ends done, not with an unknown outcome.
 const (
+	DownloadTimeout = 10 * time.Minute
+	SnapshotTimeout = 5 * time.Minute
 	ReadyTimeout    = 5 * time.Minute
 	RollbackTimeout = 3 * time.Minute
+	UpgradeWait     = 35 * time.Minute
 )
 
 // ReadyTimeoutText is ReadyTimeout for a person.
@@ -212,7 +217,7 @@ func facts(c cluster, m member) string {
 		if o.Etcd.Error != "" {
 			fmt.Fprintf(&b, "; etcd cannot be read: %s", o.Etcd.Error)
 		} else {
-			fmt.Fprintf(&b, "; etcd %d of %d members healthy", o.Etcd.HealthyCount(), len(o.Etcd.Members))
+			fmt.Fprintf(&b, "; etcd %d of %d members healthy (%s)", o.Etcd.HealthyCount(), len(o.Etcd.Members), o.Etcd.Names())
 		}
 	}
 	if o.Previous != "" {
@@ -318,7 +323,7 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 	for _, m := range cl.members {
 		if m.seen && m.obs.Record != nil && m.obs.Record.State == RecordFailed && m.obs.Record.SHA256 == want.SHA256 {
 			c.Status, c.Note = plan.StatusBlocked, with(&plan.Note{Code: codeExistingFailed,
-				Message: fmt.Sprintf("the upgrade of %s to %s failed and was rolled back, so the upgrade of cluster %s stops: %s", m.spec.Node, m.obs.Record.Version, want.Cluster, m.obs.Record.Detail),
+				Message: fmt.Sprintf("the upgrade of %s to %s failed, so the upgrade of cluster %s stops: %s", m.spec.Node, m.obs.Record.Version, want.Cluster, m.obs.Record.Detail),
 				Hint: fmt.Sprintf("find out why on %s (journalctl -u %s); then remove mamelet's record of it (%s in mamelet's state directory, /var/lib/mamelet by default) to try this release again, or declare another release",
 					m.spec.Node, unitOr(m.obs.Unit.Name), recordName)})
 			return c
@@ -376,6 +381,17 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 				"the plan of "+m.spec.Node+" says how to resolve it")
 		}
 	}
+	if note := cl.versions(want); note != nil {
+		c.Status, c.Note = plan.StatusBlocked, with(note)
+		return c
+	}
+	// A member's machine and k3s never restart in the same plan: the machine's restart goes first.
+	for _, m := range cl.members {
+		if k.MachineRestarts(m.spec.Node) {
+			return waiting(codeExistingOrder, fmt.Sprintf("waits for machine %s of cluster %s, which this plan restarts, before k3s on %s is upgraded (a member's machine and k3s never restart in the same plan)", m.spec.Node, want.Cluster, want.Node),
+				"apply the plan that restarts the machine, then plan again")
+		}
+	}
 	if note := cl.turn(me); note != nil {
 		c.Status, c.Note = plan.StatusWaiting, with(note)
 		return c
@@ -386,6 +402,7 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 	}
 
 	servers := len(cl.servers())
+	serverList := strings.Join(serverNames(k.Resources(), want.Cluster), ", ")
 	unit := o.Unit.Name
 	c.Diffs = []plan.Diff{
 		diff("version", running, want.Version),
@@ -399,19 +416,58 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 	restarts := fmt.Sprintf("systemctl restart %s on %s: the k3s process restarts (its kubelet", unit, want.Node)
 	if want.Role == RoleServer {
 		c.Diffs = append(c.Diffs,
-			diff("etcd members", "", strconv.Itoa(servers)),
+			diff("etcd members", "", serverList),
 			diff("snapshot", "", fmt.Sprintf("k3s etcd-snapshot save --name %s on %s, just before the binary is replaced", SnapshotName(want.Version), want.Node)))
-		waits += fmt.Sprintf(" and etcd %d of %d members healthy", servers, servers)
+		waits += fmt.Sprintf(" and etcd's members exactly the servers %s, all healthy", serverList)
 		restarts += fmt.Sprintf(", and this server's API server and etcd member: %d of %d etcd members stay up", servers-1, servers)
 	}
 	restarts += "); pods keep running (KillMode=process: containerd and its containers are not stopped), the node is not Ready for a while; nothing is cordoned or drained"
 	c.Diffs = append(c.Diffs,
 		diff("restarts", "", restarts),
-		diff("waits", "", waits+" within "+ReadyTimeoutText+"; otherwise mamelet puts the previous binary back, restarts k3s again, and the cluster's upgrade stops (MAM-PLAN-0207)"),
+		diff("waits", "", waits+" within "+ReadyTimeoutText+"; otherwise the cluster's upgrade stops (MAM-PLAN-0207): when this node is the one not well, mamelet puts the previous binary back and restarts k3s again, only if every other etcd member is healthy just before; when another member is not, it restarts nothing and leaves the new release"),
 		diff("untouched", "", "the token, /etc/rancher/k3s/config.yaml, the unit's file, the cluster's manifests and nodes: Mamela does not write or delete them"))
 	c = k.WithOps(c, policy.Subject{Op: OpUpgradeExisting})
 	c.Note = &plan.Note{Code: codeExistingFacts, Message: about}
 	return c
+}
+
+// versions says why the declared release cannot be the cluster's next (nil: it can), from what every
+// member runs: never older than any member's, at most one minor release above the lowest's, and while
+// the members run different releases, only the highest of them (the upgrade under way is finished
+// before another begins).
+func (c cluster) versions(want *ExistingSpec) *plan.Note {
+	d, _ := ParseRelease(want.Version)
+	var lo, hi Release
+	var loAt, hiAt string
+	for i, m := range c.members {
+		running := c.running(m)
+		r, ok := ParseRelease(running)
+		if !ok {
+			return &plan.Note{Code: codeExistingMismatch, Message: fmt.Sprintf("the release k3s runs on %s of cluster %s is not known (its node reports %q), so no member is upgraded", m.spec.Node, c.name, running),
+				Hint: "an upgrade is planned from the releases that run: check k3s on the node (k3s --version) and that a server lists its node"}
+		}
+		if i == 0 || r.Compare(lo) < 0 {
+			lo, loAt = r, m.spec.Node+" runs "+running
+		}
+		if i == 0 || r.Compare(hi) > 0 {
+			hi, hiAt = r, m.spec.Node+" runs "+running
+		}
+	}
+	switch {
+	case d.Compare(hi) < 0:
+		return &plan.Note{Code: codeExistingVersion,
+			Message: fmt.Sprintf("the declaration says %s for cluster %s, older than a member runs (%s): Mamela does not downgrade a cluster", want.Version, c.name, hiAt),
+			Hint:    "if this is a typo, fix the version (and sha256); to really go back, restore the cluster from an etcd snapshot taken at that release (k3s's own procedure)"}
+	case d.Major != lo.Major || d.Minor > lo.Minor+1:
+		return &plan.Note{Code: codeExistingVersion,
+			Message: fmt.Sprintf("the declaration says %s for cluster %s, and its oldest member is at v%d.%d (%s): an upgrade goes one minor release at a time, for every member (Kubernetes does not support skipping one)", want.Version, c.name, lo.Major, lo.Minor, loAt),
+			Hint:    fmt.Sprintf("declare the latest v%d.%d.x release first, upgrade the whole cluster to it, then the next minor", lo.Major, lo.Minor+1)}
+	case lo.Compare(hi) != 0 && d.Compare(hi) != 0:
+		return &plan.Note{Code: codeExistingVersion,
+			Message: fmt.Sprintf("the members of cluster %s run different releases (%s; %s), and the declaration says %s: the upgrade under way is finished before another begins", c.name, loAt, hiAt, want.Version),
+			Hint:    "declare the release the upgraded members run until every member runs it, then the next one"}
+	}
+	return nil
 }
 
 func unitOr(name string) string {
@@ -469,7 +525,7 @@ func (c cluster) health(me member) (plan.Status, *plan.Note) {
 	if me.spec.Role != RoleServer {
 		return "", nil
 	}
-	want := len(c.servers())
+	names := serverNames(c.k.Resources(), c.name)
 	for _, s := range c.servers() {
 		e := s.obs.Etcd
 		switch {
@@ -481,17 +537,13 @@ func (c cluster) health(me member) (plan.Status, *plan.Note) {
 			return plan.StatusWaiting, &plan.Note{Code: codeExistingHealth,
 				Message: fmt.Sprintf("waits for the server %s to report etcd's health before the server %s is upgraded%s", s.spec.Node, me.spec.Node, why),
 				Hint:    "mamelet asks the local etcd with the server's own client certificate; if it never can, look at etcd on the server"}
-		case len(e.Members) != want && e.HealthyCount() == len(e.Members):
-			var ms []string
-			for _, m := range e.Members {
-				ms = append(ms, m.Name)
-			}
+		case e.Membership(names) != "" && e.HealthyCount() == len(e.Members):
 			return plan.StatusBlocked, &plan.Note{Code: codeExistingMismatch,
-				Message: fmt.Sprintf("etcd of cluster %s has %d members (%s), as %s sees it, and the declaration has %d servers: a server's upgrade needs the declared servers to be etcd's whole membership", c.name, len(e.Members), strings.Join(ms, ", "), s.spec.Node, want),
-				Hint:    "declare every server of the cluster (and only those), or take the member that is not a server out of etcd (k3s's own procedure)"}
-		case !e.Healthy(want):
+				Message: fmt.Sprintf("etcd of cluster %s has the members %s, as %s sees it, and the declared servers are %s (%s): a server's upgrade needs the declared servers to be etcd's whole membership", c.name, e.Names(), s.spec.Node, strings.Join(names, ", "), e.Membership(names)),
+				Hint:    "declare every server of the cluster (and only those), each named as its Kubernetes node (k3s names a member <node>-<8 hex digits>), or take the member that is not a server out of etcd (k3s's own procedure)"}
+		case !e.Healthy(names):
 			return plan.StatusWaiting, &plan.Note{Code: codeExistingHealth,
-				Message: fmt.Sprintf("waits for etcd of cluster %s to have all %d members healthy before the server %s is upgraded (%s sees %d of %d healthy)", c.name, want, me.spec.Node, s.spec.Node, e.HealthyCount(), len(e.Members)),
+				Message: fmt.Sprintf("waits for etcd of cluster %s to have its members %s all healthy before the server %s is upgraded (%s sees %d of %d healthy: %s)", c.name, strings.Join(names, ", "), me.spec.Node, s.spec.Node, e.HealthyCount(), len(e.Members), e.Names()),
 				Hint:    "restarting a server with an unhealthy etcd member could lose the quorum; find out why the member is not healthy"}
 		}
 	}
@@ -507,8 +559,11 @@ func suffix(s string) string {
 
 // existingRestartGate says what the restart of a machine that is a member of an existing cluster
 // waits for: the machines of a cluster restart one at a time (the agents first, then the servers, in
-// the order of their names), and only while every member is Ready (and, for a server, etcd healthy
-// at full membership). A plan that restarts two servers of three takes etcd's quorum away.
+// the order of their names), only while every member is Ready (and, for a server, etcd healthy at
+// full membership), and never while an upgrade of k3s in the cluster is under way or has failed. A
+// plan that restarts two servers of three takes etcd's quorum away. The other way round, an upgrade
+// of k3s waits while the plan restarts any member's machine (existingChange): the two never come in
+// the same plan.
 func existingRestartGate(k *plan.Kit, machine graph.Resource) *plan.Note {
 	var mine *ExistingSpec
 	for _, r := range k.Resources() {
@@ -520,6 +575,12 @@ func existingRestartGate(k *plan.Kit, machine graph.Resource) *plan.Note {
 		return nil
 	}
 	cl := clusterOf(k, mine.Cluster)
+	for _, m := range cl.members {
+		if m.seen && m.obs.Record != nil {
+			return &plan.Note{Code: codeExistingHealth, Message: fmt.Sprintf("waits for the k3s upgrade of %s (%s) to end before machine %s of cluster %s is restarted", m.spec.Node, m.obs.Record.State, machine.Name, mine.Cluster),
+				Hint: "a member's machine is not restarted while an upgrade of k3s in the cluster is under way or has failed; see the plan of " + m.spec.Node}
+		}
+	}
 	for _, m := range cl.members {
 		before := m.spec.Role != mine.Role && m.spec.Role == RoleAgent || m.spec.Role == mine.Role && m.spec.Node < mine.Node
 		if m.spec.Node != mine.Node && before && k.MachineRestarts(m.spec.Node) {

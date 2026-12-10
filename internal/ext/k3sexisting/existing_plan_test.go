@@ -28,9 +28,10 @@ const (
 )
 
 var (
-	oldSum = strings.Repeat("a", 64)
-	newSum = strings.Repeat("b", 64)
-	nodes  = []string{"k3s-1", "k3s-2", "k3s-3", "k3s-4"}
+	oldSum   = strings.Repeat("a", 64)
+	newSum   = strings.Repeat("b", 64)
+	nodes    = []string{"k3s-1", "k3s-2", "k3s-3", "k3s-4"}
+	servers3 = []string{"k3s-1", "k3s-2", "k3s-3"}
 )
 
 func roleOf(n string) Role {
@@ -74,6 +75,8 @@ var pt0 = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 type world struct {
 	obs     map[string]*ExistingObserved
 	accepts int
+	// restarts are the machines the plan restarts (their provider's change interrupts them).
+	restarts map[string]bool
 }
 
 func newWorld() *world {
@@ -141,10 +144,15 @@ func (w *world) snapshot(g *graph.Graph) state.Snapshot {
 	provided := map[string]state.Provided{}
 	for i, r := range g.Resources {
 		if r.Provided != nil {
-			provided[r.ID()] = state.Provided{Provider: r.Provided.Provider, Kind: r.Kind, Name: r.Name, Declared: true,
+			pr := state.Provided{Provider: r.Provided.Provider, Kind: r.Kind, Name: r.Name, Declared: true,
 				SpecDigest: state.SpecDigest(r.Provided.Spec), ObservedAt: pt0,
 				Observed: protocol.Observed{ID: r.ID(), Kind: r.Kind, Name: r.Name, Exists: true, Owned: true, IDs: map[string]string{"vmid": fmt.Sprint(7001 + i)},
 					Node: &protocol.ObservedNode{ID: int64(7001 + i), Running: true, UptimeSeconds: 3600}}}
+			if w.restarts[r.Name] {
+				pr.Changes = []state.ProvidedChange{{Change: protocol.Change{Resource: r.ID(), Kind: r.Kind, Op: "resize-vm", Reasons: []string{"resize-vm"}},
+					Verified: protocol.Verified{Effects: []protocol.Effect{protocol.EffectRestart}}}}
+			}
+			provided[r.ID()] = pr
 		}
 	}
 	s.AddProvided(provided)
@@ -232,8 +240,8 @@ func TestExistingUpgradeOneServerAtATime(t *testing.T) {
 	for _, d := range c.Diffs {
 		diffs[d.Field] = d.To
 	}
-	for field, want := range map[string]string{"version": newVer, "sha256": newSum, "replaces": oldSum, "unit": "k3s", "etcd members": "3",
-		"snapshot": "k3s etcd-snapshot save --name mamela-pre-upgrade-v1-34-2-k3s1 on k3s-1", "restarts": "pods keep running", "waits": "etcd 3 of 3 members healthy",
+	for field, want := range map[string]string{"version": newVer, "sha256": newSum, "replaces": oldSum, "unit": "k3s", "etcd members": "k3s-1, k3s-2, k3s-3",
+		"snapshot": "k3s etcd-snapshot save --name mamela-pre-upgrade-v1-34-2-k3s1 on k3s-1", "restarts": "pods keep running", "waits": "etcd's members exactly the servers k3s-1, k3s-2, k3s-3, all healthy",
 		"untouched": "the token, /etc/rancher/k3s/config.yaml, the unit's file"} {
 		if !strings.Contains(diffs[field], want) {
 			t.Errorf("diff %s = %q, want it to say %q", field, diffs[field], want)
@@ -356,7 +364,7 @@ func TestExistingObserveOnly(t *testing.T) {
 	}
 	rev := &noderev.Revision{}
 	setExistingPart(rev, ExistingPart{Member: &Member{Role: "server", Upgrade: &ExistingUpgrade{Version: newVer, SHA256: newSum, Replaces: oldSum, Unit: "k3s",
-		Snapshot: SnapshotName(newVer), Members: 3, Grant: noderev.Once{Operation: "op-x", Attempt: 1, Action: ActionUpgradeExisting}}}})
+		Snapshot: SnapshotName(newVer), Servers: servers3, Grant: noderev.Once{Operation: "op-x", Attempt: 1, Action: ActionUpgradeExisting}}}})
 	protectExisting(rev)
 	if p := existingPartOf(rev); p.Member == nil || p.Member.Upgrade != nil {
 		t.Errorf("a held node keeps the grant: %+v", p.Member)
@@ -381,6 +389,9 @@ func TestExistingGrant(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	if gr.Wait != UpgradeWait {
+		t.Errorf("the apply waits %s for the upgrade, want %s", gr.Wait, UpgradeWait)
+	}
 	rev := &noderev.Revision{}
 	if err := gr.Put(rev, func(a string) noderev.Once {
 		return noderev.Once{Operation: "op-aaaaaaaaaaaaaaaaaaaaaaaa", Attempt: 1, Action: a}
@@ -389,7 +400,7 @@ func TestExistingGrant(t *testing.T) {
 	}
 	part := existingPartOf(rev)
 	u := part.Member.Upgrade
-	if u == nil || u.Version != newVer || u.SHA256 != newSum || u.Replaces != oldSum || u.Unit != "k3s" || u.Members != 3 || u.Snapshot != "mamela-pre-upgrade-v1-34-2-k3s1" {
+	if u == nil || u.Version != newVer || u.SHA256 != newSum || u.Replaces != oldSum || u.Unit != "k3s" || strings.Join(u.Servers, ",") != "k3s-1,k3s-2,k3s-3" || u.Snapshot != "mamela-pre-upgrade-v1-34-2-k3s1" {
 		t.Fatalf("%+v", u)
 	}
 	if err := checkExistingPart(rev.Ext[ExistingName]); err != nil {
@@ -404,7 +415,7 @@ func TestExistingGrant(t *testing.T) {
 }
 
 func TestExistingPartChecks(t *testing.T) {
-	good := ExistingUpgrade{Version: newVer, SHA256: newSum, Replaces: oldSum, Unit: "k3s", Snapshot: SnapshotName(newVer), Members: 3,
+	good := ExistingUpgrade{Version: newVer, SHA256: newSum, Replaces: oldSum, Unit: "k3s", Snapshot: SnapshotName(newVer), Servers: servers3,
 		Grant: noderev.Once{Operation: "op-aaaaaaaaaaaaaaaaaaaaaaaa", Attempt: 1, Action: ActionUpgradeExisting}}
 	part := func(role string, f func(u *ExistingUpgrade)) []byte {
 		u := good
@@ -415,17 +426,20 @@ func TestExistingPartChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string][]byte{
-		"no member":      []byte(`{}`),
-		"unknown member": []byte(`{"member":{"role":"server","token":"x"}}`),
-		"role":           part("etcd", func(*ExistingUpgrade) {}),
-		"version":        part("server", func(u *ExistingUpgrade) { u.Version = "latest" }),
-		"itself":         part("server", func(u *ExistingUpgrade) { u.Replaces = u.SHA256 }),
-		"unit":           part("server", func(u *ExistingUpgrade) { u.Unit = "ssh" }),
-		"snapshot":       part("server", func(u *ExistingUpgrade) { u.Snapshot = "x; rm -rf /" }),
-		"no members":     part("server", func(u *ExistingUpgrade) { u.Members = 0 }),
-		"agent snapshot": part("agent", func(*ExistingUpgrade) {}),
-		"another action": part("server", func(u *ExistingUpgrade) { u.Grant.Action = "install" }),
-		"another sha256": part("server", func(u *ExistingUpgrade) { u.SHA256 = "nope" }),
+		"no member":        []byte(`{}`),
+		"unknown member":   []byte(`{"member":{"role":"server","token":"x"}}`),
+		"role":             part("etcd", func(*ExistingUpgrade) {}),
+		"version":          part("server", func(u *ExistingUpgrade) { u.Version = "latest" }),
+		"itself":           part("server", func(u *ExistingUpgrade) { u.Replaces = u.SHA256 }),
+		"unit":             part("server", func(u *ExistingUpgrade) { u.Unit = "ssh" }),
+		"snapshot":         part("server", func(u *ExistingUpgrade) { u.Snapshot = "x; rm -rf /" }),
+		"no servers":       part("server", func(u *ExistingUpgrade) { u.Servers = nil }),
+		"servers unsorted": part("server", func(u *ExistingUpgrade) { u.Servers = []string{"k3s-2", "k3s-1"} }),
+		"a server twice":   part("server", func(u *ExistingUpgrade) { u.Servers = []string{"k3s-1", "k3s-1"} }),
+		"a server's name":  part("server", func(u *ExistingUpgrade) { u.Servers = []string{"k3s-1", "--all"} }),
+		"agent snapshot":   part("agent", func(*ExistingUpgrade) {}),
+		"another action":   part("server", func(u *ExistingUpgrade) { u.Grant.Action = "install" }),
+		"another sha256":   part("server", func(u *ExistingUpgrade) { u.SHA256 = "nope" }),
 	} {
 		if err := checkExistingPart(raw); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -470,5 +484,122 @@ func TestExistingGraph(t *testing.T) {
 	}
 	if ws := two.Warnings(); len(ws) != 2 || ws[0].Code != CodeFewServers || !strings.Contains(ws[0].Message, "quorum") {
 		t.Errorf("%v", ws)
+	}
+}
+
+// The declared release is checked against every member, not only the one to upgrade: never older
+// than any, at most one minor above the oldest, and while the members run different releases only
+// the highest of them.
+func TestExistingVersionRulesAcrossTheCluster(t *testing.T) {
+	// The agent is a minor behind the servers: the servers' next minor would skip it.
+	w := newWorld()
+	w.obs["k3s-4"].Binary.Version = "v1.32.9+k3s1"
+	for _, n := range nodes {
+		for i := range w.obs[n].Nodes {
+			if w.obs[n].Nodes[i].Name == "k3s-4" {
+				w.obs[n].Nodes[i].Version = "v1.32.9+k3s1"
+			}
+		}
+	}
+	p := build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+	c := changeOf(t, p, "k3s-1")
+	expect(t, c, plan.StatusBlocked, codeExistingVersion)
+	if !strings.Contains(c.Note.Message, "oldest member is at v1.32 (k3s-4 runs v1.32.9+k3s1)") {
+		t.Errorf("%s", c.Note.Message)
+	}
+	// k3s-1 runs newVer: another release than newVer is not declared until every member runs it.
+	w = newWorld()
+	w.upgraded("k3s-1")
+	p = build(t, clusterAt(t, "v1.34.3+k3s1", newSum), w, policy.Default)
+	c = changeOf(t, p, "k3s-2")
+	expect(t, c, plan.StatusBlocked, codeExistingVersion)
+	if !strings.Contains(c.Note.Message, "run different releases") {
+		t.Errorf("%s", c.Note.Message)
+	}
+	// Nor an older one than a member runs, though newer than this member's.
+	p = build(t, clusterAt(t, "v1.33.7+k3s1", newSum), w, policy.Default)
+	c = changeOf(t, p, "k3s-2")
+	expect(t, c, plan.StatusBlocked, codeExistingVersion)
+	if !strings.Contains(c.Note.Message, "does not downgrade") {
+		t.Errorf("%s", c.Note.Message)
+	}
+	// The release under way goes on.
+	p = build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+	if c := changeOf(t, p, "k3s-2"); c.Status != plan.StatusChange {
+		t.Errorf("k3s-2: %s %+v", c.Status, c.Note)
+	}
+}
+
+// A member's machine and k3s never restart in the same plan: an upgrade waits while the plan restarts
+// any member's machine, and a machine waits while an upgrade of k3s in the cluster is under way or
+// has failed.
+func TestExistingUpgradeAndMachineRestartsExcludeEachOther(t *testing.T) {
+	machine := func(p *plan.Plan, n string) plan.Change {
+		t.Helper()
+		for _, c := range p.Changes {
+			if c.Kind == "TestVM" && c.Name == n {
+				return c
+			}
+		}
+		t.Fatalf("no machine %s", n)
+		return plan.Change{}
+	}
+	w := newWorld()
+	w.restarts = map[string]bool{"k3s-3": true}
+	p := build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+	c := changeOf(t, p, "k3s-1")
+	expect(t, c, plan.StatusWaiting, codeExistingOrder)
+	if !strings.Contains(c.Note.Message, "machine k3s-3") {
+		t.Errorf("%s", c.Note.Message)
+	}
+	if m := machine(p, "k3s-3"); m.Status != plan.StatusChange {
+		t.Errorf("the machine's restart: %s %+v", m.Status, m.Note)
+	}
+	for _, rec := range []string{RecordUpgrading, RecordFailed} {
+		w = newWorld()
+		w.restarts = map[string]bool{"k3s-3": true}
+		w.upgraded("k3s-1")
+		w.obs["k3s-2"].Record = &UpgradeRecord{State: rec, Version: newVer, SHA256: newSum, Replaces: oldSum}
+		p = build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+		m := machine(p, "k3s-3")
+		if m.Status != plan.StatusWaiting || m.Note == nil || m.Note.Code != codeExistingHealth || !strings.Contains(m.Note.Message, "upgrade of k3s-2") {
+			t.Errorf("%s: the machine's restart: %s %+v", rec, m.Status, m.Note)
+		}
+		for _, ch := range p.Changes {
+			if ch.Status == plan.StatusChange && len(ch.Operations) > 0 {
+				t.Errorf("%s: %s is planned", rec, ch.ID())
+			}
+		}
+	}
+}
+
+// etcd's members are compared by name with the declared servers, not only counted.
+func TestExistingEtcdMembersByName(t *testing.T) {
+	w := newWorld()
+	for _, n := range []string{"k3s-1", "k3s-2", "k3s-3"} {
+		w.obs[n].Etcd.Members[2].Name = "old-server-0a1b2c3d"
+	}
+	p := build(t, clusterAt(t, newVer, newSum), w, policy.Default)
+	c := changeOf(t, p, "k3s-1")
+	expect(t, c, plan.StatusBlocked, codeExistingMismatch)
+	if !strings.Contains(c.Note.Message, "no member is the server k3s-3's") || !strings.Contains(c.Note.Message, "old-server-0a1b2c3d is no declared server's") {
+		t.Errorf("%s", c.Note.Message)
+	}
+	for name, want := range map[[2]string]bool{
+		{"k3s-1-0a1b2c3d", "k3s-1"}: true, {"k3s-1-0a1b2c3d", "k3s-1.lan"}: true, {"k3s-10-0a1b2c3d", "k3s-1"}: false,
+		{"k3s-1", "k3s-1"}: false, {"k3s-1-0a1b2c3d-x", "k3s-1"}: false, {"k3s-1-0A1B2C3D", "k3s-1"}: false,
+	} {
+		if MemberOf(name[0], name[1]) != want {
+			t.Errorf("MemberOf(%q, %q) != %v", name[0], name[1], want)
+		}
+	}
+}
+
+// The apply waits for the result as long as an upgrade may take on the node, so that a slow one that
+// goes well does not end with an unknown outcome.
+func TestExistingUpgradeWaitCoversItsParts(t *testing.T) {
+	checks := 5 * (30*time.Second + 10*time.Second*4) // the looks around the upgrade: kubectl and etcd
+	if parts := DownloadTimeout + SnapshotTimeout + ReadyTimeout + RollbackTimeout + 2*pollInterval + checks; UpgradeWait < parts+time.Minute {
+		t.Errorf("UpgradeWait %s is shorter than the parts of an upgrade (%s) with a minute of margin", UpgradeWait, parts)
 	}
 }

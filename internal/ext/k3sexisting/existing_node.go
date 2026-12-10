@@ -3,7 +3,7 @@ package k3sexisting
 import (
 	"context"
 	"fmt"
-	"strconv"
+	"strings"
 
 	"github.com/ieyoukan/mamela/internal/ext/k3s"
 	"github.com/ieyoukan/mamela/internal/graph"
@@ -131,15 +131,9 @@ func grantUpgradeExisting(_ context.Context, q node.GrantRequest) (node.Grant, b
 	if err != nil {
 		return node.Grant{}, true, fmt.Errorf("the upgrade of k3s on %s: %w (plan again)", s.Node, err)
 	}
-	servers := 0
-	for _, r := range q.Declaration.Resources {
-		if m := ExistingOf(r); m != nil && m.Cluster == s.Cluster && m.Role == RoleServer {
-			servers++
-		}
-	}
 	up := ExistingUpgrade{Version: s.Version, SHA256: s.SHA256, Replaces: o.Binary.SHA256, Unit: o.Unit.Name}
 	if s.Role == RoleServer {
-		up.Snapshot, up.Members = SnapshotName(s.Version), servers
+		up.Snapshot, up.Servers = SnapshotName(s.Version), serverNames(q.Declaration.Resources, s.Cluster)
 	}
 	mismatch := func(field, approved, now string) error {
 		return fmt.Errorf("the upgrade of k3s on %s: the approved plan's %s is %q, the grant's would be %q (plan again)", s.Node, field, approved, now)
@@ -151,10 +145,10 @@ func grantUpgradeExisting(_ context.Context, q node.GrantRequest) (node.Grant, b
 		return node.Grant{}, true, mismatch("replaced binary", q.Approved("replaces"), up.Replaces)
 	case q.Approved("unit") != up.Unit:
 		return node.Grant{}, true, mismatch("unit", q.Approved("unit"), up.Unit)
-	case s.Role == RoleServer && q.Approved("etcd members") != strconv.Itoa(up.Members):
-		return node.Grant{}, true, mismatch("etcd members", q.Approved("etcd members"), strconv.Itoa(up.Members))
+	case s.Role == RoleServer && q.Approved("etcd members") != strings.Join(up.Servers, ", "):
+		return node.Grant{}, true, mismatch("etcd members", q.Approved("etcd members"), strings.Join(up.Servers, ", "))
 	}
-	g := node.Grant{Node: s.Node, What: "upgrade k3s on " + s.Node + " to " + s.Version}
+	g := node.Grant{Node: s.Node, What: "upgrade k3s on " + s.Node + " to " + s.Version, Wait: UpgradeWait}
 	g.Put = func(rev *noderev.Revision, once func(string) noderev.Once) error {
 		u := up
 		u.Grant = once(ActionUpgradeExisting)

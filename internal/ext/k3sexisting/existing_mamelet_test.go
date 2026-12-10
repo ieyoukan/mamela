@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -92,12 +93,22 @@ type fakeNode struct {
 	// snapshotOf is the release the binary was when the snapshot was taken ("" none).
 	snapshotOf string
 	now        time.Time
+	// etcdHook changes etcd before each look at it; localDown: the local member does not answer
+	// (only the peers can be asked, and this node's member is not healthy).
+	etcdHook  func(f *fakeNode)
+	localDown bool
+	// peerProbes counts the looks at etcd that asked the peers.
+	peerProbes int
+	// onSnapshot and onRestart run when k3s takes the snapshot and when the unit restarts.
+	onSnapshot, onRestart func(f *fakeNode)
+	// versionOut replaces what `k3s --version` says.
+	versionOut string
 }
 
 func newFakeNode(t *testing.T, name, role string) *fakeNode {
 	f := &fakeNode{t: t, root: t.TempDir(), name: name, role: role, running: oldVer, started: time.Now().Unix() + 5,
 		readyAt: func(string) bool { return true }, now: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
-	f.etcd = EtcdState{Members: []EtcdMember{{Name: "k3s-1-a", Healthy: true}, {Name: "k3s-2-b", Healthy: true}, {Name: "k3s-3-c", Healthy: true}}}
+	f.etcd = EtcdState{Members: []EtcdMember{{Name: "k3s-1-1a2b3c4d", Healthy: true}, {Name: "k3s-2-2b3c4d5e", Healthy: true}, {Name: "k3s-3-3c4d5e6f", Healthy: true}}}
 	f.write(k3sBinary, binaryOf(oldVer), 0o755)
 	unit := installServerUnit
 	if role == "agent" {
@@ -120,11 +131,37 @@ func newFakeNode(t *testing.T, name, role string) *fakeNode {
 	if err := os.MkdirAll(f.sys.Path("/var/lib/mamelet"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	oldSleep, oldNow, oldProbe := existingSleep, existingNow, etcdProbe
+	oldSleep, oldNow, oldProbe, oldDisk := existingSleep, existingNow, etcdProbe, diskSpace
 	existingSleep = func(context.Context, time.Duration) error { f.now = f.now.Add(pollInterval); return nil }
 	existingNow = func() time.Time { return f.now }
-	etcdProbe = func(context.Context, system) *EtcdState { e := f.etcd; return &e }
-	t.Cleanup(func() { existingSleep, existingNow, etcdProbe = oldSleep, oldNow, oldProbe })
+	etcdProbe = func(_ context.Context, _ system, peers map[string]string) (*EtcdState, map[string]string) {
+		if f.etcdHook != nil {
+			f.etcdHook(f)
+		}
+		members := slices.Clone(f.etcd.Members)
+		if f.localDown {
+			if len(peers) == 0 {
+				return &EtcdState{Error: "the member list cannot be read: connection refused"}, nil
+			}
+			f.peerProbes++
+			e := &EtcdState{}
+			for _, name := range slices.Sorted(maps.Keys(peers)) {
+				healthy := false
+				for _, m := range members {
+					healthy = healthy || (m.Name == name && m.Healthy && !MemberOf(name, f.name))
+				}
+				e.Members = append(e.Members, EtcdMember{Name: name, Healthy: healthy})
+			}
+			return e, peers
+		}
+		urls := map[string]string{}
+		for _, m := range members {
+			urls[m.Name] = "https://" + m.Name + ".example.internal:2379"
+		}
+		return &EtcdState{Members: members}, urls
+	}
+	diskSpace = func(string) (int64, int64, error) { return 10 << 30, 20 << 30, nil }
+	t.Cleanup(func() { existingSleep, existingNow, etcdProbe, diskSpace = oldSleep, oldNow, oldProbe, oldDisk })
 	return f
 }
 
@@ -157,18 +194,27 @@ func (f *fakeNode) Run(_ context.Context, program string, args []string, _ []str
 		case "show":
 			return []byte(fmt.Sprintf("ActiveState=active\nExecMainStartTimestamp=@%d\n", f.started)), nil, 0, nil
 		case "restart":
+			if f.onRestart != nil {
+				f.onRestart(f)
+			}
 			f.running, f.started = f.onDisk(), time.Now().Unix()+5
 			return nil, nil, 0, nil
 		}
 	case progK3s:
 		switch {
 		case args[0] == "--version":
+			if f.versionOut != "" {
+				return []byte(f.versionOut), nil, 0, nil
+			}
 			return []byte("k3s version " + f.onDisk() + " (0123abcd)\ngo version go1.24.9\n"), nil, 0, nil
 		case args[0] == "etcd-snapshot":
 			if f.snapshotFails {
 				return nil, []byte("etcd-snapshot: context deadline exceeded"), 1, nil
 			}
 			f.snapshotOf = f.onDisk()
+			if f.onSnapshot != nil {
+				f.onSnapshot(f)
+			}
 			return []byte("Snapshot " + args[3] + " saved.\n"), nil, 0, nil
 		case args[0] == "kubectl" && args[1] == "get":
 			ready := "False"
@@ -206,7 +252,7 @@ func (f *fakeNode) member(op string) Member {
 	u := &ExistingUpgrade{Version: newVer, SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer)), Unit: "k3s",
 		Grant: noderev.Once{Operation: op, Attempt: 1, Action: ActionUpgradeExisting}}
 	if f.role == "server" {
-		u.Snapshot, u.Members = SnapshotName(newVer), 3
+		u.Snapshot, u.Servers = SnapshotName(newVer), servers3
 	}
 	return Member{Role: f.role, Upgrade: u}
 }
@@ -226,7 +272,7 @@ func TestObserveAnInstallScriptServer(t *testing.T) {
 	o := f.observe()
 	if o.Binary.Version != oldVer || o.Binary.SHA256 != sumOf(binaryOf(oldVer)) || o.Unit.Name != "k3s" || o.Unit.Mode != "server" ||
 		o.Unit.Origin != originInstall || o.Unit.Server != join || !o.Config.Exists || !o.Config.ClusterInit || !o.Running || o.Stale ||
-		len(o.Nodes) != 2 || !o.Nodes[0].Ready || o.Etcd == nil || !o.Etcd.Healthy(3) || o.Record != nil || o.Error != "" {
+		len(o.Nodes) != 2 || !o.Nodes[0].Ready || o.Etcd == nil || !o.Etcd.Healthy(servers3) || o.Record != nil || o.Error != "" {
 		t.Errorf("%+v", o)
 	}
 	if raw := string(encodeExisting(o)); strings.Contains(raw, secret) || strings.Contains(raw, "do-not-leak") {
@@ -285,7 +331,7 @@ func TestUpgradeAServer(t *testing.T) {
 	if _, err := os.Stat(f.sys.Path("/var/lib/mamelet/" + recordName)); err == nil {
 		t.Error("the record of a finished upgrade is left")
 	}
-	for _, want := range []string{"etcd snapshot mamela-pre-upgrade-v1-34-2-k3s1 taken first", "Ready at " + newVer, "3 of 3"} {
+	for _, want := range []string{"etcd snapshot mamela-pre-upgrade-v1-34-2-k3s1 taken first", "Ready at " + newVer, "etcd's members k3s-1, k3s-2, k3s-3 are all healthy"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("%q does not say %q", detail, want)
 		}
@@ -301,6 +347,8 @@ func TestUpgradeIsRefusedOnAnUnhealthyNode(t *testing.T) {
 		"etcd with a member down":   func(f *fakeNode) { f.etcd.Members[2].Healthy = false },
 		"etcd with a fourth member": func(f *fakeNode) { f.etcd.Members = append(f.etcd.Members, EtcdMember{Name: "x", Healthy: true}) },
 		"etcd with a learner":       func(f *fakeNode) { f.etcd.Members[1].Learner = true },
+		"etcd with another server":  func(f *fakeNode) { f.etcd.Members[2].Name = "k3s-9-3c4d5e6f" },
+		"etcd cannot be read":       func(f *fakeNode) { f.localDown = true },
 		"the node not Ready":        func(f *fakeNode) { f.readyAt = func(string) bool { return false } },
 		"the binary since the plan": func(f *fakeNode) {
 			f.write(k3sBinary, binaryOf("v1.33.7+k3s1"), 0o755)
@@ -362,13 +410,15 @@ func TestUpgradeRollsBack(t *testing.T) {
 func TestRecoverAnInterruptedUpgrade(t *testing.T) {
 	rec := func(f *fakeNode, deadline time.Time) {
 		saveUpgradeRecord(f.sys.Path("/var/lib/mamelet"), upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordUpgrading, Version: newVer,
-			SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer))}, Node: f.name, Role: f.role, Unit: "k3s", Members: 3,
+			SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer))}, Node: f.name, Role: f.role, Unit: "k3s", Servers: servers3,
 			Operation: op1, Attempt: 1, Deadline: deadline.Unix()})
 	}
-	// Stopped after the binary was replaced, before the restart, and the deadline passed: rolled back.
+	// Stopped after the restart, and the node is not well on the new release by the deadline: rolled
+	// back.
 	f := newFakeNode(t, "k3s-2", "server")
 	f.write(previousBinary, binaryOf(oldVer), 0o755)
 	f.write(k3sBinary, binaryOf(newVer), 0o755)
+	f.running = newVer
 	f.readyAt = func(v string) bool { return v != newVer }
 	rec(f, f.now.Add(time.Minute))
 	recoverExisting(context.Background(), f.sys)
@@ -458,4 +508,237 @@ func (c *roundCP) Revision(context.Context) (noderev.Signed, error) { return c.s
 func (c *roundCP) Report(_ context.Context, r noderev.Report) error {
 	c.reports = append(c.reports, r)
 	return nil
+}
+
+// restarts counts the unit's restarts.
+func (f *fakeNode) restarts() int {
+	return strings.Count(strings.Join(f.commands, "\n"), progSystemctl+" restart")
+}
+
+func (f *fakeNode) record() *upgradeFile {
+	f.t.Helper()
+	r, err := loadUpgradeRecord(f.sys.Path("/var/lib/mamelet"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return r
+}
+
+// k3s-3's etcd member goes down once the node runs version (another member's own failure).
+func memberDownAt(version string) func(f *fakeNode) {
+	return func(f *fakeNode) { f.etcd.Members[2].Healthy = f.running != version }
+}
+
+// This node is well on the new release, but another member is not: the node is not the problem, so
+// it is not rolled back (that restart could take the quorum away); the failure is recorded and the
+// cluster's upgrade stops.
+func TestUpgradeLeavesTheNewReleaseWhenAnotherMemberFails(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.etcdHook = memberDownAt(newVer)
+	outcome, detail, changed := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || !changed || !strings.Contains(detail, "left it at "+newVer) || !strings.Contains(detail, "k3s-3-3c4d5e6f") {
+		t.Fatalf("%s: %s", outcome, detail)
+	}
+	if f.onDisk() != newVer || f.running != newVer || f.restarts() != 1 {
+		t.Errorf("binary %s, running %s, %d restarts", f.onDisk(), f.running, f.restarts())
+	}
+	if r := f.record(); r == nil || r.State != RecordFailed {
+		t.Errorf("%+v", r)
+	}
+}
+
+// This node is not well on the new release, and another member is down too: putting the previous
+// binary back means restarting this server, which could take the quorum away. Nothing is restarted.
+func TestNoRollbackWhileAnotherMemberIsDown(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.readyAt = func(v string) bool { return v != newVer }
+	f.etcdHook = memberDownAt(newVer)
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || !strings.Contains(detail, "quorum") || !strings.Contains(detail, "did not put the previous binary back") {
+		t.Fatalf("%s: %s", outcome, detail)
+	}
+	if f.onDisk() != newVer || f.restarts() != 1 {
+		t.Errorf("binary %s, %d restarts", f.onDisk(), f.restarts())
+	}
+	if r := f.record(); r == nil || r.State != RecordFailed || !strings.Contains(r.Detail, "quorum") {
+		t.Errorf("%+v", r)
+	}
+}
+
+// The failure is recorded before the rollback begins: an interruption during it cannot lose it.
+func TestTheFailureIsRecordedBeforeTheRollback(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.readyAt = func(v string) bool { return v != newVer }
+	var atRollback *upgradeFile
+	f.onRestart = func(f *fakeNode) {
+		if f.onDisk() == oldVer && f.running == newVer {
+			atRollback = f.record()
+		}
+	}
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || f.onDisk() != oldVer || f.restarts() != 2 {
+		t.Fatalf("%s: %s (%d restarts)", outcome, detail, f.restarts())
+	}
+	if atRollback == nil || atRollback.State != RecordFailed || !strings.Contains(atRollback.Detail, "began to put the previous binary back") {
+		t.Errorf("the record at the rollback's restart: %+v", atRollback)
+	}
+	// Were mamelet killed there, Recover would leave the failed record alone.
+	recoverExisting(context.Background(), f.sys)
+	if r := f.record(); r == nil || r.State != RecordFailed {
+		t.Errorf("%+v", r)
+	}
+}
+
+// When this server's own etcd does not answer after the restart, mamelet asks the other members (at
+// the URLs it found before) whether they are healthy, and rolls back only when they are.
+func TestRollbackAsksThePeersWhenTheLocalEtcdIsDown(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.etcdHook = func(f *fakeNode) { f.localDown = f.running == newVer }
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || !strings.Contains(detail, "well again") || !strings.Contains(detail, "its etcd member k3s-2-2b3c4d5e is not healthy") {
+		t.Fatalf("%s: %s", outcome, detail)
+	}
+	if f.onDisk() != oldVer || f.restarts() != 2 || f.peerProbes == 0 {
+		t.Errorf("binary %s, %d restarts, %d looks at the peers", f.onDisk(), f.restarts(), f.peerProbes)
+	}
+	if strings.Contains(detail, "example.internal") {
+		t.Errorf("the detail has a host name: %s", detail)
+	}
+	// The same, with another member down as well: no rollback.
+	g := newFakeNode(t, "k3s-2", "server")
+	g.etcdHook = func(f *fakeNode) {
+		f.localDown = f.running == newVer
+		f.etcd.Members[2].Healthy = f.running != newVer
+	}
+	if outcome, detail, _ := g.upgrade(op1); outcome != noderev.OutcomeFailed || g.onDisk() != newVer || g.restarts() != 1 || !strings.Contains(detail, "quorum") {
+		t.Errorf("%s: %s (%d restarts)", outcome, detail, g.restarts())
+	}
+}
+
+// The cluster is looked at once more just before the binary is replaced and k3s restarted: the
+// snapshot and the copy may take minutes.
+func TestUpgradeChecksAgainJustBeforeTheRestart(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.onSnapshot = func(f *fakeNode) { f.etcd.Members[0].Healthy = false }
+	outcome, detail, changed := f.upgrade(op1)
+	if outcome != noderev.OutcomeRefused || changed || !strings.Contains(detail, "just before its restart") || !strings.Contains(detail, "k3s-1-1a2b3c4d") {
+		t.Fatalf("%s %v: %s", outcome, changed, detail)
+	}
+	if f.onDisk() != oldVer || f.restarts() != 0 || f.record() != nil {
+		t.Errorf("binary %s, %d restarts, record %+v", f.onDisk(), f.restarts(), f.record())
+	}
+	// An agent too: its node not Ready any more.
+	a := newFakeNode(t, "k3s-4", "agent")
+	looks := 0
+	a.readyAt = func(string) bool { looks++; return looks < 2 }
+	if outcome, detail, _ := a.upgrade(op1); outcome != noderev.OutcomeRefused || !strings.Contains(detail, "just before its restart") || a.onDisk() != oldVer || a.restarts() != 0 {
+		t.Errorf("%s: %s", outcome, detail)
+	}
+}
+
+// Recover restarts k3s only to roll back a node that is not well, with the rest of the cluster
+// healthy; never when the old process still runs, when someone replaced the binary, or while another
+// member is down. Those it records as failed.
+func TestRecoverDoesNotRestartWhatItShouldNot(t *testing.T) {
+	rec := func(f *fakeNode) {
+		saveUpgradeRecord(f.sys.Path("/var/lib/mamelet"), upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordUpgrading, Version: newVer,
+			SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer))}, Node: f.name, Role: f.role, Unit: "k3s", Servers: servers3,
+			Operation: op1, Attempt: 1, Deadline: f.now.Add(-time.Minute).Unix()})
+		f.write(previousBinary, binaryOf(oldVer), 0o755)
+	}
+	for name, c := range map[string]struct {
+		setup func(f *fakeNode)
+		disk  string
+		says  string
+	}{
+		"the old process still runs": {func(f *fakeNode) {
+			f.started = time.Now().Unix() - 100
+			f.write(k3sBinary, binaryOf(newVer), 0o755)
+		}, newVer, "the old process still runs"},
+		"someone replaced the binary": {func(f *fakeNode) {
+			f.write(k3sBinary, binaryOf("v1.33.9+k3s1"), 0o755)
+		}, "v1.33.9+k3s1", "someone replaced it"},
+		"another member is down": {func(f *fakeNode) {
+			f.write(k3sBinary, binaryOf(newVer), 0o755)
+			f.running = newVer
+			f.readyAt = func(v string) bool { return v != newVer }
+			f.etcd.Members[2].Healthy = false
+		}, newVer, "quorum"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeNode(t, "k3s-2", "server")
+			c.setup(f)
+			rec(f)
+			recoverExisting(context.Background(), f.sys)
+			r := f.record()
+			if r == nil || r.State != RecordFailed || !strings.Contains(r.Detail, c.says) {
+				t.Errorf("%+v", r)
+			}
+			if f.onDisk() != c.disk || f.restarts() != 0 {
+				t.Errorf("binary %s, %d restarts", f.onDisk(), f.restarts())
+			}
+		})
+	}
+}
+
+func TestUpgradeNeedsFreeSpace(t *testing.T) {
+	for name, space := range map[string][2]int64{
+		"less than the margin":            {60 << 20, 1 << 30},
+		"less than 5% of the file system": {4 << 30, 100 << 30},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeNode(t, "k3s-2", "server")
+			diskSpace = func(string) (int64, int64, error) { return space[0], space[1], nil }
+			outcome, detail, _ := f.upgrade(op1)
+			if outcome != noderev.OutcomeRefused || !strings.Contains(detail, "not enough free space") {
+				t.Errorf("%s: %s", outcome, detail)
+			}
+			if f.onDisk() != oldVer || f.did(progK3s+" etcd-snapshot") || f.restarts() != 0 {
+				t.Errorf("something changed: %v", f.commands)
+			}
+		})
+	}
+	// The snapshots' file system is checked too, with twice etcd's database.
+	f := newFakeNode(t, "k3s-2", "server")
+	f.write(etcdDB, make([]byte, 1<<20), 0o600)
+	f.write(k3sConfig, []byte("etcd-snapshot-dir: /srv/snapshots\n"), 0o600)
+	var asked []string
+	diskSpace = func(dir string) (int64, int64, error) {
+		asked = append(asked, strings.TrimPrefix(dir, f.root))
+		if strings.HasPrefix(dir, filepath.Join(f.root, "usr")) {
+			return 10 << 30, 20 << 30, nil
+		}
+		return 65 << 20, 1 << 30, nil
+	}
+	if outcome, detail, _ := f.upgrade(op1); outcome != noderev.OutcomeRefused || !strings.Contains(detail, "etcd snapshots (/srv/snapshots)") {
+		t.Errorf("%s: %s (asked %v)", outcome, detail, asked)
+	}
+}
+
+func TestAPreReleaseIsNoRelease(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.versionOut = "k3s version v1.33.6-rc1+k3s1 (0123abcd)\n"
+	if b := (system{f.sys}).binaryState(context.Background()); b.Version != "" || b.Error == "" {
+		t.Errorf("%+v", b)
+	}
+	f.versionOut = "k3s version v1.33.6+k3s1\n"
+	if b := (system{f.sys}).binaryState(context.Background()); b.Version != "v1.33.6+k3s1" {
+		t.Errorf("%+v", b)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://k3s-2.example.internal:2379/health": dial tcp 192.0.2.12:2379: connect: connection refused`: `Get "https://<host>:2379/health": dial tcp <address>:2379: connect: connection refused`,
+		`dial tcp: lookup vip.example.internal on 127.0.0.53:53: no such host`:                                    `dial tcp: lookup <host> on 127.0.0.53:53: no such host`,
+		`dial tcp k3s.example.internal:6443: i/o timeout`:                                                         `dial tcp <host>:6443: i/o timeout`,
+		`x509: certificate is valid for k3s-1, k3s.example.internal, localhost, not other.example.internal`:       `x509: certificate is valid for <hosts>, not <host>`,
+		`Get "https://[2001:db8::12]:2379/health": refused`:                                                       `Get "https://[<address>]:2379/health": refused`,
+		`Get "https://127.0.0.1:2379/v3/cluster/member/list": status 503`:                                         `Get "https://127.0.0.1:2379/v3/cluster/member/list": status 503`,
+		`open /etc/rancher/k3s/config.yaml: permission denied`:                                                    `open /etc/rancher/k3s/config.yaml: permission denied`,
+	} {
+		if got := redact(in); got != want {
+			t.Errorf("redact(%q)\n = %q\nwant %q", in, got, want)
+		}
+	}
 }

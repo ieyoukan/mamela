@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,7 +53,9 @@ var (
 		}
 	}
 	existingNow = time.Now
-	etcdProbe   = func(ctx context.Context, s system) *EtcdState { return s.etcdStatus(ctx) }
+	etcdProbe   = func(ctx context.Context, s system, peers map[string]string) (*EtcdState, map[string]string) {
+		return s.etcdStatus(ctx, peers)
+	}
 )
 
 // pollInterval is how often mamelet looks at the node while it waits for it.
@@ -117,7 +120,7 @@ func (s system) observeExisting(ctx context.Context, role, node string) Existing
 		if role == noderev.K3sServer {
 			nodes, err := s.kubeNodes(ctx, k3sKubeconfig, "")
 			o.Nodes, o.NodesError = nodes, errText(err)
-			o.Etcd = etcdProbe(ctx, s)
+			o.Etcd, _ = etcdProbe(ctx, s, nil)
 		} else {
 			nodes, err := s.kubeNodes(ctx, kubeletKubeconfig, node)
 			o.Nodes, o.NodesError = nodes, errText(err)
@@ -141,10 +144,22 @@ func errText(err error) string {
 	return redact(err.Error())
 }
 
-// ipv4Re finds IPv4 addresses, which a report does not carry (a plan may be shown in public).
-var ipv4Re = regexp.MustCompile(`\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b`)
+// What a report does not carry (a plan may be shown in public, in a pull request's comment): IPv4
+// and IPv6 addresses, and host names where an error names one (a URL, a lookup, a dial, the names
+// a certificate is valid for).
+var (
+	ipv4Re  = regexp.MustCompile(`\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b`)
+	ipv6Re  = regexp.MustCompile(`\[[0-9A-Fa-f:.%]*:[0-9A-Fa-f:.%]*\]`)
+	sanRe   = regexp.MustCompile(`(certificate is valid for )(.*?)(, not )(\S+)`)
+	hostRes = []*regexp.Regexp{
+		regexp.MustCompile(`(https?://)([^/\s:"'\[\]]+)`),
+		regexp.MustCompile(`(lookup )([^\s:]+)`),
+		regexp.MustCompile(`(dial (?:tcp|udp)[46]? )([^\s:\[\]]+)`),
+	}
+)
 
-// redact is what mamelet reports of a message: no address but the loopback's, at most 300 characters.
+// redact is what mamelet reports of a message: no address but the loopback's, no host name but
+// localhost where it can tell one, at most 600 characters.
 func redact(s string) string {
 	s = ipv4Re.ReplaceAllStringFunc(s, func(a string) string {
 		if strings.HasPrefix(a, "127.") {
@@ -152,14 +167,31 @@ func redact(s string) string {
 		}
 		return "<address>"
 	})
-	if r := []rune(s); len(r) > 300 {
-		s = string(r[:300]) + "…"
+	s = ipv6Re.ReplaceAllStringFunc(s, func(a string) string {
+		if a == "[::1]" {
+			return a
+		}
+		return "[<address>]"
+	})
+	s = sanRe.ReplaceAllString(s, "${1}<hosts>${3}<host>")
+	for _, re := range hostRes {
+		s = re.ReplaceAllStringFunc(s, func(m string) string {
+			sub := re.FindStringSubmatch(m)
+			if host := sub[2]; host == "localhost" || host == "<address>" || strings.HasPrefix(host, "127.") {
+				return m
+			}
+			return sub[1] + "<host>"
+		})
+	}
+	if r := []rune(s); len(r) > 600 {
+		s = string(r[:600]) + "…"
 	}
 	return s
 }
 
 // versionRe is the release `k3s --version` names on its first line ("k3s version v1.33.6+k3s1 (...)").
-var versionRe = regexp.MustCompile(`^k3s version (v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(\+k3s[0-9]{1,4})?)\b`)
+// A pre-release ("v1.33.6-rc1+k3s1") is no release.
+var versionRe = regexp.MustCompile(`^k3s version (v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:\+k3s[0-9]{1,4})?)(?:\s|$)`)
 
 func (s system) binaryState(ctx context.Context) BinaryState {
 	var b BinaryState
@@ -377,20 +409,22 @@ func (s system) kubeNodes(ctx context.Context, kubeconfig, name string) ([]NodeS
 }
 
 // etcdStatus asks the local etcd member for the members (with the server's own etcd client
-// certificate, as k3s does), and each member whether it is healthy. It reports their names only.
-func (s system) etcdStatus(ctx context.Context) *EtcdState {
+// certificate, as k3s does), and each member whether it is healthy; it returns their names and
+// health, and their client URLs (which are never reported). When the local member does not answer
+// and peers (member name to client URL) are known, it asks each of those for its health instead.
+func (s system) etcdStatus(ctx context.Context, peers map[string]string) (*EtcdState, map[string]string) {
 	dir := s.Path(etcdTLSDir)
 	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "server-client.crt"), filepath.Join(dir, "server-client.key"))
 	if err != nil {
-		return &EtcdState{Error: "the etcd client certificate cannot be read: " + redact(err.Error())}
+		return &EtcdState{Error: "the etcd client certificate cannot be read: " + redact(err.Error())}, nil
 	}
 	ca, err := os.ReadFile(filepath.Join(dir, "server-ca.crt"))
 	if err != nil {
-		return &EtcdState{Error: "the etcd CA cannot be read: " + redact(err.Error())}
+		return &EtcdState{Error: "the etcd CA cannot be read: " + redact(err.Error())}, nil
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return &EtcdState{Error: "the etcd CA is not a PEM certificate"}
+		return &EtcdState{Error: "the etcd CA is not a PEM certificate"}, nil
 	}
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil,
 		TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12}}}
@@ -401,24 +435,35 @@ func (s system) etcdStatus(ctx context.Context) *EtcdState {
 			IsLearner  bool     `json:"isLearner"`
 		} `json:"members"`
 	}
-	if err := etcdCall(ctx, client, "POST", etcdLocal+"/v3/cluster/member/list", &list); err != nil {
-		return &EtcdState{Error: "the member list cannot be read: " + redact(err.Error())}
+	healthy := func(u string) bool {
+		var h struct {
+			Health string `json:"health"`
+		}
+		return etcdCall(ctx, client, "GET", strings.TrimSuffix(u, "/")+"/health", &h) == nil && h.Health == "true"
 	}
 	e := &EtcdState{}
+	if err := etcdCall(ctx, client, "POST", etcdLocal+"/v3/cluster/member/list", &list); err != nil {
+		if len(peers) == 0 {
+			return &EtcdState{Error: "the member list cannot be read: " + redact(err.Error())}, nil
+		}
+		for _, name := range slices.Sorted(maps.Keys(peers)) {
+			e.Members = append(e.Members, EtcdMember{Name: name, Healthy: healthy(peers[name])})
+		}
+		return e, peers
+	}
+	urls := map[string]string{}
 	for _, m := range list.Members {
 		em := EtcdMember{Name: m.Name, Learner: m.IsLearner}
 		if len(m.ClientURLs) > 0 {
 			if u, err := url.Parse(m.ClientURLs[0]); err == nil && u.Scheme == "https" {
-				var h struct {
-					Health string `json:"health"`
-				}
-				em.Healthy = etcdCall(ctx, client, "GET", strings.TrimSuffix(m.ClientURLs[0], "/")+"/health", &h) == nil && h.Health == "true"
+				em.Healthy = healthy(m.ClientURLs[0])
+				urls[m.Name] = m.ClientURLs[0]
 			}
 		}
 		e.Members = append(e.Members, em)
 	}
 	slices.SortFunc(e.Members, func(a, b EtcdMember) int { return strings.Compare(a.Name, b.Name) })
-	return e
+	return e, urls
 }
 
 func etcdCall(ctx context.Context, c *http.Client, method, u string, v any) error {
@@ -449,12 +494,15 @@ func etcdCall(ctx context.Context, c *http.Client, method, u string, v any) erro
 // finish or undo it after a restart.
 type upgradeFile struct {
 	UpgradeRecord
-	Node      string `json:"node"`
-	Role      string `json:"role"`
-	Unit      string `json:"unit"`
-	Members   int    `json:"members,omitempty"`
-	Operation string `json:"operation"`
-	Attempt   int    `json:"attempt"`
+	Node string `json:"node"`
+	Role string `json:"role"`
+	Unit string `json:"unit"`
+	// Servers are the declared servers (etcd's whole membership); Peers their etcd members' client
+	// URLs as the local member listed them before the upgrade, to ask them when it does not answer.
+	Servers   []string          `json:"servers,omitempty"`
+	Peers     map[string]string `json:"peers,omitempty"`
+	Operation string            `json:"operation"`
+	Attempt   int               `json:"attempt"`
 	// Deadline (unix seconds): an upgrade not Ready by then is rolled back.
 	Deadline int64 `json:"deadline"`
 }
@@ -551,92 +599,230 @@ func (s system) selfNode(ctx context.Context, role, node string) (NodeState, err
 	return NodeState{}, fmt.Errorf("Kubernetes has no node named %s", node)
 }
 
-// unhealthy says why the node is not well ("" when it is): k3s runs the binary on disk, its
-// Kubernetes node is Ready (at version, unless it is ""), and on a server etcd has exactly members
-// members, all healthy.
-func (s system) unhealthy(ctx context.Context, role, node, version, unit string, members int) string {
+// wellness is what mamelet sees, at one moment, of the node and of the rest of its cluster. Only
+// what is wrong with this node is a reason to put its previous binary back; what is wrong with the
+// rest is a reason to restart nothing.
+type wellness struct {
+	self   string // why this node is not well ("" it is)
+	others string // why the rest of the cluster is not ("" it is; always "" on an agent)
+	// peers are etcd's members' client URLs, as the local member listed them (a server's; kept in the
+	// record, never reported).
+	peers map[string]string
+}
+
+// problem is why the node or the cluster is not well ("" when both are).
+func (w wellness) problem() string {
+	switch {
+	case w.self != "" && w.others != "":
+		return w.self + "; and " + w.others
+	case w.self != "":
+		return w.self
+	}
+	return w.others
+}
+
+// look says how well the node and its cluster are: the node's k3s runs the binary on disk, its
+// Kubernetes node is Ready (at version, unless it is ""), and on a server etcd's members are exactly
+// the declared servers, this node's own healthy (self) and every other's healthy (others). When the
+// local etcd does not answer, it asks the members at peers (the URLs an earlier look found) for their
+// health.
+func (s system) look(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]string) wellness {
+	var w wellness
+	var self []string
 	if running, stale := s.unitProcess(ctx, unit); !running {
-		return unit + " does not run"
+		self = append(self, unit+" does not run")
 	} else if stale {
-		return unit + " runs an older process than the binary"
+		self = append(self, unit+" runs an older process than the binary")
 	}
-	n, err := s.selfNode(ctx, role, node)
-	if err != nil {
-		return "its Kubernetes node cannot be read: " + redact(err.Error())
-	}
-	if !n.Ready {
-		return "its Kubernetes node is not Ready"
-	}
-	if version != "" {
+	if n, err := s.selfNode(ctx, role, node); err != nil {
+		self = append(self, "its Kubernetes node cannot be read: "+redact(err.Error()))
+	} else if !n.Ready {
+		self = append(self, "its Kubernetes node is not Ready")
+	} else if version != "" {
 		d, okD := ParseRelease(version)
 		got, okN := ParseRelease(n.Version)
 		if !okD || !okN || d.Compare(got) != 0 {
-			return "its Kubernetes node reports " + n.Version + ", not " + version
+			self = append(self, "its Kubernetes node reports "+n.Version+", not "+version)
 		}
 	}
 	if role == noderev.K3sServer {
-		e := etcdProbe(ctx, s)
+		e, urls := etcdProbe(ctx, s, peers)
+		w.peers = urls
 		switch {
-		case e == nil:
-			return "etcd cannot be read"
-		case e.Error != "":
-			return "etcd: " + e.Error
-		case !e.Healthy(members):
-			return fmt.Sprintf("etcd has %d of %d members healthy, and %d are wanted", e.HealthyCount(), len(e.Members), members)
+		case e == nil || e.Error != "":
+			why := "etcd cannot be read"
+			if e != nil {
+				why = "etcd: " + e.Error
+			}
+			self = append(self, why)
+			w.others = why + ", so the health of the other members is not known"
+		default:
+			var others []string
+			if why := e.Membership(servers); why != "" {
+				others = append(others, "etcd's members are not the declared servers ("+why+")")
+			}
+			var sick []string
+			for _, m := range e.Members {
+				switch {
+				case MemberOf(m.Name, node):
+					if !m.Healthy {
+						self = append(self, "its etcd member "+m.Name+" is not healthy")
+					}
+				case !m.Healthy:
+					sick = append(sick, m.Name)
+				}
+			}
+			if len(sick) > 0 {
+				others = append(others, "etcd members not healthy: "+strings.Join(sick, ", "))
+			}
+			w.others = strings.Join(others, "; ")
 		}
+	}
+	w.self = strings.Join(self, "; ")
+	return w
+}
+
+// waitWell waits up to timeout for the node and its cluster to be well, and says how they were last
+// seen.
+func (s system) waitWell(ctx context.Context, role, node, version, unit string, servers []string, peers map[string]string, timeout time.Duration) wellness {
+	end := existingNow().Add(timeout)
+	for {
+		if err := existingSleep(ctx, pollInterval); err != nil {
+			return wellness{self: "mamelet stopped waiting: " + err.Error(), others: "mamelet stopped waiting"}
+		}
+		w := s.look(ctx, role, node, version, unit, servers, peers)
+		if w.problem() == "" || !existingNow().Before(end) {
+			return w
+		}
+		if len(w.peers) > 0 {
+			peers = w.peers
+		}
+	}
+}
+
+// failed ends an upgrade whose node or cluster was not well in time (w: as last seen). It records
+// the failure first, so that no interruption loses it (the cluster's upgrade stops on it). Then only
+// when this node is the one not well, it puts the previous binary back and restarts k3s (rollback);
+// when only the rest of the cluster is not well, it restarts nothing more and leaves the new release.
+// It says what it did.
+func (s system) failed(ctx context.Context, dir string, rec upgradeFile, why string, w wellness) string {
+	rec.State = RecordFailed
+	if w.self == "" {
+		rec.Detail = redact(why + "; this node runs " + rec.Version + " and is well, but the rest of the cluster is not (" + w.others +
+			"), so mamelet left it at " + rec.Version + " and restarted nothing more: look at the cluster now")
+		_ = saveUpgradeRecord(dir, rec)
+		return rec.Detail
+	}
+	rec.Detail = redact(why + "; mamelet began to put the previous binary back (if this stays, it was cut short: look at the node)")
+	_ = saveUpgradeRecord(dir, rec)
+	rec.Detail = redact(why + "; " + s.rollback(ctx, rec))
+	_ = saveUpgradeRecord(dir, rec)
+	return rec.Detail
+}
+
+// rollback puts the previous binary back (when it is the one the upgrade replaced) and restarts the
+// unit, then waits for the node. On a server it does so only when every other etcd member is healthy
+// just before: restarting it otherwise could take etcd's quorum away. It says what it did.
+func (s system) rollback(ctx context.Context, rec upgradeFile) string {
+	prev, err := mamelet.FileSHA256(s.Path(previousBinary))
+	if err != nil || prev != rec.Replaces {
+		return "the previous binary is not there (or is not the one replaced), so k3s is left at " + rec.Version + ": put the previous release back by hand"
+	}
+	if rec.Role == noderev.K3sServer {
+		if w := s.look(ctx, rec.Role, rec.Node, "", rec.Unit, rec.Servers, rec.Peers); w.others != "" {
+			return "mamelet did not put the previous binary back or restart k3s: restarting this server could take etcd's quorum away while the rest of the cluster is not well (" +
+				w.others + "); look at the cluster now, and put back " + previousBinary + " by hand once it is safe"
+		}
+	}
+	tmp, err := s.copyBinary(previousBinary)
+	if err == nil {
+		if err = os.Rename(tmp, s.Path(k3sBinary)); err != nil {
+			os.Remove(tmp)
+		}
+	}
+	if err != nil {
+		return "putting the previous binary back failed (" + redact(err.Error()) + "): put it back by hand from " + previousBinary
+	}
+	_ = s.Restart(ctx, rec.Unit)
+	again := s.waitWell(ctx, rec.Role, rec.Node, "", rec.Unit, rec.Servers, rec.Peers, RollbackTimeout)
+	if again.problem() != "" {
+		return "mamelet put the previous binary back and restarted " + rec.Unit + ", and the node or the cluster is not well on it either (" + again.problem() + "): look at the node now"
+	}
+	return "mamelet put the previous binary back and restarted " + rec.Unit + ", and the node is well again on it"
+}
+
+// Free space an upgrade leaves on a file system it writes to, at least: spaceMargin, and
+// minFreePercent of the file system.
+const (
+	spaceMargin    = 64 << 20
+	minFreePercent = 5
+	etcdDB         = "/var/lib/rancher/k3s/server/db/etcd/member/snap/db"
+	snapshotsDir   = "/var/lib/rancher/k3s/server/db/snapshots"
+)
+
+// diskSpace is how many bytes of the file system of dir may still be written, and its size (a test
+// seam).
+var diskSpace = statDisk
+
+// room says why the node has not the space an upgrade needs ("" it has): next to the binary, the new
+// release, the previous binary kept and a copy of it for a rollback (three binaries); on a server
+// also, where the snapshots go, twice etcd's database.
+func (s system) room(role string) string {
+	fi, err := os.Stat(s.Path(k3sBinary))
+	if err != nil {
+		return "the k3s binary cannot be read: " + redact(err.Error())
+	}
+	need := 3 * fi.Size()
+	if why := s.roomAt(filepath.Dir(s.Path(k3sBinary)), need, "the k3s binary's file system"); why != "" || role != noderev.K3sServer {
+		return why
+	}
+	db := int64(0)
+	if fi, err := os.Stat(s.Path(etcdDB)); err == nil {
+		db = fi.Size()
+	}
+	dir := snapshotsDir
+	if b, err := s.readSmall(k3sConfig); err == nil {
+		if d := configValue(string(b), "etcd-snapshot-dir"); strings.HasPrefix(d, "/") {
+			dir = filepath.Clean(d)
+		}
+	}
+	at := s.Path(dir)
+	for {
+		if _, err := os.Stat(at); err == nil || at == filepath.Dir(at) {
+			break
+		}
+		at = filepath.Dir(at)
+	}
+	// The same file system as the binary's, or not: both needs, to be sure.
+	return s.roomAt(at, need+2*db, "the file system of the etcd snapshots ("+dir+")")
+}
+
+func (s system) roomAt(dir string, need int64, what string) string {
+	avail, total, err := diskSpace(dir)
+	if err != nil {
+		return fmt.Sprintf("the free space of %s cannot be read: %s", what, redact(err.Error()))
+	}
+	keep := max(int64(spaceMargin), total*minFreePercent/100)
+	if avail-need < keep {
+		return fmt.Sprintf("%s has %d MiB free; the upgrade writes up to %d MiB there and leaves at least %d MiB (%d%%) free", what, avail>>20, need>>20, keep>>20, minFreePercent)
 	}
 	return ""
 }
 
-// waitHealthy waits up to timeout for the node to be well (unhealthy says ""), and says why it is
-// not when the time is up.
-func (s system) waitHealthy(ctx context.Context, role, node, version, unit string, members int, timeout time.Duration) string {
-	end := existingNow().Add(timeout)
-	for {
-		if err := existingSleep(ctx, pollInterval); err != nil {
-			return "mamelet stopped waiting: " + err.Error()
+// configValue is the top-level scalar key of config.yaml ("" none).
+func configValue(text, key string) string {
+	for _, line := range strings.Split(text, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok || k != key {
+			continue
 		}
-		why := s.unhealthy(ctx, role, node, version, unit, members)
-		if why == "" {
-			return ""
+		v = strings.TrimSpace(v)
+		if i := strings.Index(v, " #"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
 		}
-		if !existingNow().Before(end) {
-			return why
-		}
+		return strings.Trim(v, `'"`)
 	}
-}
-
-// rollback puts the previous binary back (when it is the one the upgrade replaced), restarts the
-// unit, waits for the node, and records the upgrade as failed: the cluster's upgrade stops there. It
-// says what it did.
-func (s system) rollback(ctx context.Context, dir string, rec upgradeFile, why string) string {
-	detail := why
-	prev, err := mamelet.FileSHA256(s.Path(previousBinary))
-	switch {
-	case err != nil || prev != rec.Replaces:
-		detail += "; the previous binary is not there (or is not the one replaced), so k3s is left at " + rec.Version + ": put the previous release back by hand"
-	default:
-		tmp, err := s.copyBinary(previousBinary)
-		if err == nil {
-			err = os.Rename(tmp, s.Path(k3sBinary))
-			if err != nil {
-				os.Remove(tmp)
-			}
-		}
-		if err != nil {
-			detail += "; putting the previous binary back failed (" + redact(err.Error()) + "): put it back by hand from " + previousBinary
-			break
-		}
-		_ = s.Restart(ctx, rec.Unit)
-		if again := s.waitHealthy(ctx, rec.Role, rec.Node, "", rec.Unit, rec.Members, RollbackTimeout); again == "" {
-			detail += "; mamelet put the previous binary back and restarted " + rec.Unit + ", and the node is well again on it"
-		} else {
-			detail += "; mamelet put the previous binary back and restarted " + rec.Unit + ", and the node is not well on it either (" + again + "): look at the node now"
-		}
-	}
-	rec.State, rec.Detail = RecordFailed, redact(detail)
-	_ = saveUpgradeRecord(dir, rec)
-	return rec.Detail
+	return ""
 }
 
 // actExisting carries out the upgrade grant (before mamelet's own update).
@@ -660,10 +846,10 @@ func actExisting(ctx context.Context, x *mamelet.Act, phase mamelet.Phase) bool 
 }
 
 // upgradeExisting carries out an approved upgrade of a member. It changes nothing until every check
-// holds; then, on a server, it takes an etcd snapshot, keeps the binary it replaces, replaces it,
-// restarts the unit and waits for the node. A node that is not well in time gets the previous binary
-// back, and the upgrade is recorded as failed. The outcome "" records nothing: an upgrade of an
-// earlier round is still under way (Recover finishes it).
+// holds; then, on a server, it takes an etcd snapshot, keeps the binary it replaces, looks at the
+// node and its cluster once more, replaces the binary, restarts the unit and waits for the node. When
+// the node or the cluster is not well in time, the upgrade is recorded as failed (failed). The
+// outcome "" records nothing: an upgrade of an earlier round is still under way (Recover finishes it).
 func (s system) upgradeExisting(ctx context.Context, node string, m Member) (outcome, detail string, changed bool) {
 	u := *m.Upgrade
 	refused := func(why string) (string, string, bool) {
@@ -672,6 +858,9 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	dir := s.stateDir()
 	if dir == "" {
 		return refused("mamelet has no state directory to keep a record of the upgrade in")
+	}
+	if m.Role == noderev.K3sServer && !slices.Contains(u.Servers, node) {
+		return refused(fmt.Sprintf("the approved plan's servers (%s) do not include this node, %s", strings.Join(u.Servers, ", "), node))
 	}
 	rec, err := loadUpgradeRecord(dir)
 	if err != nil {
@@ -682,7 +871,7 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 		case rec.State == RecordFailed && rec.SHA256 == u.SHA256:
 			return refused("an upgrade of this node to " + rec.Version + " failed before (" + rec.Detail + "); remove " + recordName + " from mamelet's state directory to try again")
 		case rec.State == RecordUpgrading:
-			if rec.SHA256 == u.SHA256 && s.unhealthy(ctx, m.Role, node, u.Version, u.Unit, u.Members) == "" {
+			if rec.SHA256 == u.SHA256 && s.look(ctx, m.Role, node, u.Version, u.Unit, u.Servers, rec.Peers).problem() == "" {
 				os.Remove(filepath.Join(dir, recordName))
 				return noderev.OutcomeDone, "k3s " + u.Version + " runs on " + node + " (an upgrade mamelet was cut short in finished)", false
 			}
@@ -702,17 +891,24 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	if err != nil {
 		return refused("the k3s binary cannot be read: " + redact(err.Error()))
 	}
-	if bin == u.SHA256 && s.unhealthy(ctx, m.Role, node, u.Version, u.Unit, u.Members) == "" {
+	if bin == u.SHA256 && s.look(ctx, m.Role, node, u.Version, u.Unit, u.Servers, nil).problem() == "" {
 		return noderev.OutcomeDone, "k3s " + u.Version + " already runs on " + node, false
 	}
 	if bin != u.Replaces {
 		return refused(fmt.Sprintf("the k3s binary has sha256 %s, not the %s the approved plan saw (plan again)", short(bin), short(u.Replaces)))
 	}
 	// The cluster as this node sees it, before anything changes.
-	if why := s.unhealthy(ctx, m.Role, node, "", u.Unit, u.Members); why != "" {
+	w := s.look(ctx, m.Role, node, "", u.Unit, u.Servers, nil)
+	if why := w.problem(); why != "" {
 		return refused("the node is not well enough to be upgraded: " + why)
 	}
-	tmp, err := s.fetchK3s(ctx, u.Version, u.SHA256)
+	peers := w.peers
+	if why := s.room(m.Role); why != "" {
+		return refused("not enough free space: " + why)
+	}
+	dctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
+	tmp, err := s.fetchK3s(dctx, u.Version, u.SHA256)
+	cancel()
 	if err != nil {
 		return noderev.OutcomeFailed, redact(err.Error()) + "; nothing was changed", false
 	}
@@ -720,10 +916,10 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	snapshot := ""
 	if m.Role == noderev.K3sServer {
 		// Again, just before: the download may have taken minutes.
-		if why := s.unhealthy(ctx, m.Role, node, "", u.Unit, u.Members); why != "" {
+		if why := s.look(ctx, m.Role, node, "", u.Unit, u.Servers, peers).problem(); why != "" {
 			return refused("the node is not well enough to be upgraded: " + why)
 		}
-		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		sctx, cancel := context.WithTimeout(ctx, SnapshotTimeout)
 		_, err := s.Run(sctx, progK3s, []string{"etcd-snapshot", "save", "--name", u.Snapshot})
 		cancel()
 		if err != nil {
@@ -735,38 +931,45 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 		return noderev.OutcomeFailed, "keeping the previous binary failed: " + redact(err.Error()) + "; nothing was changed", false
 	}
 	r := upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordUpgrading, Version: u.Version, SHA256: u.SHA256, Replaces: u.Replaces},
-		Node: node, Role: m.Role, Unit: u.Unit, Members: u.Members, Operation: u.Grant.Operation, Attempt: u.Grant.Attempt,
+		Node: node, Role: m.Role, Unit: u.Unit, Servers: u.Servers, Peers: peers, Operation: u.Grant.Operation, Attempt: u.Grant.Attempt,
 		Deadline: existingNow().Add(ReadyTimeout + time.Minute).Unix()}
 	if err := saveUpgradeRecord(dir, r); err != nil {
 		return noderev.OutcomeFailed, "mamelet could not keep a record of the upgrade: " + redact(err.Error()) + "; nothing was changed", false
+	}
+	// Once more, immediately before the restart: the snapshot and the copy may have taken minutes.
+	if why := s.look(ctx, m.Role, node, "", u.Unit, u.Servers, peers).problem(); why != "" {
+		os.Remove(filepath.Join(dir, recordName))
+		return noderev.OutcomeRefused, "the node is not well enough to be upgraded, just before its restart: " + why + "; nothing was changed (the binary in place was kept as " + previousBinary + snapshot + ")", false
 	}
 	if err := os.Rename(tmp, s.Path(k3sBinary)); err != nil {
 		os.Remove(filepath.Join(dir, recordName))
 		return noderev.OutcomeFailed, "replacing the binary failed: " + redact(err.Error()) + "; nothing was changed", false
 	}
 	restartErr := s.Restart(ctx, u.Unit)
-	why := s.waitHealthy(ctx, m.Role, node, u.Version, u.Unit, u.Members, ReadyTimeout)
-	if why == "" {
+	w = s.waitWell(ctx, m.Role, node, u.Version, u.Unit, u.Servers, peers, ReadyTimeout)
+	if w.problem() == "" {
 		os.Remove(filepath.Join(dir, recordName))
 		well := "its Kubernetes node is Ready at " + u.Version
 		if m.Role == noderev.K3sServer {
-			well += fmt.Sprintf(" and etcd has %d of %d members healthy", u.Members, u.Members)
+			well += " and etcd's members " + strings.Join(u.Servers, ", ") + " are all healthy"
 		}
 		return noderev.OutcomeDone, fmt.Sprintf("upgraded k3s on %s to %s and restarted %s: %s%s; the previous binary is kept as %s",
 			node, u.Version, u.Unit, well, snapshot, previousBinary), true
 	}
+	why := w.problem()
 	if restartErr != nil {
 		why = redact(restartErr.Error()) + "; " + why
 	}
-	detail = s.rollback(ctx, dir, r, fmt.Sprintf("k3s %s was not well within %s of its restart (%s)", u.Version, ReadyTimeoutText, why))
+	detail = s.failed(ctx, dir, r, fmt.Sprintf("k3s %s was not well within %s of its restart (%s)", u.Version, ReadyTimeoutText, why), w)
 	return noderev.OutcomeFailed, detail + "; the cluster's upgrade stops here (MAM-PLAN-0207)", true
 }
 
 func short(sum string) string { return sum[:min(12, len(sum))] }
 
-// recoverExisting finishes, at the start of a round, an upgrade mamelet was stopped in the middle of:
-// done when the node is well on the new release, nothing when the binary was not replaced yet, and
-// rolled back once the record's deadline has passed.
+// recoverExisting finishes, at the start of a round, an upgrade mamelet was stopped in the middle of.
+// It restarts k3s only to put the previous binary back, and only as failed does: never when the old
+// process still runs (the restart never happened) or when the binary is neither the old nor the new
+// one (a person replaced it); those it records as failed, and the cluster's upgrade stops.
 func recoverExisting(ctx context.Context, sys *mamelet.System) {
 	s := system{sys}
 	dir := s.stateDir()
@@ -777,25 +980,37 @@ func recoverExisting(ctx context.Context, sys *mamelet.System) {
 	if err != nil || rec == nil || rec.State != RecordUpgrading {
 		return
 	}
-	bin, _ := mamelet.FileSHA256(s.Path(k3sBinary))
-	if bin == rec.Replaces {
-		if _, stale := s.unitProcess(ctx, rec.Unit); !stale {
-			os.Remove(filepath.Join(dir, recordName)) // stopped before the binary was replaced
-			return
-		}
+	stop := func(detail string) {
+		r := *rec
+		r.State, r.Detail = RecordFailed, redact(detail)
+		_ = saveUpgradeRecord(dir, r)
 	}
-	why := s.unhealthy(ctx, rec.Role, rec.Node, rec.Version, rec.Unit, rec.Members)
-	if bin == rec.SHA256 && why == "" {
+	bin, _ := mamelet.FileSHA256(s.Path(k3sBinary))
+	_, stale := s.unitProcess(ctx, rec.Unit)
+	switch {
+	case bin == rec.Replaces && !stale:
+		os.Remove(filepath.Join(dir, recordName)) // stopped before the binary was replaced
+		return
+	case bin == rec.Replaces:
+		stop("mamelet stopped during the upgrade to " + rec.Version + "; the binary is the one it replaces, but k3s runs an older process than it: mamelet changed nothing more; look at the node")
+		return
+	case bin != rec.SHA256:
+		stop(fmt.Sprintf("mamelet stopped during the upgrade to %s, and the k3s binary (sha256 %s) is now neither the one it replaces nor the new one: someone replaced it; mamelet changed nothing more and restarted nothing; look at the node", rec.Version, short(bin)))
+		return
+	case stale:
+		stop("mamelet stopped during the upgrade to " + rec.Version + " after it replaced the binary and before it restarted k3s: the old process still runs; mamelet did not restart it or put the old binary back; " +
+			"restart k3s by hand (systemctl restart " + rec.Unit + ") once the cluster is healthy, or put back " + previousBinary)
+		return
+	}
+	w := s.look(ctx, rec.Role, rec.Node, rec.Version, rec.Unit, rec.Servers, rec.Peers)
+	if w.problem() == "" {
 		os.Remove(filepath.Join(dir, recordName))
 		return
 	}
 	if existingNow().Unix() < rec.Deadline {
 		return
 	}
-	if bin != rec.SHA256 {
-		why = "the binary is not the new release"
-	}
-	s.rollback(ctx, dir, *rec, fmt.Sprintf("mamelet stopped during the upgrade to %s, and the node was not well by its deadline (%s)", rec.Version, why))
+	s.failed(ctx, dir, *rec, fmt.Sprintf("mamelet stopped during the upgrade to %s, and the node or the cluster was not well by its deadline (%s)", rec.Version, w.problem()), w)
 }
 
 // existingResults is the recorded outcome of the upgrade grant.
