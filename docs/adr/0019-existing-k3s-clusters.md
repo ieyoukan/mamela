@@ -20,7 +20,7 @@ Mamela がこのクラスタでしたいことは一つで、k3s の版を、宣
 
 拡張は `k3s` とは別の名前（`k3s-existing`、Go の `internal/ext/k3sexisting`）にし、汎用の通信の形（ADR 0016 の `Revision.Ext`、`Report.Ext`）の部分を持つ。`k3s` に部分を足すと、`k3s` の操作がすべて「その部分を受け取る mamelet」を要するようになり（MAM-NODE-0104）、0.11.0 の mamelet の Mamela のクラスタが動かなくなる。別の拡張なら、`NodeK3s` の種類、通信、plan の golden は何も変わらない。版とダウンロードは `k3s` の Go のコードを使う（二つは一緒に動く）。
 
-mamelet 0.12.0 から、報告がこの拡張を挙げる。古い mamelet のノードでは、plan が MAM-PLAN-0122 で更新を求める。
+mamelet 0.12.0 から、報告がこの拡張を挙げる。古い mamelet のノードでは、plan が MAM-PLAN-0122 で更新を求める。ただし 0.12.0 は k3s の etcd を読めない（下の 3 の「etcd の読み方」。gRPC だけのポートに HTTP で聞いていた）ので、server の plan は MAM-PLAN-0125 で待ち続ける。server を上げるには mamelet 0.12.1 以降にする。
 
 ### 2. 宣言は、クラスタを 1 度に書く（K3s Pome 0.2.1）
 
@@ -46,12 +46,23 @@ mamelet が報告するもの（MAM-PLAN-0127 で plan に出す）:
 | もの | 読み方 |
 |---|---|
 | バイナリ | `/usr/local/bin/k3s` の sha256 と `k3s --version` |
-| unit | `/etc/systemd/system/k3s.service`、なければ `k3s-agent.service`。ExecStart のモード（server・agent）、`--server`、`--cluster-init`。書いたもの（install スクリプトの形・mamelet の形・その他）は報告するだけで、判定しない |
+| unit | `/etc/systemd/system/k3s.service`、なければ `k3s-agent.service`。ExecStart のモード（server・agent）、`--server`、`--cluster-init`。書いたもの（install スクリプトの形・mamelet の形・その他）は報告するだけで、判定しない。install スクリプトの形は `Description=Lightweight Kubernetes`、`Documentation=https://k3s.io`、ExecStart が `/usr/local/bin/k3s` のもの（環境ファイルや制限の行は、スクリプトの版と引数で変わるので見ない） |
 | config.yaml | 最上位の `server` と `cluster-init` だけ |
 | 動いているか | `systemctl show`。バイナリより古いプロセスか |
 | Kubernetes ノード | server は自分の kubeconfig で全ノード、agent は kubelet の kubeconfig で自分のノード |
-| etcd（server） | server の etcd のクライアント証明書で、ローカルの etcd のメンバー一覧と各メンバーの `/health`。名前、healthy、learner だけ |
+| etcd（server） | server の etcd のクライアント証明書（`tls/etcd/server-client.crt`）と etcd の CA（`server-ca.crt`）で読む。ローカルのメンバー一覧と、ローカルのメンバーの `/health` は、k3s が etcd の HTTP の API を出す `https://127.0.0.1:2382`（etcd の `listen-client-http-urls`。loopback だけ）から。各メンバーの状態は、一覧のクライアント URL（`:2379`。gRPC だけを話す）に gRPC の `Maintenance/Status` を 1 回（HTTP/2）。報告するのは名前、healthy、learner だけ（下の「etcd の読み方」） |
 | 版上げの記録 | mamelet の状態ディレクトリの `k3s-existing-upgrade.json`（途中か、失敗か） |
+
+**etcd の読み方。** k3s の embedded etcd のクライアントポート（2379）は gRPC だけを話す（HTTP/1 の POST は EOF、HTTP/2 の GET `/health` は 415 と `grpc-status 3`）。HTTP の API（JSON の gateway と etcd 自身の `/health`）は、k3s が別に開く `https://127.0.0.1:2382` にあり、loopback にしか bind しない。ほかのメンバーのそれには届かない。そこで mamelet は次のように読む。どの呼び出しも 5 秒まで（`EtcdCallTimeout`）、メンバーは 9 まで（`MaxEtcdMembers`。多ければ読まない）。
+
+1. ローカルの gateway に `POST /v3/cluster/member/list`（本体 `{}`）。名前、ID、learner、クライアント URL と、答えたメンバーの ID（`header.member_id`）を得る。読めなければ、etcd は読めない（ローカルのメンバーも、ほかのメンバーも healthy と言わない）。
+2. ローカルの gateway に `GET /health`。etcd 自身の判定で、ローカルのメンバーに leader があり、linearizable な読み取りに答えるとき `{"health":"true"}`。
+3. 各メンバー（自分も）の最初の https のクライアント URL に、gRPC の unary 呼び出し `POST /etcdserverpb.Maintenance/Status`（`content-type: application/grpc`、`te: trailers`、本体は 5 バイトの枠〔フラグ 0 と長さ 0〕と空の `StatusRequest`）を、Go の `net/http` の HTTP/2（TLS、ALPN `h2` だけ）で送る。答えは、HTTP 200、gRPC の content-type、圧縮していない 1 つの枠（64 KiB まで、余りなし）、trailer（本体のない答えではヘッダー）の `grpc-status` が 0 でなければならない。本体の `StatusResponse` から、`header.member_id`（1 の中の 2）、`leader`（4）、`errors`（8）、`isLearner`（10）だけを、小さな protobuf の読み手で読む（ほかのフィールドは飛ばし、知っているフィールドの wire type が違えば読めないとする）。gRPC と etcd のクライアントのライブラリには依存しない。
+4. メンバーが healthy なのは、Status が成功し、答えた ID が一覧の ID と同じで、`errors` がなく（alarm、no leader）、leader が 0 でなく、その leader がローカルのメンバーの leader と同じで、それが一覧のメンバーであるとき。ローカルのメンバーは、そのうえ `/health` が true であること。ローカルの Status が読めなければ、ほかのメンバーが一致して従う leader を使う（一致しなければ、誰も healthy でない）。
+
+etcd のメンバーが宣言の server と名前でちょうど同じで、learner がなく、全員 healthy なときだけ、etcd は健全である。plan の確認、版上げの前の 3 回の確認、待つあいだ、戻す前、`Recover` は、どれもこの同じ読み方（`look`）を使う。ローカルのメンバーが答えないとき（再起動の直後など）は、前に読んだメンバーのクライアント URL と ID（版上げの記録に残る。報告しない）に Status だけを聞き、ID が同じで、答えたメンバーが一致して従う leader のあるものを healthy とする。
+
+k3s の設定（unit、`config.yaml`、`config.yaml.d`）が etcd の `listen-client-http-urls` を書いていれば（`etcd-arg`）、mamelet は gateway の場所を推測せず、etcd を読めないとする。unit の `--config`（`-c`）が既定（`/etc/rancher/k3s/config.yaml`）でない別のファイルを指すときも同じで、版上げの空き容量の確認も断る。
 
 token ファイルと unit の環境ファイル（`k3s.service.env`、token を含みうる）は開かない。unit の ExecStart に `--token` があっても、モード・`--server`・`--cluster-init` 以外は持ち出さない。join URL（`--server` と config.yaml の `server`）も、そのままは報告せず、sha256 だけを報告する（アドレスでありうる）。plan はそれを宣言の join URL の sha256 と比べ、「宣言の join URL に参加している」か「別の URL に参加している」かだけを言う。fingerprint も出さない（token が短ければ、hash から当てられる）。エラー文の IPv4・IPv6 アドレスは `<address>` に、URL・名前解決・接続・証明書の名前に出るホスト名は `<host>` に置き換える（plan は PR のコメントになりうる）。etcd のメンバーのクライアント URL は、mamelet の記録（ノードの上だけ）に残し、報告しない。
 
@@ -76,13 +87,13 @@ mamelet は、許可を受けると次の順に進む。どこで止まっても
 3. server は、もう一度 1 の健全さを確かめ、`k3s etcd-snapshot save --name mamela-pre-upgrade-<版>` を取る（5 分まで。失敗: 何も変えていない）。server の版上げごとに、その server の上で直前に取る。
 4. 今のバイナリを `/usr/local/bin/k3s.mamela-previous` に残し、記録（途中、期限つき。etcd のメンバーのクライアント URL も）を書く。**再起動の直前に、もう一度健全さを確かめ**（スナップショットと写しに数分かかりうる）、だめなら記録を消して断る。バイナリを置き換え（rename）、unit を再起動する。
 5. 5 分のうちに、unit が新しいバイナリで動き、自分のノードが新しい版で Ready、server は自分の etcd のメンバーと、ほかの全メンバーが healthy になるのを待つ。なれば記録を消して Done。
-6. ならなければ失敗（Failed）で、plan は以後、クラスタ全体の版上げを止める（MAM-PLAN-0207。どの版の失敗でも、記録を人が消すまで。別の版を宣言しても消えず、mamelet も別の版の失敗の記録の上に版上げをしない）。**記録は、戻す前に「失敗」にする**（戻す途中で止まっても失敗が残り、`Recover` は失敗の記録に触らない）。**記録を書けなければ、戻さず、再起動もしない**（記録は「途中」のまま残り、次の回の `Recover` が決める）。そのうえで、問題が**このノード**にあるとき（unit が動かない、自分のノードが Ready でない、自分の etcd のメンバーが healthy でない）だけ戻す。戻すのも再起動なので、server では**再起動の直前に、ほかの etcd のメンバーが全員 healthy で、メンバーが宣言どおりか**を確かめ、そうでなければ戻さず、再起動しない（quorum を失いうる）。ローカルの etcd が答えなければ、記録したほかのメンバーの URL に直接 `/health` を聞く。ほかのメンバーだけが健全でないときは、新しい版のまま何も再起動しない。戻したら 3 分待つ。戻すための再起動が失敗したら、そう記録する（「再起動した」とは言わない）。
+6. ならなければ失敗（Failed）で、plan は以後、クラスタ全体の版上げを止める（MAM-PLAN-0207。どの版の失敗でも、記録を人が消すまで。別の版を宣言しても消えず、mamelet も別の版の失敗の記録の上に版上げをしない）。**記録は、戻す前に「失敗」にする**（戻す途中で止まっても失敗が残り、`Recover` は失敗の記録に触らない）。**記録を書けなければ、戻さず、再起動もしない**（記録は「途中」のまま残り、次の回の `Recover` が決める）。そのうえで、問題が**このノード**にあるとき（unit が動かない、自分のノードが Ready でない、自分の etcd のメンバーが healthy でない）だけ戻す。戻すのも再起動なので、server では**再起動の直前に、ほかの etcd のメンバーが全員 healthy で、メンバーが宣言どおりか**を確かめ、そうでなければ戻さず、再起動しない（quorum を失いうる）。ローカルの etcd が答えなければ、記録したほかのメンバーのクライアント URL に直接 gRPC の Status を聞く（3 の「etcd の読み方」）。ほかのメンバーだけが健全でないときは、新しい版のまま何も再起動しない。戻したら 3 分待つ。戻すための再起動が失敗したら、そう記録する（「再起動した」とは言わない）。
 
 待つあいだに mamelet が止められたとき（SIGTERM など、`ctx` が終わった）は、何も決めず、何も記録しない。記録は「途中」のまま残り、次の回の `Recover` が続きを決める（止める途中で失敗と決めて、クラスタを止めたり、再起動に失敗したまま「戻した」と書いたりしない）。
 
 mamelet が途中で止まったとき（kill、電源断）は、次の回の始めに、記録から続きを決める（`Recover`）: 置き換える前（バイナリが前の版で、プロセスがそれより新しい）なら記録を消す。新しい版で健全なら記録を消す。期限を過ぎても健全でなければ 6 と同じく失敗にする（戻すのは、このノードが問題で、ほかのメンバーが健全なときだけ）。**古いプロセスがまだ動いている**（置き換えたあと、再起動する前に止まった）とき、**バイナリが前の版でも新しい版でもない**（人が置き換えた）ときは、置き換えも再起動もせず、失敗として記録して止める。**ノードがいま observe-only か保護**なら、`Recover` は何も再起動せず、失敗として記録するだけである。`Recover` は revision を取る前に走るので、mamelet は最後に見た revision の印（部分の `held`。Control Plane の `Protect` が付ける）を版上げの記録に書いておき、それに従う。
 
-Control Plane は、この許可の結果を約 53 分待つ（node provider の汎用の `Grant.Wait`。上限 2 時間。ほかの操作は 10 分のまま）。値は各段の上限から計算する（`UpgradeWorstCase`、約 43 分）: ダウンロード 10 分、スナップショット 5 分、再起動 2 回（各 2 分）、待ち 5 分と戻して 3 分、確かめ 6 回（1 回は systemctl 30 秒、kubectl 30 秒、etcd のメンバー一覧と各メンバーの `/health`、各 10 秒、メンバー 9 まで）。これに mamelet が許可を受け取るまでの 10 分を足す。遅いが正常な版上げが「結果不明」で終わらない。許可の期限も、その分と猶予だけ延びる（承認の期限は越えない）。
+Control Plane は、この許可の結果を約 49 分待つ（node provider の汎用の `Grant.Wait`。上限 2 時間。ほかの操作は 10 分のまま）。値は各段の上限から計算する（`UpgradeWorstCase`、約 39 分）: ダウンロード 10 分、スナップショット 5 分、再起動 2 回（各 2 分）、待ち 5 分と戻して 3 分、確かめ 6 回（1 回は systemctl 30 秒、kubectl 30 秒、etcd のメンバー一覧とローカルの `/health` と各メンバーの Status、各 5 秒、メンバー 9 まで）。これに mamelet が許可を受け取るまでの 10 分を足す。遅いが正常な版上げが「結果不明」で終わらない。許可の期限も、その分と猶予だけ延びる（承認の期限は越えない）。
 
 空きの容量とスナップショットの場所は、k3s と同じく、unit の引数（`--etcd-snapshot-dir`、`--data-dir`・`-d`）、`config.yaml.d/*.yaml`・`*.yml`（名前の順に、後が勝つ）、`config.yaml` の順に決める。`data-dir` が既定（`/var/lib/rancher/k3s`）でなければ、また読めない値なら、版上げを断る。
 
@@ -109,7 +120,9 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 - **arm64 の sha256:** 宣言の sha256 は 1 つ（linux/amd64）で、`NodeK3s` と同じ制限。
 - **Kubernetes のノード名がマシンの名前と違うクラスタ:** 今は止まる（MAM-PLAN-0206）。
 - **join URL を環境ファイル（`K3S_URL`）だけに持つ agent:** 環境ファイルを読まないので止まる。
-- **実機での確認:** etcd のメンバー一覧と `/health` は、k3s の embedded etcd の HTTP gateway（`/v3/cluster/member/list`）を使う。テストは偽物で、実際のクラスタではまだ試していない。読めなければ plan は待つ（安全な側）。
+- **実機での確認:** mamelet 0.12.0 は、etcd のクライアントポート（`https://127.0.0.1:2379`）に HTTP の gateway として聞いていた。k3s v1.33.6+k3s1 の HA クラスタで、そのポートは gRPC だけを話し、いつも読めなかった（`Post https://127.0.0.1:2379/v3/cluster/member/list: EOF`。安全な側だが、server は 1 台も上げられない）。0.12.1 の読み方（3 の「etcd の読み方」）の各部（2382 の一覧と `/health`、2381・2382 が loopback だけであること、2379 が gRPC だけであること）は、そのクラスタで読み取りだけで確かめたが、gRPC の Status の呼び出しは、偽物のサーバー（HTTP/2、gRPC の枠、trailer）でしか試していない。読めなければ plan は待つ（安全な側）。
+- **etcd の読み方の前提:** k3s が gateway を `127.0.0.1:2382` に開くこと（k3s の既定。`etcd-arg` で変えたクラスタは読まない）、メンバーのクライアント URL の証明書が etcd の CA で、その URL のアドレスに有効なこと、Status の `leader` と `errors` が etcd の意味どおりであること（etcd は leader のないメンバーの `errors` に no leader を入れる）。Status は、そのメンバーが**信じている** leader を言う。分断されたメンバーは、選挙の時間切れまで古い leader を言いうる。全メンバーが同じ leader を言うこと、ローカルの `/health`（linearizable な読み取り）、再起動の直前にもう一度読むことで補うが、quorum の完全な証明ではない。
+- **gRPC の最小の実装:** etcd のクライアント（`go.etcd.io/etcd/client/v3`）と gRPC のライブラリに依存せず、Status の 1 つの呼び出しだけを `net/http` の HTTP/2 で書いた。etcd の proto の番号（`StatusResponse` の 1・4・8・10、`ResponseHeader` の 2）が変われば読めなくなる（読めなければ healthy でない。安全な側）。
 - **失敗の記録を消す操作:** 今はノードで人がファイルを消す。`mamela act` の明示操作にできる。
 - **スナップショットの片付け:** `mamela-pre-upgrade-*` は k3s の保持の設定に任せる。
 - **時間:** apply は版上げ 1 台に最大約 53 分かかる。mamelacd の apply もその間待つ。
