@@ -34,3 +34,16 @@ func TestAwaitWaitsAsLongAsTheGrantSays(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantWaitIsCapped(t *testing.T) {
+	for _, c := range []struct {
+		asked, want time.Duration
+		err         bool
+	}{{0, 10 * time.Minute, false}, {5 * time.Minute, 10 * time.Minute, false}, {55 * time.Minute, 55 * time.Minute, false},
+		{MaxGrantWait, MaxGrantWait, false}, {MaxGrantWait + time.Second, 0, true}} {
+		got, err := grantWait(10*time.Minute, c.asked)
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("grantWait(10m, %s) = %s, %v", c.asked, got, err)
+		}
+	}
+}

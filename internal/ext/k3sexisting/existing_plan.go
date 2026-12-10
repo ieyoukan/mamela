@@ -32,16 +32,30 @@ var existingCodes = []string{codeExistingOrder, codeExistingHealth, codeExisting
 // How long the parts of an upgrade may take on the node. ReadyTimeout is how long mamelet waits,
 // after it restarts k3s into a new release, for the node to be Ready at it (and a server's etcd
 // healthy with every member) before it decides the upgrade failed; RollbackTimeout how long it then
-// waits for the node to come back on the previous binary. UpgradeWait is longer than all the parts
-// together with the checks between them (each a few kubectl and etcd calls of at most 30 seconds),
-// and is how long the apply waits for mamelet's result and the grant lasts: a slow upgrade that goes
-// well ends done, not with an unknown outcome.
+// waits for the node to come back on the previous binary. Each look at the node and its cluster takes
+// at most LookTimeout (systemctl, kubectl, etcd's member list and each member's health, every call
+// bounded), and a restart at most RestartTimeout (mamelet.StartTimeout).
 const (
-	DownloadTimeout = 10 * time.Minute
-	SnapshotTimeout = 5 * time.Minute
-	ReadyTimeout    = 5 * time.Minute
-	RollbackTimeout = 3 * time.Minute
-	UpgradeWait     = 35 * time.Minute
+	DownloadTimeout  = 10 * time.Minute
+	SnapshotTimeout  = 5 * time.Minute
+	ReadyTimeout     = 5 * time.Minute
+	RollbackTimeout  = 3 * time.Minute
+	RestartTimeout   = 2 * time.Minute
+	SystemctlTimeout = 30 * time.Second
+	KubectlTimeout   = 30 * time.Second
+	EtcdCallTimeout  = 10 * time.Second
+	// MaxEtcdMembers is the most members mamelet asks for their health (more: etcd is not read).
+	MaxEtcdMembers = 9
+	LookTimeout    = SystemctlTimeout + KubectlTimeout + EtcdCallTimeout*(1+MaxEtcdMembers)
+	// UpgradeWorstCase is the longest an upgrade takes on the node: the download, the snapshot, two
+	// restarts (the upgrade's and a rollback's), the waits for the node (each may end one look and
+	// one poll after its timeout), and six looks besides (before the download, before the snapshot,
+	// before the restart, at the end of each wait, and before the rollback).
+	UpgradeWorstCase = DownloadTimeout + SnapshotTimeout + 2*RestartTimeout + ReadyTimeout + RollbackTimeout + 6*LookTimeout + 2*pollInterval
+	// UpgradeWait is how long the apply waits for mamelet's result (and the grant lasts): the worst
+	// case, and time for mamelet to take the grant (its round may be busy). A slow upgrade that goes
+	// well ends done, not with an unknown outcome.
+	UpgradeWait = UpgradeWorstCase + 10*time.Minute
 )
 
 // ReadyTimeoutText is ReadyTimeout for a person.
@@ -200,8 +214,11 @@ func facts(c cluster, m member) string {
 	default:
 		b.WriteString(", running")
 	}
-	if join := observedJoin(o); join != "" {
-		fmt.Fprintf(&b, "; joins %s", join)
+	switch join := observedJoin(o); {
+	case join == JoinDigest(m.spec.Join):
+		b.WriteString("; joins the declared join URL")
+	case join != "":
+		b.WriteString("; joins another URL than the declared one")
 	}
 	if o.Unit.ClusterInit || o.Config.ClusterInit {
 		b.WriteString("; cluster-init")
@@ -226,12 +243,13 @@ func facts(c cluster, m member) string {
 	return b.String()
 }
 
-// observedJoin is the URL the member's unit, or else its config.yaml, says it joins ("" none).
+// observedJoin is JoinDigest of the URL the member's unit, or else its config.yaml, says it joins
+// ("" none).
 func observedJoin(o ExistingObserved) string {
-	if o.Unit.Server != "" {
-		return strings.TrimSuffix(o.Unit.Server, "/")
+	if o.Unit.JoinSHA256 != "" {
+		return o.Unit.JoinSHA256
 	}
-	return strings.TrimSuffix(o.Config.Server, "/")
+	return o.Config.JoinSHA256
 }
 
 // mismatch says how a member is not what the declaration says ("" when it is).
@@ -255,8 +273,8 @@ func mismatch(c cluster, m member) (string, string) {
 		return fmt.Sprintf("the declaration says %s is a %s of cluster %s, but its unit %s.service runs k3s %s", want.Node, want.Role, want.Cluster, o.Unit.Name, mode),
 			"declare the node's real role (K3s.Existing(servers: ..., agents: ...)); Mamela never changes a node's role"
 	}
-	if join := observedJoin(o); join != "" && join != want.Join {
-		return fmt.Sprintf("%s joins %s, not the declared join URL %s of cluster %s", want.Node, join, want.Join, want.Cluster),
+	if join := observedJoin(o); join != "" && join != JoinDigest(want.Join) {
+		return fmt.Sprintf("%s joins another URL than the declared join URL %s of cluster %s (the plan does not show the node's: it may be an address)", want.Node, want.Join, want.Cluster),
 			"declare the URL the members join at (the unit's --server or config.yaml's server), or the node in the cluster it belongs to"
 	} else if join == "" && want.Role == RoleAgent {
 		return fmt.Sprintf("neither the unit nor config.yaml of the agent %s names the server it joins", want.Node),
@@ -318,13 +336,13 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 		c.Status, c.Note = plan.StatusBlocked, with(&plan.Note{Code: codeExistingMismatch, Message: msg, Hint: hint})
 		return c
 	}
-	// A failed upgrade to this release, on any member, stops the cluster's upgrade until a person has
-	// looked at it.
+	// A failed upgrade, to any release on any member, stops the cluster's upgrade until a person has
+	// looked at it and removed the record (declaring another release does not clear it).
 	for _, m := range cl.members {
-		if m.seen && m.obs.Record != nil && m.obs.Record.State == RecordFailed && m.obs.Record.SHA256 == want.SHA256 {
+		if m.seen && m.obs.Record != nil && m.obs.Record.State == RecordFailed {
 			c.Status, c.Note = plan.StatusBlocked, with(&plan.Note{Code: codeExistingFailed,
 				Message: fmt.Sprintf("the upgrade of %s to %s failed, so the upgrade of cluster %s stops: %s", m.spec.Node, m.obs.Record.Version, want.Cluster, m.obs.Record.Detail),
-				Hint: fmt.Sprintf("find out why on %s (journalctl -u %s); then remove mamelet's record of it (%s in mamelet's state directory, /var/lib/mamelet by default) to try this release again, or declare another release",
+				Hint: fmt.Sprintf("find out why on %s (journalctl -u %s); then remove mamelet's record of it (%s in mamelet's state directory, /var/lib/mamelet by default) before any member is upgraded again (to this release or another)",
 					m.spec.Node, unitOr(m.obs.Unit.Name), recordName)})
 			return c
 		}

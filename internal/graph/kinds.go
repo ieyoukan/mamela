@@ -36,6 +36,9 @@ type KindDef struct {
 	// New is an empty spec (a pointer to a struct with a Node member): tests that cover every kind
 	// fill it (spectest).
 	New func() any
+	// Services are the services on its node that the resource may start, stop, restart or reload
+	// (nil: none), as declared: another extension may refuse that a service it guards is touched.
+	Services func(spec any) []string
 }
 
 // Extension is what a node extension adds to declarations.

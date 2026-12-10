@@ -45,19 +45,7 @@ func init() {
 				Reasons: []string{"mamelet replaces /usr/local/bin/k3s once and restarts the k3s unit"},
 			}},
 		}}}},
-		Publish: func(_ context.Context, _ *store.Store, g *graph.Graph, name string) (func(r *noderev.Revision), error) {
-			want := existingOn(g, name)
-			return func(r *noderev.Revision) {
-				if want == nil {
-					return
-				}
-				p := existingPartOf(r)
-				if p.Member == nil {
-					p.Member = &Member{Role: string(want.Role)}
-					setExistingPart(r, p)
-				}
-			}, nil
-		},
+		Publish: publishExisting,
 		Protect: protectExisting,
 		Prune: func(g *graph.Graph, name string, r *noderev.Revision) {
 			if _, ok := r.Ext[ExistingName]; !ok {
@@ -80,8 +68,32 @@ func init() {
 	})
 }
 
-// protectExisting takes the upgrade out of the part of a protected (or observe-only) node: mamelet
-// still observes the member, and changes nothing.
+// publishExisting gives a member's revision its part (its role), and takes away a held mark the
+// part has: Protect, which comes after it, puts it back while the node is held.
+func publishExisting(_ context.Context, _ *store.Store, g *graph.Graph, name string) (func(r *noderev.Revision), error) {
+	want := existingOn(g, name)
+	return func(r *noderev.Revision) {
+		if want == nil {
+			return
+		}
+		p := existingPartOf(r)
+		switch {
+		case p.Member == nil:
+			p.Member = &Member{Role: string(want.Role)}
+		case p.Member.Held:
+			// Protect, which comes after, marks a node that is still held.
+			m := *p.Member
+			m.Held = false
+			p.Member = &m
+		default:
+			return
+		}
+		setExistingPart(r, p)
+	}, nil
+}
+
+// protectExisting takes the upgrade out of the part of a protected (or observe-only) node, and marks
+// it held: mamelet still observes the member, changes nothing, and its Recover restarts nothing.
 func protectExisting(r *noderev.Revision) {
 	if _, ok := r.Ext[ExistingName]; !ok {
 		return
@@ -89,7 +101,7 @@ func protectExisting(r *noderev.Revision) {
 	p := existingPartOf(r)
 	if p.Member != nil {
 		m := *p.Member
-		m.Upgrade = nil
+		m.Upgrade, m.Held = nil, true
 		p.Member = &m
 	}
 	setExistingPart(r, p)

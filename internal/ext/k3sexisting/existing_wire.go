@@ -1,6 +1,8 @@
 package k3sexisting
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -38,6 +40,9 @@ type ExistingPart struct {
 type Member struct {
 	Role    string           `json:"role"` // server or agent
 	Upgrade *ExistingUpgrade `json:"upgrade,omitempty"`
+	// Held: the node is observe-only or protected. It has no upgrade, and mamelet's Recover restarts
+	// nothing on it (it keeps this in its record of an upgrade under way).
+	Held bool `json:"held,omitzero"`
 }
 
 // ExistingUpgrade is an approved, one-time upgrade of a member: replace the binary whose sha256 is
@@ -96,16 +101,18 @@ type UnitState struct {
 	Mode string `json:"mode,omitempty"` // server or agent, from ExecStart
 	// Origin says who wrote the unit, as far as its text says: install-script (the upstream install
 	// script's form), mamelet (NodeK3s's), or other. Reported, not judged.
-	Origin      string `json:"origin,omitempty"`
-	Server      string `json:"server,omitempty"` // its --server
+	Origin string `json:"origin,omitempty"`
+	// JoinSHA256 is JoinDigest of its --server: the plan compares it with the declared join URL's, and
+	// never shows a URL the node has (it may have an address).
+	JoinSHA256  string `json:"joinSHA256,omitempty"`
 	ClusterInit bool   `json:"clusterInit,omitzero"`
 }
 
-// ConfigState is /etc/rancher/k3s/config.yaml: only whether it exists and its top-level server and
-// cluster-init (never its token, nor anything else).
+// ConfigState is /etc/rancher/k3s/config.yaml: only whether it exists, JoinDigest of its top-level
+// server, and its cluster-init (never its token, nor anything else).
 type ConfigState struct {
 	Exists      bool   `json:"exists,omitzero"`
-	Server      string `json:"server,omitempty"`
+	JoinSHA256  string `json:"joinSHA256,omitempty"`
 	ClusterInit bool   `json:"clusterInit,omitzero"`
 	Error       string `json:"error,omitempty"`
 }
@@ -234,6 +241,17 @@ const (
 	maxExistingPart = 16 << 10
 )
 
+// JoinDigest is what a report says of a join URL: the hex sha256 of the URL without a trailing "/"
+// ("" for none). The URL a node joins at may be an address, which a report does not carry.
+func JoinDigest(url string) string {
+	url = strings.TrimSuffix(url, "/")
+	if url == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(url))
+	return hex.EncodeToString(h[:])
+}
+
 // snapshotRe is the name of a snapshot mamelet takes (SnapshotName).
 var snapshotRe = regexp.MustCompile(`^mamela-pre-upgrade-v[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,4}(-k3s[0-9]{1,4})?$`)
 
@@ -336,6 +354,9 @@ func checkExistingPart(raw jsontext.Value) error {
 	m := p.Member
 	if m.Role != noderev.K3sServer && m.Role != noderev.K3sAgent {
 		return fmt.Errorf("k3s-existing: role %q is not server or agent", m.Role)
+	}
+	if m.Held && m.Upgrade != nil {
+		return errors.New("k3s-existing: a held node has an upgrade")
 	}
 	if u := m.Upgrade; u != nil {
 		switch {

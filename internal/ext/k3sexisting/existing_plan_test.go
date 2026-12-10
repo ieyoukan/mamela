@@ -84,11 +84,11 @@ func newWorld() *world {
 	for _, n := range nodes {
 		o := &ExistingObserved{
 			Binary: BinaryState{SHA256: oldSum, Version: oldVer},
-			Unit:   UnitState{Name: "k3s", Mode: string(roleOf(n)), Origin: originInstall, Server: join},
+			Unit:   UnitState{Name: "k3s", Mode: string(roleOf(n)), Origin: originInstall, JoinSHA256: JoinDigest(join)},
 			Config: ConfigState{Exists: true}, Running: true,
 		}
 		if n == "k3s-1" {
-			o.Unit.Server, o.Unit.ClusterInit = "", true
+			o.Unit.JoinSHA256, o.Unit.ClusterInit = "", true
 		}
 		w.obs[n] = o
 	}
@@ -222,7 +222,7 @@ func TestExistingInSyncShowsWhatRuns(t *testing.T) {
 			t.Errorf("the facts do not say %q: %s", want, msg)
 		}
 	}
-	if m := changeOf(t, p, "k3s-2").Note.Message; !strings.Contains(m, "joins "+join) {
+	if m := changeOf(t, p, "k3s-2").Note.Message; !strings.Contains(m, "joins the declared join URL") {
 		t.Errorf("%s", m)
 	}
 }
@@ -306,12 +306,21 @@ func TestExistingGates(t *testing.T) {
 		{"a failed upgrade of another member", func(w *world) {
 			w.obs["k3s-3"].Record = &UpgradeRecord{State: RecordFailed, Version: newVer, SHA256: newSum, Replaces: oldSum, Detail: "k3s v1.34.2+k3s1 was not well"}
 		}, policy.Default, "k3s-1", plan.StatusBlocked, codeExistingFailed},
+		{"a failed upgrade to another release", func(w *world) {
+			w.obs["k3s-3"].Record = &UpgradeRecord{State: RecordFailed, Version: "v1.34.1+k3s1", SHA256: strings.Repeat("c", 64), Replaces: oldSum, Detail: "not Ready"}
+		}, policy.Default, "k3s-1", plan.StatusBlocked, codeExistingFailed},
+		{"a failed upgrade in a cluster at the declared release", func(w *world) {
+			for _, n := range nodes {
+				w.upgraded(n)
+			}
+			w.obs["k3s-3"].Record = &UpgradeRecord{State: RecordFailed, Version: newVer, SHA256: newSum, Replaces: oldSum, Detail: "another member was not healthy"}
+		}, policy.Default, "k3s-1", plan.StatusBlocked, codeExistingFailed},
 		{"an upgrade under way", func(w *world) {
 			w.obs["k3s-2"].Record = &UpgradeRecord{State: RecordUpgrading, Version: newVer, SHA256: newSum, Replaces: oldSum}
 		}, policy.Default, "k3s-1", plan.StatusWaiting, codeExistingHealth},
 		{"the unit runs another role", func(w *world) { w.obs["k3s-1"].Unit.Mode = "agent" }, policy.Default, "k3s-1", plan.StatusBlocked, codeExistingMismatch},
-		{"another join URL", func(w *world) { w.obs["k3s-2"].Unit.Server = "https://other.example.internal:6443" }, policy.Default, "k3s-2", plan.StatusBlocked, codeExistingMismatch},
-		{"an agent that names no server", func(w *world) { w.obs["k3s-4"].Unit.Server = "" }, policy.Default, "k3s-4", plan.StatusBlocked, codeExistingMismatch},
+		{"another join URL", func(w *world) { w.obs["k3s-2"].Unit.JoinSHA256 = JoinDigest("https://192.0.2.99:6443") }, policy.Default, "k3s-2", plan.StatusBlocked, codeExistingMismatch},
+		{"an agent that names no server", func(w *world) { w.obs["k3s-4"].Unit.JoinSHA256 = "" }, policy.Default, "k3s-4", plan.StatusBlocked, codeExistingMismatch},
 		{"no binary", func(w *world) { w.obs["k3s-1"].Binary = BinaryState{} }, policy.Default, "k3s-1", plan.StatusBlocked, codeExistingMismatch},
 		{"no Kubernetes node of the machine's name", func(w *world) {
 			for _, n := range nodes {
@@ -595,11 +604,39 @@ func TestExistingEtcdMembersByName(t *testing.T) {
 	}
 }
 
-// The apply waits for the result as long as an upgrade may take on the node, so that a slow one that
-// goes well does not end with an unknown outcome.
-func TestExistingUpgradeWaitCoversItsParts(t *testing.T) {
-	checks := 5 * (30*time.Second + 10*time.Second*4) // the looks around the upgrade: kubectl and etcd
-	if parts := DownloadTimeout + SnapshotTimeout + ReadyTimeout + RollbackTimeout + 2*pollInterval + checks; UpgradeWait < parts+time.Minute {
-		t.Errorf("UpgradeWait %s is shorter than the parts of an upgrade (%s) with a minute of margin", UpgradeWait, parts)
+// The plan never shows the URL a member joins at (it may be an address): only whether it is the
+// declared one.
+func TestExistingJoinURLIsNotShown(t *testing.T) {
+	w := newWorld()
+	w.obs["k3s-2"].Unit.JoinSHA256 = JoinDigest("https://192.0.2.99:6443")
+	p := build(t, clusterAt(t, oldVer, oldSum), w, policy.Default)
+	c := changeOf(t, p, "k3s-2")
+	expect(t, c, plan.StatusBlocked, codeExistingMismatch)
+	if !strings.Contains(c.Note.Message, "joins another URL than the declared join URL") || strings.Contains(string(p.Canonical()), "192.0.2.99") {
+		t.Errorf("%s", c.Note.Message)
+	}
+}
+
+// A held node's part says so, has no upgrade, and the next publish of a node no longer held takes the
+// mark away (Protect, which comes after it, puts it back while the node is held).
+func TestExistingHeldPart(t *testing.T) {
+	rev := &noderev.Revision{}
+	setExistingPart(rev, ExistingPart{Member: &Member{Role: "server"}})
+	protectExisting(rev)
+	if p := existingPartOf(rev); p.Member == nil || !p.Member.Held || checkExistingPart(rev.Ext[ExistingName]) != nil {
+		t.Fatalf("%+v", p.Member)
+	}
+	held := encodeExisting(ExistingPart{Member: &Member{Role: "server", Held: true, Upgrade: &ExistingUpgrade{Version: newVer, SHA256: newSum, Replaces: oldSum, Unit: "k3s",
+		Snapshot: SnapshotName(newVer), Servers: servers3, Grant: noderev.Once{Operation: "op-aaaaaaaaaaaaaaaaaaaaaaaa", Attempt: 1, Action: ActionUpgradeExisting}}}})
+	if checkExistingPart(held) == nil {
+		t.Error("a held node with an upgrade is accepted")
+	}
+	add, err := publishExisting(context.Background(), nil, clusterAt(t, oldVer, oldSum), "k3s-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(rev)
+	if p := existingPartOf(rev); p.Member == nil || p.Member.Held {
+		t.Errorf("%+v", p.Member)
 	}
 }

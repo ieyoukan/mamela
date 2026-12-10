@@ -108,6 +108,20 @@ func (r Resource) Node() string {
 	return ""
 }
 
+// Services are the services on its node that the resource may start, stop, restart or reload, as
+// declared: a NodeService's own, and what an extension's kind says (KindDef.Services).
+func (r Resource) Services() []string {
+	switch {
+	case r.NodeService != nil:
+		return []string{r.NodeService.Service}
+	case r.Ext != nil:
+		if d, ok := extKinds[r.Kind]; ok && d.Services != nil {
+			return d.Services(r.Ext)
+		}
+	}
+	return nil
+}
+
 // NetworkMode is how a machine gets its IPv4 address. A declaration always says which: there is no
 // default.
 type NetworkMode string

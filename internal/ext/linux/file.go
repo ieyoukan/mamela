@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -89,6 +90,10 @@ var fileKind = kind{
 				Reload: s.Reload, Restart: s.Restart}
 		},
 		Node: func(spec any) string { return spec.(*FileSpec).Node },
+		Services: func(spec any) []string {
+			s := spec.(*FileSpec)
+			return append(slices.Clone(s.Restart), s.Reload...)
+		},
 		Fields: func(spec any) map[string]string {
 			s := spec.(*FileSpec)
 			return map[string]string{"path": s.Path, "sha256": ContentSHA256(s.Content)}

@@ -436,7 +436,10 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 			// The node whose mamelet was found to take the part above.
 			return fmt.Errorf("%s: the grant is for node %s, the resource is on %s", step.Op, g.Node, r.Node())
 		}
-		node, what, wait = g.Node, g.What, max(wait, g.Wait)
+		if wait, err = grantWait(wait, g.Wait); err != nil {
+			return fmt.Errorf("%s: %w", step.Op, err)
+		}
+		node, what = g.Node, g.What
 		grant = func(rev *noderev.Revision) error { return g.Put(rev, once) }
 	}
 
@@ -463,6 +466,19 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 		return nil
 	}
 	return p.await(ctx, node, what, step.OperationID, attempt, wait)
+}
+
+// MaxGrantWait is the longest an extension's grant may ask the apply to wait for mamelet's result
+// (Grant.Wait): an operation that takes longer is not one a single apply waits for.
+const MaxGrantWait = 2 * time.Hour
+
+// grantWait is how long the apply waits for the result of a grant that asks for asked: the
+// provider's wait, or longer when the grant asks, never more than MaxGrantWait.
+func grantWait(wait, asked time.Duration) (time.Duration, error) {
+	if asked > MaxGrantWait {
+		return 0, fmt.Errorf("the grant asks the apply to wait %s for mamelet's result, more than %s", asked, MaxGrantWait)
+	}
+	return max(wait, asked), nil
 }
 
 // GrantGrace is how long a grant stays good after the apply that issued it has stopped waiting for

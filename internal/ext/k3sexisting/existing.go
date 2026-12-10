@@ -199,6 +199,28 @@ func checkExisting(g *graph.Graph, v *graph.Validator) {
 				"declare every server of the cluster (K3s.Existing(servers: [...]))")
 		}
 	}
+	// A declared start, stop, restart or reload of k3s on a member restarts it outside the cluster's
+	// gates (one member at a time, only while the cluster is healthy): a file of several members
+	// would restart them all in one apply, and etcd would lose its quorum. Refused.
+	memberOf := map[string]string{}
+	for _, r := range g.Resources {
+		if s := ExistingOf(r); s != nil {
+			memberOf[s.Node] = s.Cluster
+		}
+	}
+	for _, r := range g.Sorted() {
+		cluster, ok := memberOf[r.Node()]
+		if !ok || ExistingOf(r) != nil {
+			continue
+		}
+		for _, svc := range r.Services() {
+			if u := strings.TrimSuffix(svc, ".service"); u == unitK3s || u == unitK3sAgent {
+				v.Problem(r, graph.CodeConflict, "spec", fmt.Sprintf("%s would start, stop, restart or reload %s on %s, a member of the existing k3s cluster %s: only an approved upgrade restarts k3s there, one member at a time and only while the cluster is healthy (ADR 0019)",
+					r.ID(), svc, r.Node(), cluster),
+					"take k3s out of the services the resource restarts or reloads, and do not declare k3s as a NodeService on a member; a change of k3s's own configuration is made by hand, one member at a time")
+			}
+		}
+	}
 	legacy := map[string]bool{}
 	for _, r := range g.Resources {
 		if k := k3s.SpecOf(r); k != nil {

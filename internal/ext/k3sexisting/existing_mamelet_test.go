@@ -19,6 +19,7 @@ import (
 
 	"github.com/ieyoukan/mamela/internal/mamelet"
 	"github.com/ieyoukan/mamela/internal/noderev"
+	"github.com/ieyoukan/mamela/internal/provider/node"
 )
 
 // The token as it is on a member: in the token file, in config.yaml and in the unit's arguments. No
@@ -103,6 +104,8 @@ type fakeNode struct {
 	onSnapshot, onRestart func(f *fakeNode)
 	// versionOut replaces what `k3s --version` says.
 	versionOut string
+	// restartFails says whether the restart fails (it runs onRestart first).
+	restartFails func(f *fakeNode) bool
 }
 
 func newFakeNode(t *testing.T, name, role string) *fakeNode {
@@ -132,7 +135,13 @@ func newFakeNode(t *testing.T, name, role string) *fakeNode {
 		t.Fatal(err)
 	}
 	oldSleep, oldNow, oldProbe, oldDisk := existingSleep, existingNow, etcdProbe, diskSpace
-	existingSleep = func(context.Context, time.Duration) error { f.now = f.now.Add(pollInterval); return nil }
+	existingSleep = func(ctx context.Context, _ time.Duration) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f.now = f.now.Add(pollInterval)
+		return nil
+	}
 	existingNow = func() time.Time { return f.now }
 	etcdProbe = func(_ context.Context, _ system, peers map[string]string) (*EtcdState, map[string]string) {
 		if f.etcdHook != nil {
@@ -197,6 +206,10 @@ func (f *fakeNode) Run(_ context.Context, program string, args []string, _ []str
 			if f.onRestart != nil {
 				f.onRestart(f)
 			}
+			if f.restartFails != nil && f.restartFails(f) {
+				f.commands = append(f.commands, "(failed)")
+				return nil, []byte("Job for k3s.service canceled."), 1, nil
+			}
 			f.running, f.started = f.onDisk(), time.Now().Unix()+5
 			return nil, nil, 0, nil
 		}
@@ -258,7 +271,11 @@ func (f *fakeNode) member(op string) Member {
 }
 
 func (f *fakeNode) upgrade(op string) (string, string, bool) {
-	return system{f.sys}.upgradeExisting(context.Background(), f.name, f.member(op))
+	return f.upgradeIn(context.Background(), op)
+}
+
+func (f *fakeNode) upgradeIn(ctx context.Context, op string) (string, string, bool) {
+	return system{f.sys}.upgradeExisting(ctx, f.name, f.member(op))
 }
 
 func (f *fakeNode) observe() ExistingObserved {
@@ -271,11 +288,11 @@ func TestObserveAnInstallScriptServer(t *testing.T) {
 	f := newFakeNode(t, "k3s-2", "server")
 	o := f.observe()
 	if o.Binary.Version != oldVer || o.Binary.SHA256 != sumOf(binaryOf(oldVer)) || o.Unit.Name != "k3s" || o.Unit.Mode != "server" ||
-		o.Unit.Origin != originInstall || o.Unit.Server != join || !o.Config.Exists || !o.Config.ClusterInit || !o.Running || o.Stale ||
+		o.Unit.Origin != originInstall || o.Unit.JoinSHA256 != JoinDigest(join) || !o.Config.Exists || !o.Config.ClusterInit || !o.Running || o.Stale ||
 		len(o.Nodes) != 2 || !o.Nodes[0].Ready || o.Etcd == nil || !o.Etcd.Healthy(servers3) || o.Record != nil || o.Error != "" {
 		t.Errorf("%+v", o)
 	}
-	if raw := string(encodeExisting(o)); strings.Contains(raw, secret) || strings.Contains(raw, "do-not-leak") {
+	if raw := string(encodeExisting(o)); strings.Contains(raw, secret) || strings.Contains(raw, "do-not-leak") || strings.Contains(raw, "example.internal") {
 		t.Errorf("the report has the token: %s", raw)
 	}
 	for _, c := range f.commands {
@@ -288,7 +305,7 @@ func TestObserveAnInstallScriptServer(t *testing.T) {
 func TestObserveAnAgentNamedK3s(t *testing.T) {
 	f := newFakeNode(t, "k3s-4", "agent")
 	o := f.observe()
-	if o.Unit.Name != "k3s" || o.Unit.Mode != "agent" || o.Unit.Server != join || o.Etcd != nil || len(o.Nodes) != 1 || o.Nodes[0].Name != "k3s-4" {
+	if o.Unit.Name != "k3s" || o.Unit.Mode != "agent" || o.Unit.JoinSHA256 != JoinDigest(join) || o.Etcd != nil || len(o.Nodes) != 1 || o.Nodes[0].Name != "k3s-4" {
 		t.Errorf("%+v", o)
 	}
 	if !slices.ContainsFunc(f.commands, func(c string) bool { return strings.Contains(c, "get node k3s-4") }) {
@@ -297,13 +314,13 @@ func TestObserveAnAgentNamedK3s(t *testing.T) {
 }
 
 func TestParseUnitAndConfig(t *testing.T) {
-	if u := ParseUnit("[Service]\nExecStart=/usr/local/bin/k3s server --cluster-init --server=https://192.0.2.10:6443/\n"); u.Mode != "server" || !u.ClusterInit || u.Server != "https://192.0.2.10:6443/" || u.Origin != originOther {
+	if u := ParseUnit("[Service]\nExecStart=/usr/local/bin/k3s server --cluster-init --server=https://192.0.2.10:6443/\n"); u.Mode != "server" || !u.ClusterInit || u.JoinSHA256 != JoinDigest("https://192.0.2.10:6443") || u.Origin != originOther {
 		t.Errorf("%+v", u)
 	}
-	if u := ParseUnit("[Service]\nExecStart=/usr/local/bin/k3s agent -s ${K3S_URL}\n"); u.Mode != "agent" || u.Server != "" {
+	if u := ParseUnit("[Service]\nExecStart=/usr/local/bin/k3s agent -s ${K3S_URL}\n"); u.Mode != "agent" || u.JoinSHA256 != "" {
 		t.Errorf("a variable is not a join URL: %+v", u)
 	}
-	if c := ParseConfig("server: \"https://k3s.example.internal:6443\" # vip\ncluster-init: false\n  server: https://nested.example:1\n"); c.Server != join || c.ClusterInit {
+	if c := ParseConfig("server: \"https://k3s.example.internal:6443\" # vip\ncluster-init: false\n  server: https://nested.example:1\n"); c.JoinSHA256 != JoinDigest(join) || c.ClusterInit {
 		t.Errorf("%+v", c)
 	}
 }
@@ -740,5 +757,185 @@ func TestRedact(t *testing.T) {
 		if got := redact(in); got != want {
 			t.Errorf("redact(%q)\n = %q\nwant %q", in, got, want)
 		}
+	}
+}
+
+// mamelet stopped (SIGTERM) while it waits for the node after the restart: it decides and records
+// nothing, and Recover finishes the upgrade at the next round. On an agent, too.
+func TestAStoppedMameletLeavesTheUpgradeToRecover(t *testing.T) {
+	for _, role := range []string{"server", "agent"} {
+		t.Run(role, func(t *testing.T) {
+			name := map[string]string{"server": "k3s-2", "agent": "k3s-4"}[role]
+			f := newFakeNode(t, name, role)
+			f.readyAt = func(v string) bool { return v != newVer }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.onRestart = func(f *fakeNode) {
+				if f.running == oldVer {
+					cancel() // mamelet gets SIGTERM during the restart
+				}
+			}
+			outcome, detail, changed := f.upgradeIn(ctx, op1)
+			if outcome != "" || detail != "" || !changed {
+				t.Fatalf("%q %q %v", outcome, detail, changed)
+			}
+			if r := f.record(); r == nil || r.State != RecordUpgrading || f.onDisk() != newVer || f.restarts() != 1 {
+				t.Fatalf("record %+v, binary %s, %d restarts", r, f.onDisk(), f.restarts())
+			}
+			// The next round, after the deadline: Recover rolls back.
+			f.now = f.now.Add(ReadyTimeout + 2*time.Minute)
+			recoverExisting(context.Background(), f.sys)
+			if r := f.record(); r == nil || r.State != RecordFailed || f.onDisk() != oldVer || f.running != oldVer || !strings.Contains(r.Detail, "well again") {
+				t.Errorf("record %+v, binary %s, running %s", r, f.onDisk(), f.running)
+			}
+		})
+	}
+}
+
+// A restart that failed is never reported as done.
+func TestARollbackWhoseRestartFailsSaysSo(t *testing.T) {
+	f := newFakeNode(t, "k3s-4", "agent")
+	f.readyAt = func(v string) bool { return v != newVer }
+	f.restartFails = func(f *fakeNode) bool { return f.running == newVer }
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || !strings.Contains(detail, "restarting k3s failed") || strings.Contains(detail, "and restarted") {
+		t.Errorf("%s: %s", outcome, detail)
+	}
+	if r := f.record(); r == nil || r.State != RecordFailed || !strings.Contains(r.Detail, "may still run "+newVer) {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A failure that cannot be recorded stops everything: no rollback, no restart.
+func TestNoRollbackWithoutTheFailureOnRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	f := newFakeNode(t, "k3s-2", "server")
+	f.readyAt = func(v string) bool { return v != newVer }
+	dir := f.sys.Path("/var/lib/mamelet")
+	f.onRestart = func(f *fakeNode) {
+		if f.running == oldVer {
+			os.Chmod(dir, 0o500)
+		}
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeFailed || !strings.Contains(detail, "could not record the failure") {
+		t.Errorf("%s: %s", outcome, detail)
+	}
+	if f.onDisk() != newVer || f.restarts() != 1 {
+		t.Errorf("binary %s, %d restarts", f.onDisk(), f.restarts())
+	}
+	os.Chmod(dir, 0o700)
+	if r := f.record(); r == nil || r.State != RecordUpgrading {
+		t.Errorf("the record: %+v", r)
+	}
+}
+
+// A failure of another release is not overwritten by a new upgrade: a person looks at it first.
+func TestAnEarlierFailureOfAnotherReleaseBlocks(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	saveUpgradeRecord(f.sys.Path("/var/lib/mamelet"), upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordFailed, Version: "v1.34.1+k3s1",
+		SHA256: sumOf(binaryOf("v1.34.1+k3s1")), Replaces: sumOf(binaryOf(oldVer)), Detail: "it was not Ready"}, Node: f.name, Role: f.role, Unit: "k3s"})
+	outcome, detail, _ := f.upgrade(op1)
+	if outcome != noderev.OutcomeRefused || !strings.Contains(detail, "failed before") || f.onDisk() != oldVer {
+		t.Errorf("%s: %s", outcome, detail)
+	}
+	if r := f.record(); r == nil || r.Version != "v1.34.1+k3s1" || r.Detail != "it was not Ready" {
+		t.Errorf("the record was overwritten: %+v", r)
+	}
+}
+
+// On a node that is observe-only or protected now, Recover restarts nothing: it records the failure.
+// mamelet learns it from the revision (the part says held) and keeps it in its record.
+func TestRecoverRestartsNothingOnAHeldNode(t *testing.T) {
+	f := newFakeNode(t, "k3s-2", "server")
+	f.write(previousBinary, binaryOf(oldVer), 0o755)
+	f.write(k3sBinary, binaryOf(newVer), 0o755)
+	f.running = newVer
+	f.readyAt = func(v string) bool { return v != newVer }
+	saveUpgradeRecord(f.sys.Path("/var/lib/mamelet"), upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordUpgrading, Version: newVer,
+		SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer))}, Node: f.name, Role: f.role, Unit: "k3s", Servers: servers3,
+		Operation: op1, Attempt: 1, Deadline: f.now.Add(-time.Minute).Unix()})
+	rev := &noderev.Revision{Node: f.name}
+	setExistingPart(rev, ExistingPart{Member: &Member{Role: "server"}})
+	protectExisting(rev)
+	rep := noderev.Report{}
+	observeExistingNode(context.Background(), f.sys, rev, &rep)
+	if r := f.record(); r == nil || !r.Held {
+		t.Fatalf("the record does not say held: %+v", r)
+	}
+	recoverExisting(context.Background(), f.sys)
+	if r := f.record(); r == nil || r.State != RecordFailed || !strings.Contains(r.Detail, "observe-only or protected") || f.onDisk() != newVer || f.restarts() != 0 {
+		t.Errorf("record %+v, binary %s, %d restarts", r, f.onDisk(), f.restarts())
+	}
+	// Taken out of observe-only again: the next revision says so, and the record forgets it.
+	g := newFakeNode(t, "k3s-2", "server")
+	saveUpgradeRecord(g.sys.Path("/var/lib/mamelet"), upgradeFile{UpgradeRecord: UpgradeRecord{State: RecordUpgrading, Version: newVer,
+		SHA256: sumOf(binaryOf(newVer)), Replaces: sumOf(binaryOf(oldVer))}, Node: g.name, Role: g.role, Unit: "k3s", Held: true, Deadline: g.now.Unix()})
+	rev = &noderev.Revision{Node: g.name}
+	setExistingPart(rev, ExistingPart{Member: &Member{Role: "server"}})
+	observeExistingNode(context.Background(), g.sys, rev, &rep)
+	if r := g.record(); r == nil || r.Held {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Where the snapshots go is resolved as k3s does: the unit's flags over config.yaml.d (the last file
+// wins) over config.yaml. Another data directory, or a value mamelet cannot read, is refused.
+func TestWhereTheSnapshotsGo(t *testing.T) {
+	for name, c := range map[string]struct {
+		files map[string]string
+		unit  string
+		want  string
+		err   string
+	}{
+		"the default":            {want: snapshotsDir},
+		"config.yaml":            {files: map[string]string{k3sConfig: "etcd-snapshot-dir: /srv/a\n"}, want: "/srv/a"},
+		"config.yaml.d wins":     {files: map[string]string{k3sConfig: "etcd-snapshot-dir: /srv/a\n", k3sConfigDir + "/10-x.yaml": "etcd-snapshot-dir: /srv/b\n", k3sConfigDir + "/20-y.yml": "etcd-snapshot-dir: '/srv/c'\n", k3sConfigDir + "/notes.txt": "etcd-snapshot-dir: /srv/z\n"}, want: "/srv/c"},
+		"the unit's flag wins":   {files: map[string]string{k3sConfigDir + "/10-x.yaml": "etcd-snapshot-dir: /srv/b\n"}, unit: "--etcd-snapshot-dir=/srv/u", want: "/srv/u"},
+		"another data-dir":       {files: map[string]string{k3sConfigDir + "/10-x.yaml": "data-dir: /data/k3s\n"}, err: "default data directory"},
+		"data-dir in the unit":   {unit: "-d /data/k3s", err: "default data directory"},
+		"the default data-dir":   {files: map[string]string{k3sConfig: "data-dir: /var/lib/rancher/k3s/\n"}, want: snapshotsDir},
+		"a value it cannot read": {files: map[string]string{k3sConfigDir + "/10-x.yaml": "etcd-snapshot-dir:\n  - /srv/a\n"}, err: "not an absolute path"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeNode(t, "k3s-2", "server")
+			os.Remove(filepath.Join(f.root, k3sConfig))
+			for path, text := range c.files {
+				f.write(path, []byte(text), 0o600)
+			}
+			if c.unit != "" {
+				f.write(k3sUnit, []byte(strings.Replace(installServerUnit, "    server \\", "    server \\\n\t'"+strings.ReplaceAll(c.unit, " ", "' '")+"' \\", 1)), 0o644)
+			}
+			got, err := system{f.sys}.k3sDirs("k3s")
+			switch {
+			case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
+				t.Errorf("err = %v, want %q", err, c.err)
+			case c.err == "" && (err != nil || got != c.want):
+				t.Errorf("%q %v, want %q", got, err, c.want)
+			}
+		})
+	}
+	// An upgrade refuses what it cannot resolve.
+	f := newFakeNode(t, "k3s-2", "server")
+	f.write(k3sConfigDir+"/10-x.yaml", []byte("data-dir: /data/k3s\n"), 0o600)
+	if outcome, detail, _ := f.upgrade(op1); outcome != noderev.OutcomeRefused || !strings.Contains(detail, "default data directory") {
+		t.Errorf("%s: %s", outcome, detail)
+	}
+}
+
+func TestTheUpgradeWaitBoundsEveryPart(t *testing.T) {
+	look := 30*time.Second + 30*time.Second + 10*time.Second*(1+9)
+	worst := 10*time.Minute + 5*time.Minute + 2*2*time.Minute + 5*time.Minute + 3*time.Minute + 6*look + 2*5*time.Second
+	if LookTimeout != look || UpgradeWorstCase != worst {
+		t.Errorf("look %s (%s), worst case %s (%s)", LookTimeout, look, UpgradeWorstCase, worst)
+	}
+	if UpgradeWait < worst+5*time.Minute || UpgradeWait < 45*time.Minute || UpgradeWait > node.MaxGrantWait {
+		t.Errorf("UpgradeWait %s: the worst case is %s, and the cap %s", UpgradeWait, worst, node.MaxGrantWait)
+	}
+	if mamelet.StartTimeout > RestartTimeout {
+		t.Errorf("a restart may take %s, more than the %s counted", mamelet.StartTimeout, RestartTimeout)
 	}
 }

@@ -92,11 +92,27 @@ func observeExistingNode(ctx context.Context, sys *mamelet.System, rev *noderev.
 	if m == nil {
 		return
 	}
-	o := system{sys}.observeExisting(ctx, m.Role, rev.Node)
+	s := system{sys}
+	s.markHeld(m.Held)
+	o := s.observeExisting(ctx, m.Role, rev.Node)
 	if rep.Ext == nil {
 		rep.Ext = map[string]jsontext.Value{}
 	}
 	rep.Ext[ExistingName] = encodeExisting(o)
+}
+
+// markHeld keeps in the record of an upgrade under way whether the node is held (observe-only or
+// protected) as the revision says: Recover, which runs before the next revision is fetched, then
+// restarts nothing on a held node.
+func (s system) markHeld(held bool) {
+	dir := s.stateDir()
+	if dir == "" {
+		return
+	}
+	if rec, err := loadUpgradeRecord(dir); err == nil && rec != nil && rec.State == RecordUpgrading && rec.Held != held {
+		rec.Held = held
+		_ = saveUpgradeRecord(dir, *rec) // if it cannot be written, neither can the failure Recover writes before any restart
+	}
 }
 
 // observeExisting observes a member, read-only.
@@ -252,7 +268,7 @@ func (s system) unitState() (UnitState, error) {
 }
 
 // ParseUnit reads what Mamela needs of a k3s unit: who wrote it (as its text says), the mode its
-// ExecStart runs (server or agent), its --server and --cluster-init. Nothing else of it is kept: an
+// ExecStart runs (server or agent), its --server (as JoinDigest) and --cluster-init. Nothing else of it is kept: an
 // ExecStart may hold a token (--token), and it is never reported.
 func ParseUnit(text string) UnitState {
 	var u UnitState
@@ -270,6 +286,7 @@ func ParseUnit(text string) UnitState {
 		return u
 	}
 	args = args[1:]
+	server := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -278,14 +295,14 @@ func ParseUnit(text string) UnitState {
 		case a == "--cluster-init":
 			u.ClusterInit = true
 		case (a == "--server" || a == "-s") && i+1 < len(args):
-			u.Server = args[i+1]
+			server = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--server="):
-			u.Server = strings.TrimPrefix(a, "--server=")
+			server = strings.TrimPrefix(a, "--server=")
 		}
 	}
-	if !ValidJoin(strings.TrimSuffix(u.Server, "/")) {
-		u.Server = "" // something else (a variable, a typo): not a URL Mamela compares
+	if ValidJoin(strings.TrimSuffix(server, "/")) { // else something else (a variable, a typo): not a URL Mamela compares
+		u.JoinSHA256 = JoinDigest(server)
 	}
 	return u
 }
@@ -327,7 +344,8 @@ func (s system) configState() ConfigState {
 	return c
 }
 
-// ParseConfig reads config.yaml's top-level server and cluster-init, as plain YAML scalars.
+// ParseConfig reads config.yaml's top-level server (as JoinDigest) and cluster-init, as plain YAML
+// scalars.
 func ParseConfig(text string) ConfigState {
 	var c ConfigState
 	for _, line := range strings.Split(text, "\n") {
@@ -346,7 +364,7 @@ func ParseConfig(text string) ConfigState {
 		switch strings.TrimSpace(key) {
 		case "server":
 			if ValidJoin(strings.TrimSuffix(value, "/")) {
-				c.Server = value
+				c.JoinSHA256 = JoinDigest(value)
 			}
 		case "cluster-init":
 			c.ClusterInit = value == "true"
@@ -358,7 +376,9 @@ func ParseConfig(text string) ConfigState {
 // unitProcess says whether the unit runs and whether its process started before the binary on disk
 // was written (as k3sProcess, for a unit of either name).
 func (s system) unitProcess(ctx context.Context, unit string) (running, stale bool) {
-	out, err := s.Run(ctx, progSystemctl, []string{"show", "--timestamp=unix", "--property=ActiveState,ExecMainStartTimestamp", "--", unit})
+	cctx, cancel := context.WithTimeout(ctx, SystemctlTimeout)
+	defer cancel()
+	out, err := s.Run(cctx, progSystemctl, []string{"show", "--timestamp=unix", "--property=ActiveState,ExecMainStartTimestamp", "--", unit})
 	if err != nil {
 		return false, false
 	}
@@ -388,7 +408,7 @@ const k3sNodeFormat = `jsonpath={.metadata.name}{"\t"}{.status.nodeInfo.kubeletV
 // kubeNodes reads the Kubernetes nodes with the kubeconfig (a fixed, read-only command): every node,
 // or only the one named (an agent's kubelet may read its own node only).
 func (s system) kubeNodes(ctx context.Context, kubeconfig, name string) ([]NodeState, error) {
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, KubectlTimeout)
 	defer cancel()
 	args := []string{"kubectl", "get", "nodes", "--output=" + k3s.NodesFormat}
 	if name != "" {
@@ -426,7 +446,7 @@ func (s system) etcdStatus(ctx context.Context, peers map[string]string) (*EtcdS
 	if !pool.AppendCertsFromPEM(ca) {
 		return &EtcdState{Error: "the etcd CA is not a PEM certificate"}, nil
 	}
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil,
+	client := &http.Client{Timeout: EtcdCallTimeout, Transport: &http.Transport{Proxy: nil,
 		TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 	var list struct {
 		Members []struct {
@@ -446,10 +466,17 @@ func (s system) etcdStatus(ctx context.Context, peers map[string]string) (*EtcdS
 		if len(peers) == 0 {
 			return &EtcdState{Error: "the member list cannot be read: " + redact(err.Error())}, nil
 		}
-		for _, name := range slices.Sorted(maps.Keys(peers)) {
+		names := slices.Sorted(maps.Keys(peers))
+		if len(names) > MaxEtcdMembers {
+			names = names[:MaxEtcdMembers]
+		}
+		for _, name := range names {
 			e.Members = append(e.Members, EtcdMember{Name: name, Healthy: healthy(peers[name])})
 		}
 		return e, peers
+	}
+	if len(list.Members) > MaxEtcdMembers {
+		return &EtcdState{Error: fmt.Sprintf("etcd has %d members, more than the %d mamelet asks for their health", len(list.Members), MaxEtcdMembers)}, nil
 	}
 	urls := map[string]string{}
 	for _, m := range list.Members {
@@ -499,10 +526,12 @@ type upgradeFile struct {
 	Unit string `json:"unit"`
 	// Servers are the declared servers (etcd's whole membership); Peers their etcd members' client
 	// URLs as the local member listed them before the upgrade, to ask them when it does not answer.
-	Servers   []string          `json:"servers,omitempty"`
-	Peers     map[string]string `json:"peers,omitempty"`
-	Operation string            `json:"operation"`
-	Attempt   int               `json:"attempt"`
+	Servers []string          `json:"servers,omitempty"`
+	Peers   map[string]string `json:"peers,omitempty"`
+	// Held: the last revision said the node is observe-only or protected (Recover restarts nothing).
+	Held      bool   `json:"held,omitempty"`
+	Operation string `json:"operation"`
+	Attempt   int    `json:"attempt"`
 	// Deadline (unix seconds): an upgrade not Ready by then is rolled back.
 	Deadline int64 `json:"deadline"`
 }
@@ -702,27 +731,45 @@ func (s system) waitWell(ctx context.Context, role, node, version, unit string, 
 
 // failed ends an upgrade whose node or cluster was not well in time (w: as last seen). It records
 // the failure first, so that no interruption loses it (the cluster's upgrade stops on it). Then only
-// when this node is the one not well, it puts the previous binary back and restarts k3s (rollback);
-// when only the rest of the cluster is not well, it restarts nothing more and leaves the new release.
-// It says what it did.
-func (s system) failed(ctx context.Context, dir string, rec upgradeFile, why string, w wellness) string {
+// when this node is the one not well, and the node is not held (observe-only or protected), it puts
+// the previous binary back and restarts k3s (rollback); when only the rest of the cluster is not
+// well, it restarts nothing more and leaves the new release. It says what it did.
+//
+// recorded is false when it changed and recorded nothing: mamelet is stopping (ctx is done), or the
+// failure could not be written. The record then still says upgrading, and Recover decides at the
+// next round; nothing is restarted without the failure on record first.
+func (s system) failed(ctx context.Context, dir string, rec upgradeFile, why string, w wellness) (detail string, recorded bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
 	rec.State = RecordFailed
-	if w.self == "" {
+	switch {
+	case w.self == "":
 		rec.Detail = redact(why + "; this node runs " + rec.Version + " and is well, but the rest of the cluster is not (" + w.others +
 			"), so mamelet left it at " + rec.Version + " and restarted nothing more: look at the cluster now")
-		_ = saveUpgradeRecord(dir, rec)
-		return rec.Detail
+	case rec.Held:
+		rec.Detail = redact(why + "; the node is observe-only or protected now, so mamelet did not put the previous binary back or restart k3s: look at the node, and put back " +
+			previousBinary + " by hand if it is needed")
+	default:
+		rec.Detail = redact(why + "; mamelet began to put the previous binary back (if this stays, it was cut short: look at the node)")
 	}
-	rec.Detail = redact(why + "; mamelet began to put the previous binary back (if this stays, it was cut short: look at the node)")
-	_ = saveUpgradeRecord(dir, rec)
+	if err := saveUpgradeRecord(dir, rec); err != nil {
+		return redact(why + "; mamelet could not record the failure (" + err.Error() + "), so it changed nothing more and restarted nothing: look at the node and mamelet's state directory"), false
+	}
+	if w.self == "" || rec.Held {
+		return rec.Detail, true
+	}
 	rec.Detail = redact(why + "; " + s.rollback(ctx, rec))
-	_ = saveUpgradeRecord(dir, rec)
-	return rec.Detail
+	if err := saveUpgradeRecord(dir, rec); err != nil {
+		return rec.Detail + " (the record of the failure still says that the rollback began: " + redact(err.Error()) + ")", true
+	}
+	return rec.Detail, true
 }
 
 // rollback puts the previous binary back (when it is the one the upgrade replaced) and restarts the
 // unit, then waits for the node. On a server it does so only when every other etcd member is healthy
-// just before: restarting it otherwise could take etcd's quorum away. It says what it did.
+// just before: restarting it otherwise could take etcd's quorum away. It says what it did, and never
+// that it restarted k3s when the restart failed.
 func (s system) rollback(ctx context.Context, rec upgradeFile) string {
 	prev, err := mamelet.FileSHA256(s.Path(previousBinary))
 	if err != nil || prev != rec.Replaces {
@@ -734,6 +781,9 @@ func (s system) rollback(ctx context.Context, rec upgradeFile) string {
 				w.others + "); look at the cluster now, and put back " + previousBinary + " by hand once it is safe"
 		}
 	}
+	if ctx.Err() != nil {
+		return "mamelet was stopped before it put the previous binary back; it changed nothing more: look at the node, and put back " + previousBinary + " by hand if it is needed"
+	}
 	tmp, err := s.copyBinary(previousBinary)
 	if err == nil {
 		if err = os.Rename(tmp, s.Path(k3sBinary)); err != nil {
@@ -743,7 +793,10 @@ func (s system) rollback(ctx context.Context, rec upgradeFile) string {
 	if err != nil {
 		return "putting the previous binary back failed (" + redact(err.Error()) + "): put it back by hand from " + previousBinary
 	}
-	_ = s.Restart(ctx, rec.Unit)
+	if err := s.Restart(ctx, rec.Unit); err != nil {
+		return "mamelet put the previous binary back, but restarting " + rec.Unit + " failed (" + redact(err.Error()) + "), so k3s may still run " + rec.Version +
+			": look at the node now, and restart " + rec.Unit + " by hand once the cluster is healthy"
+	}
 	again := s.waitWell(ctx, rec.Role, rec.Node, "", rec.Unit, rec.Servers, rec.Peers, RollbackTimeout)
 	if again.problem() != "" {
 		return "mamelet put the previous binary back and restarted " + rec.Unit + ", and the node or the cluster is not well on it either (" + again.problem() + "): look at the node now"
@@ -752,12 +805,14 @@ func (s system) rollback(ctx context.Context, rec upgradeFile) string {
 }
 
 // Free space an upgrade leaves on a file system it writes to, at least: spaceMargin, and
-// minFreePercent of the file system.
+// minFreePercent of the file system. The data directory is the default (dataDir refuses another).
 const (
 	spaceMargin    = 64 << 20
 	minFreePercent = 5
-	etcdDB         = "/var/lib/rancher/k3s/server/db/etcd/member/snap/db"
-	snapshotsDir   = "/var/lib/rancher/k3s/server/db/snapshots"
+	k3sDataDir     = "/var/lib/rancher/k3s"
+	etcdDB         = k3sDataDir + "/server/db/etcd/member/snap/db"
+	snapshotsDir   = k3sDataDir + "/server/db/snapshots"
+	k3sConfigDir   = "/etc/rancher/k3s/config.yaml.d"
 )
 
 // diskSpace is how many bytes of the file system of dir may still be written, and its size (a test
@@ -766,11 +821,16 @@ var diskSpace = statDisk
 
 // room says why the node has not the space an upgrade needs ("" it has): next to the binary, the new
 // release, the previous binary kept and a copy of it for a rollback (three binaries); on a server
-// also, where the snapshots go, twice etcd's database.
-func (s system) room(role string) string {
+// also, where the snapshots go, twice etcd's database. It needs to know where k3s keeps its data and
+// its snapshots (k3sDirs); what it cannot resolve is a reason too.
+func (s system) room(role, unit string) string {
 	fi, err := os.Stat(s.Path(k3sBinary))
 	if err != nil {
 		return "the k3s binary cannot be read: " + redact(err.Error())
+	}
+	dir, err := s.k3sDirs(unit)
+	if err != nil {
+		return redact(err.Error())
 	}
 	need := 3 * fi.Size()
 	if why := s.roomAt(filepath.Dir(s.Path(k3sBinary)), need, "the k3s binary's file system"); why != "" || role != noderev.K3sServer {
@@ -779,12 +839,6 @@ func (s system) room(role string) string {
 	db := int64(0)
 	if fi, err := os.Stat(s.Path(etcdDB)); err == nil {
 		db = fi.Size()
-	}
-	dir := snapshotsDir
-	if b, err := s.readSmall(k3sConfig); err == nil {
-		if d := configValue(string(b), "etcd-snapshot-dir"); strings.HasPrefix(d, "/") {
-			dir = filepath.Clean(d)
-		}
 	}
 	at := s.Path(dir)
 	for {
@@ -809,10 +863,84 @@ func (s system) roomAt(dir string, need int64, what string) string {
 	return ""
 }
 
-// configValue is the top-level scalar key of config.yaml ("" none).
-func configValue(text, key string) string {
+// k3sDirs is where k3s takes its etcd snapshots, as k3s resolves it: the flags of its unit over
+// config.yaml.d/*.yaml and *.yml (in the order of their names, the last wins) over config.yaml, else
+// the default. A data directory other than the default is refused (the etcd certificates and the
+// kubeconfigs mamelet reads are under it), as is a value mamelet cannot read as an absolute path.
+// The unit's environment files (which may hold the token) are not read: a K3S_DATA_DIR or
+// K3S_ETCD_SNAPSHOT_DIR there is not seen.
+func (s system) k3sDirs(unit string) (snapshots string, err error) {
+	type source struct{ name, text string }
+	var sources []source
+	if b, err := s.readSmall(k3sConfig); err == nil {
+		sources = append(sources, source{k3sConfig, string(b)})
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s cannot be read: %w", k3sConfig, err)
+	}
+	entries, err := os.ReadDir(s.Path(k3sConfigDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s cannot be read: %w", k3sConfigDir, err)
+	}
+	for _, e := range entries { // sorted by name
+		if e.IsDir() || !(strings.HasSuffix(e.Name(), ".yaml") || strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		name := k3sConfigDir + "/" + e.Name()
+		b, err := s.readSmall(name)
+		if err != nil {
+			return "", fmt.Errorf("%s cannot be read: %w", name, err)
+		}
+		sources = append(sources, source{name, string(b)})
+	}
+	values := map[string]string{}
+	for _, src := range sources {
+		for _, key := range []string{"data-dir", "etcd-snapshot-dir"} {
+			if v, ok := configKey(src.text, key); ok {
+				if !strings.HasPrefix(v, "/") {
+					return "", fmt.Errorf("%s of %s is not an absolute path mamelet can read (%q)", key, src.name, v)
+				}
+				values[key] = filepath.Clean(v)
+			}
+		}
+	}
+	unitPath := k3sUnit
+	if unit == unitK3sAgent {
+		unitPath = k3sAgentUnit
+	}
+	if b, err := s.readSmall(unitPath); err == nil {
+		args := execStart(string(b))
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			for _, f := range []struct{ key, flag, short string }{{"data-dir", "--data-dir", "-d"}, {"etcd-snapshot-dir", "--etcd-snapshot-dir", ""}} {
+				v, found := "", false
+				switch {
+				case (a == f.flag || (f.short != "" && a == f.short)) && i+1 < len(args):
+					v, found = args[i+1], true
+				case strings.HasPrefix(a, f.flag+"="):
+					v, found = strings.TrimPrefix(a, f.flag+"="), true
+				}
+				if found {
+					if !strings.HasPrefix(v, "/") {
+						return "", fmt.Errorf("%s of the unit %s is not an absolute path mamelet can read (%q)", f.flag, unit, v)
+					}
+					values[f.key] = filepath.Clean(v)
+				}
+			}
+		}
+	}
+	if d, ok := values["data-dir"]; ok && d != k3sDataDir {
+		return "", fmt.Errorf("k3s keeps its data in %s, not in %s: Mamela upgrades only a k3s with the default data directory", d, k3sDataDir)
+	}
+	if d, ok := values["etcd-snapshot-dir"]; ok {
+		return d, nil
+	}
+	return snapshotsDir, nil
+}
+
+// configKey is the top-level scalar key of a k3s config file, and whether the file has the key.
+func configKey(text, key string) (string, bool) {
 	for _, line := range strings.Split(text, "\n") {
-		k, v, ok := strings.Cut(line, ":")
+		k, v, ok := strings.Cut(strings.TrimRight(line, "\r"), ":")
 		if !ok || k != key {
 			continue
 		}
@@ -820,9 +948,9 @@ func configValue(text, key string) string {
 		if i := strings.Index(v, " #"); i >= 0 {
 			v = strings.TrimSpace(v[:i])
 		}
-		return strings.Trim(v, `'"`)
+		return strings.Trim(v, `'"`), true
 	}
-	return ""
+	return "", false
 }
 
 // actExisting carries out the upgrade grant (before mamelet's own update).
@@ -859,6 +987,9 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	if dir == "" {
 		return refused("mamelet has no state directory to keep a record of the upgrade in")
 	}
+	if m.Held {
+		return refused("the node is observe-only or protected")
+	}
 	if m.Role == noderev.K3sServer && !slices.Contains(u.Servers, node) {
 		return refused(fmt.Sprintf("the approved plan's servers (%s) do not include this node, %s", strings.Join(u.Servers, ", "), node))
 	}
@@ -868,8 +999,9 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	}
 	if rec != nil {
 		switch {
-		case rec.State == RecordFailed && rec.SHA256 == u.SHA256:
-			return refused("an upgrade of this node to " + rec.Version + " failed before (" + rec.Detail + "); remove " + recordName + " from mamelet's state directory to try again")
+		case rec.State == RecordFailed:
+			// Of this release or another: a person looks at it first, and removes the record.
+			return refused("an upgrade of this node to " + rec.Version + " failed before (" + rec.Detail + "); remove " + recordName + " from mamelet's state directory once you have looked at it, to upgrade again")
 		case rec.State == RecordUpgrading:
 			if rec.SHA256 == u.SHA256 && s.look(ctx, m.Role, node, u.Version, u.Unit, u.Servers, rec.Peers).problem() == "" {
 				os.Remove(filepath.Join(dir, recordName))
@@ -903,7 +1035,7 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 		return refused("the node is not well enough to be upgraded: " + why)
 	}
 	peers := w.peers
-	if why := s.room(m.Role); why != "" {
+	if why := s.room(m.Role, u.Unit); why != "" {
 		return refused("not enough free space: " + why)
 	}
 	dctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
@@ -947,6 +1079,12 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	}
 	restartErr := s.Restart(ctx, u.Unit)
 	w = s.waitWell(ctx, m.Role, node, u.Version, u.Unit, u.Servers, peers, ReadyTimeout)
+	if w.problem() != "" && ctx.Err() != nil {
+		// mamelet is stopping (SIGTERM): nothing more is decided or recorded. The record says
+		// upgrading, and Recover finishes or undoes it at the next round. No outcome is recorded
+		// either: the grant's attempt is carried out by then.
+		return "", "", true
+	}
 	if w.problem() == "" {
 		os.Remove(filepath.Join(dir, recordName))
 		well := "its Kubernetes node is Ready at " + u.Version
@@ -960,20 +1098,26 @@ func (s system) upgradeExisting(ctx context.Context, node string, m Member) (out
 	if restartErr != nil {
 		why = redact(restartErr.Error()) + "; " + why
 	}
-	detail = s.failed(ctx, dir, r, fmt.Sprintf("k3s %s was not well within %s of its restart (%s)", u.Version, ReadyTimeoutText, why), w)
+	detail, recorded := s.failed(ctx, dir, r, fmt.Sprintf("k3s %s was not well within %s of its restart (%s)", u.Version, ReadyTimeoutText, why), w)
+	if !recorded && ctx.Err() != nil {
+		return "", "", true
+	}
 	return noderev.OutcomeFailed, detail + "; the cluster's upgrade stops here (MAM-PLAN-0207)", true
 }
 
 func short(sum string) string { return sum[:min(12, len(sum))] }
 
 // recoverExisting finishes, at the start of a round, an upgrade mamelet was stopped in the middle of.
-// It restarts k3s only to put the previous binary back, and only as failed does: never when the old
-// process still runs (the restart never happened) or when the binary is neither the old nor the new
-// one (a person replaced it); those it records as failed, and the cluster's upgrade stops.
+// It restarts k3s only to put the previous binary back, and only as failed does (with the failure on
+// record first): never on a node that is observe-only or protected now (the record says so, from the
+// last revision mamelet saw), never when the old process still runs (the restart never happened), and
+// never when the binary is neither the old nor the new one (a person replaced it); those it records
+// as failed, and the cluster's upgrade stops. A record it cannot write stays as it is (upgrading),
+// and the next round decides again.
 func recoverExisting(ctx context.Context, sys *mamelet.System) {
 	s := system{sys}
 	dir := s.stateDir()
-	if dir == "" {
+	if dir == "" || ctx.Err() != nil {
 		return
 	}
 	rec, err := loadUpgradeRecord(dir)
@@ -983,10 +1127,13 @@ func recoverExisting(ctx context.Context, sys *mamelet.System) {
 	stop := func(detail string) {
 		r := *rec
 		r.State, r.Detail = RecordFailed, redact(detail)
-		_ = saveUpgradeRecord(dir, r)
+		_ = saveUpgradeRecord(dir, r) // if it cannot be written, the record stays upgrading: nothing was changed
 	}
 	bin, _ := mamelet.FileSHA256(s.Path(k3sBinary))
 	_, stale := s.unitProcess(ctx, rec.Unit)
+	if ctx.Err() != nil {
+		return
+	}
 	switch {
 	case bin == rec.Replaces && !stale:
 		os.Remove(filepath.Join(dir, recordName)) // stopped before the binary was replaced
