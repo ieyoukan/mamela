@@ -143,7 +143,7 @@ func newFakeNode(t *testing.T, name, role string) *fakeNode {
 		return nil
 	}
 	existingNow = func() time.Time { return f.now }
-	etcdProbe = func(_ context.Context, _ system, peers map[string]string) (*EtcdState, map[string]string) {
+	etcdProbe = func(_ context.Context, _ system, peers map[string]EtcdPeer) (*EtcdState, map[string]EtcdPeer) {
 		if f.etcdHook != nil {
 			f.etcdHook(f)
 		}
@@ -163,9 +163,9 @@ func newFakeNode(t *testing.T, name, role string) *fakeNode {
 			}
 			return e, peers
 		}
-		urls := map[string]string{}
-		for _, m := range members {
-			urls[m.Name] = "https://" + m.Name + ".example.internal:2379"
+		urls := map[string]EtcdPeer{}
+		for i, m := range members {
+			urls[m.Name] = EtcdPeer{URL: "https://" + m.Name + ".example.internal:2379", ID: uint64(i + 1)}
 		}
 		return &EtcdState{Members: members}, urls
 	}
@@ -927,7 +927,7 @@ func TestWhereTheSnapshotsGo(t *testing.T) {
 }
 
 func TestTheUpgradeWaitBoundsEveryPart(t *testing.T) {
-	look := 30*time.Second + 30*time.Second + 10*time.Second*(1+9)
+	look := 30*time.Second + 30*time.Second + 5*time.Second*(2+9)
 	worst := 10*time.Minute + 5*time.Minute + 2*2*time.Minute + 5*time.Minute + 3*time.Minute + 6*look + 2*5*time.Second
 	if LookTimeout != look || UpgradeWorstCase != worst {
 		t.Errorf("look %s (%s), worst case %s (%s)", LookTimeout, look, UpgradeWorstCase, worst)

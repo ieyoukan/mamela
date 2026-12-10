@@ -135,6 +135,8 @@ type EtcdMember struct {
 	Name    string `json:"name"`
 	Healthy bool   `json:"healthy,omitzero"`
 	Learner bool   `json:"learner,omitzero"`
+	// why it is not healthy, for mamelet's own messages (not reported: no field of the wire).
+	why string
 }
 
 // Healthy is whether etcd's members are exactly the servers (node names), none a learner, all

@@ -33,8 +33,8 @@ var existingCodes = []string{codeExistingOrder, codeExistingHealth, codeExisting
 // after it restarts k3s into a new release, for the node to be Ready at it (and a server's etcd
 // healthy with every member) before it decides the upgrade failed; RollbackTimeout how long it then
 // waits for the node to come back on the previous binary. Each look at the node and its cluster takes
-// at most LookTimeout (systemctl, kubectl, etcd's member list and each member's health, every call
-// bounded), and a restart at most RestartTimeout (mamelet.StartTimeout).
+// at most LookTimeout (systemctl, kubectl, and etcd: the local member's list and /health, and each
+// member's status, every call bounded), and a restart at most RestartTimeout (mamelet.StartTimeout).
 const (
 	DownloadTimeout  = 10 * time.Minute
 	SnapshotTimeout  = 5 * time.Minute
@@ -43,10 +43,10 @@ const (
 	RestartTimeout   = 2 * time.Minute
 	SystemctlTimeout = 30 * time.Second
 	KubectlTimeout   = 30 * time.Second
-	EtcdCallTimeout  = 10 * time.Second
+	EtcdCallTimeout  = 5 * time.Second
 	// MaxEtcdMembers is the most members mamelet asks for their health (more: etcd is not read).
 	MaxEtcdMembers = 9
-	LookTimeout    = SystemctlTimeout + KubectlTimeout + EtcdCallTimeout*(1+MaxEtcdMembers)
+	LookTimeout    = SystemctlTimeout + KubectlTimeout + EtcdCallTimeout*(2+MaxEtcdMembers)
 	// UpgradeWorstCase is the longest an upgrade takes on the node: the download, the snapshot, two
 	// restarts (the upgrade's and a rollback's), the waits for the node (each may end one look and
 	// one poll after its timeout), and six looks besides (before the download, before the snapshot,
@@ -554,7 +554,7 @@ func (c cluster) health(me member) (plan.Status, *plan.Note) {
 			}
 			return plan.StatusWaiting, &plan.Note{Code: codeExistingHealth,
 				Message: fmt.Sprintf("waits for the server %s to report etcd's health before the server %s is upgraded%s", s.spec.Node, me.spec.Node, why),
-				Hint:    "mamelet asks the local etcd with the server's own client certificate; if it never can, look at etcd on the server"}
+				Hint:    "mamelet (0.12.1 or later: 0.12.0 cannot read k3s's etcd, update it) reads the local etcd member at k3s's https://127.0.0.1:2382 and asks each member over gRPC, with the server's own etcd client certificate; if it never can, look at etcd on the server"}
 		case e.Membership(names) != "" && e.HealthyCount() == len(e.Members):
 			return plan.StatusBlocked, &plan.Note{Code: codeExistingMismatch,
 				Message: fmt.Sprintf("etcd of cluster %s has the members %s, as %s sees it, and the declared servers are %s (%s): a server's upgrade needs the declared servers to be etcd's whole membership", c.name, e.Names(), s.spec.Node, strings.Join(names, ", "), e.Membership(names)),
