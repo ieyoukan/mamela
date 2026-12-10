@@ -169,6 +169,15 @@ func main() { sdk.Serve(myprovider.Provider{}) }
 - **引き継げるもの:** 以前に別の形で Mamela が作ったもの（Proxmox では、旧組み込みプロバイダーの印を持つ VM）は、`Owned` ではなく `Adoptable` として返す。引き継ぎの明示操作だけが、これに触れられる。取り込んだ物（`ObserveParams.Adopting`）と、宣言が IDs で名指しした物（kit の `Adopter`）も、`Adoptable` として返す。
 - **ID の形:** `IDs` の名前は、パスのテンプレートの引数になれる名前にする。値は、パスの区画（英数字と `._~:@=+,!-`）を `/` でつないだものにする。先頭の `/` は許す（CloudWatch Logs のロググループ `/ecs/web`）。空の値、空の区画、`.`・`..` の区画は、host が拒む。
 
+#### 健康（ADR 0020、任意）
+
+`ObserveParams.health` が true のとき（それを読む Mamela だけが送る）、各物の `Observed.health` に、プロバイダーから見た健康を書いてよい。`state` は `ok`・`degraded`・`unhealthy`・`unknown`、`reasons` は自分のコード（`PVE-0101` の形）と短い文（200 文字まで、8 つまで）。false のときは書かない（古い Mamela は知らない member のある結果を拒む）。
+
+- Mamela は健康で何も決めない。plan・digest・承認に入らない。表示（`mamela health`、mamelacd の commit status と通知）だけに使う。
+- 理由は公開されうる（commit status）。アドレス、ホスト名、トークンを書かない。Mamela も伏せるが、頼らない。
+- 健康のための読み取りも、`observeCalls` に宣言した読み取りだけで行う。
+- 返さなければ、その物の健康は `unknown`（MAM-HEALTH-0001）になる。マシンの種類なら、mamelet の規則が状態を言う。
+
 ### Diff: 計算する
 
 - **入力だけで計算する:** `Host` は渡されない。要求は送れない。同じ入力からは同じ変更を返す。適合テストは、2 回呼んで比べる。

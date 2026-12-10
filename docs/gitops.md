@@ -22,7 +22,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
 4. **GitHub のトークン:** そのリポジトリだけの fine-grained token を作る。権限は次のものだけにする。
    - Contents: read
    - Pull requests: read and write
-   - Commit statuses: read and write
+   - Commit statuses: read and write（deploy の `mamela/<dir>` と健康の `mamela/health: <dir>`）
 
    `sync = "push"` で PR を使わない（main に直接 push する）なら、設定に `pull_requests = false` を書く。mamelacd は PR を一切読まず（PR の一覧、コメント、マージ元の PR の検索をしない）、トークンには Pull requests の権限が要らない（Contents: read と Commit statuses: read and write だけ）。PR を開いても plan のコメントは付かず、コメントでの承認もない。マージされた先頭は、そのコミットの作者が `authors` にいれば push として扱う。`sync = "push"` でないと承認する手段がなくなるので、`pull_requests = false` だけを書いた設定は読み込みで拒否する。
 
@@ -48,6 +48,8 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    # retry_max = 3                 # やり直す回数の上限（既定 3、0 から 20）。同じ変更が戻ってくる（stale、または apply して plan がまだ同じ）回数の上限にも使う（retry_max + 1 回で止まる）
    # self_heal = true              # sync = "push" のとき、ずれを戻す plan を作者の名前で承認する
    # pull_requests = false        # sync = "push" で PR を使わないとき。PR を読まない（トークンに Pull requests の権限が要らない）
+   # health_interval = "10m"      # 各宣言の健康を見る間隔（既定 10m、1m 以上、"0" で見ない）。apply の後にもすぐ見る（下の「健康を見続ける」）
+   # notify_webhook_file = "/etc/mamelacd/webhook-url"   # 健康の変わり目を POST する webhook の URL を置いたファイル（秘密。所有者 mamelacd、0600）
    interval = "1m"                 # GitHub を読む間隔
    mamela_socket = "/run/mamela/api.sock"
    state_db = "/var/lib/mamelacd/state.db"
@@ -159,6 +161,33 @@ mamelacd は、正常に待っているあいだは何も出さない。それ�
 4. 古いトークンを GitHub で失効させる。
 
 ファイルが読めない・空のときは、使っているトークンのまま、ログに理由を出す。
+
+## 健康を見続ける（`health_interval`、`notify_webhook_file`、ADR 0020）
+
+`health_interval`（既定 10 分）ごとと、apply のすぐ後に、ブランチの先頭の各宣言の健康を `mamela api` に聞く。`mamela health <pome-dir>` と同じ処理で、観測し、プロバイダーの guard を実行し（読み取りだけ）、何も保存せず、何も変えない。信頼しない先頭と評価できない先頭は聞かない。
+
+- **健康とは:** 資源ごとの `ok`・`degraded`（動いているが、見るべきことがある）・`unhealthy`（すべきことをしていない）・`unknown`（分からない）と、理由コード（`MAM-HEALTH-*`、プロバイダーの `PVE-*` など）。出どころは、プロバイダー（返すものだけ。返さないプロバイダーの資源は `unknown`）、ノード拡張（既存の k3s: k3s が動いていない、node が Ready でない、etcd が読めない・メンバーが healthy でない・宣言の server と違う、版上げの失敗）、本体の規則（mamelet が報告しない・報告が古い・revision を拒む、`running` と宣言したサービスが動いていない、guard の warn・block）。宣言全体は、最も悪い資源の状態になる（`unknown` は、何も言わないだけなので、ほかに状態があれば数えない）。
+- **commit status:** 先頭のコミットに `mamela/health: <dir>` を付ける。deploy の `mamela/<dir>` とは別の context である。ok と unknown は success、degraded と unhealthy は failure で、description は最も悪い資源の最初の理由（140 文字まで、`; +N more`）。同じ説明は 2 度付けない。トークンの権限は Commit statuses だけでよい。
+- **ログ:** 状態が変わったときだけ、1 行（`mamelacd: health of lab/k3s: ok -> unhealthy after 3h0m0s: ...`）。最初の確認も 1 行。聞けなかったとき（API が答えない、評価できない）は、同じ理由を 1 度だけ（`MAM-HEALTH-0401`）。
+- **`mamelacd status`:** 各宣言の状態、いつからか、最後に見た時刻、悪い理由、通知が残っているかを出す。健康が悪くても、`mamelacd status` の終了コードは変わらない（mamelacd 自身の健康だけを言う）。
+- **通知（任意）:** `notify_webhook_file` に webhook の URL を 1 行で置く（所有者 `mamelacd`、0600。URL は秘密で、ログにもエラーにも出さない。送るたびに読み直すので、入れ替えに再起動は要らない）。状態が変わると、JSON を POST する。`content`（Discord）と `text`（Slack）に同じ 1 行（`Mamela you/infra lab/k3s: ok -> unhealthy: ...`）、ほかに `repo`・`dir`・`commit`・`state`・`previous`・`since`・`summary`・`reasons`。
+  - 宣言ごとに 5 分に 1 度まで。その間に揺れたら、5 分後の状態だけを送る（前に送った状態に戻っていれば何も送らない）。
+  - 送れなければ、1 分おきに 5 回まで送り直し、あきらめたらログに 1 度出す（`MAM-GIT-0601`）。poll は止めない。
+  - https か、ループバックへの http だけ。リダイレクトは追わない。
+  - 健康な状態で始まったときは送らない。設定がなければ、commit status とログだけ。
+- **古い `mamela`:** API に health がない（404）と、`MAM-HEALTH-0402` を 1 度だけ出して、健康を見ずに動き続ける。`mamela` を更新して mamelacd を再起動する。
+
+**健康は何も決めない。** 承認しない、止めない、apply しない。`mamela/health: <dir>` が failure でも、同期（`mamela/<dir>`）は進む。ブランチ保護の必須チェックにしない。
+
+**failure になったら:**
+
+1. Control Plane のホストで `mamela health <pome-dir>`（または `mamelacd status`）で、どの資源が、なぜかを見る。
+2. 理由コードの対処は [reason-codes.md の MAM-HEALTH](reason-codes.md#mam-health--健康adr-0020) にある。よくあるもの:
+   - `MAM-HEALTH-0101`・`0102`（mamelet が報告しない）: マシンのコンソール、`journalctl -u mamelet`、Control Plane に届くか。
+   - `MAM-HEALTH-0201`（サービスが止まっている）: `journalctl -u <service>`。ずれとして plan にも出る（`self_heal` があれば戻す）。
+   - `MAM-HEALTH-1002`〜`1004`（k3s）: `kubectl get nodes`、etcd のメンバー。版上げはこの間止まる（ADR 0019）。
+   - `MAM-HEALTH-0301`・`0302`（guard）: `mamela guard <pome-dir>` と、プロバイダーの文書（Proxmox なら PVE-*）。
+3. 直れば、次の確認（`health_interval` 以内）で success に戻り、通知がある。
 
 ## 宣言から指すファイル
 
