@@ -483,3 +483,41 @@ func TestHeldOnAPullRequest(t *testing.T) {
 		t.Fatal("planned again at each poll")
 	}
 }
+
+// With pull_requests = false, a poll never reads pull requests (the token needs no Pull requests
+// permission), and a push is still planned, approved and applied.
+func TestPushWithoutPullRequests(t *testing.T) {
+	f := pushFixture(t)
+	off := false
+	f.e.Config.PullRequests = &off
+	if err := f.e.Config.Check(); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	f.push("v1", "alice")
+	f.once()
+	if len(f.m.applied) != 1 || f.m.world != "v1" {
+		t.Fatalf("applied %v", f.m.applied)
+	}
+	for _, r := range f.gh.Requests() {
+		if strings.Contains(r, "/pulls") || strings.Contains(r, "/issues/") {
+			t.Fatalf("read pull requests: %s", r)
+		}
+	}
+	// A head of someone else waits, and nothing looks for a pull request it came from.
+	f.gh.ResetRequests()
+	f.push("v2", "mallory")
+	f.once()
+	if f.m.world != "v1" || f.gh.CountRequests("GET /repos/o/r/pulls") != 0 {
+		t.Fatalf("world %q, requests %v", f.m.world, f.gh.Requests())
+	}
+}
+
+// pull_requests = false without sync = "push" would leave nothing that can approve.
+func TestNoPullRequestsNeedsPush(t *testing.T) {
+	f := newFixture(t)
+	off := false
+	f.e.Config.PullRequests = &off
+	if err := f.e.Config.Check(); err == nil || !strings.Contains(err.Error(), "pull_requests = false needs sync") {
+		t.Fatalf("Check: %v", err)
+	}
+}
