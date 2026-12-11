@@ -28,6 +28,20 @@ const ExistingRelease = "0.12.0"
 // ActionUpgradeExisting is the action of the one-time grant of an upgrade.
 const ActionUpgradeExisting = "upgrade-existing"
 
+// LinksWire is the version of the part a mamelet that knows the CLI links of k3s reads (Member.Links
+// and Member.Relink), and lists in its reports; LinksRelease is the mamelet release that brought it.
+// The Control Plane still writes the part at ExistingWire: a mamelet of ExistingWire takes it, and
+// gets no member of LinksWire (it would refuse the part for a member it does not know), so a node
+// whose declaration has no CLI links works with either. Only a node that declares them needs
+// LinksRelease (MAM-PLAN-0122 says so).
+const (
+	LinksWire    = 2
+	LinksRelease = "0.12.2"
+)
+
+// ActionLinksExisting is the action of the one-time grant that points the CLI links at k3s.
+const ActionLinksExisting = "links-existing"
+
 // ExistingPart is the k3s-existing part of a node's revision (Revision.Ext["k3s-existing"]): what
 // mamelet observes of the member, and the one-time grant of its upgrade, if any.
 type ExistingPart struct {
@@ -43,6 +57,36 @@ type Member struct {
 	// Held: the node is observe-only or protected. It has no upgrade, and mamelet's Recover restarts
 	// nothing on it (it keeps this in its record of an upgrade under way).
 	Held bool `json:"held,omitzero"`
+	// Links are the CLI links of k3s (CLILinks: names in /usr/local/bin, sorted) the declaration says
+	// are Mamela's: mamelet observes them (ExistingObserved.Links). Only for a mamelet of LinksWire.
+	Links []string `json:"links,omitempty"`
+	// Relink is the one-time grant to point links at k3s (none on a held node).
+	Relink *LinksChange `json:"relink,omitempty"`
+}
+
+// CLILinks are the programs k3s is, besides itself, that the upstream install script links to it in
+// /usr/local/bin (`ln -sf k3s /usr/local/bin/<name>`), sorted.
+var CLILinks = []string{"crictl", "ctr", "kubectl"}
+
+// binDir is where k3s and its CLI links are.
+const binDir = "/usr/local/bin"
+
+// LinkTarget is what mamelet writes as the target of a CLI link: k3s, relative to the link, as the
+// install script does. A link whose target is LinkTarget or k3sBinary points at k3s (LinkOK).
+const LinkTarget = "k3s"
+
+// LinksChange is an approved, one-time change of CLI links: each points at k3s afterwards, and only
+// if its path is still what the plan saw (LinkFrom). Mamelet changes none of them while any is not.
+type LinksChange struct {
+	Links []LinkFrom   `json:"links"`
+	Grant noderev.Once `json:"grant"`
+}
+
+// LinkFrom is a CLI link to point at k3s, and what the plan saw at its path: nothing (Target ""),
+// or a symbolic link to Target (as written). Mamelet never replaces anything else.
+type LinkFrom struct {
+	Name   string `json:"name"`
+	Target string `json:"target,omitempty"`
 }
 
 // ExistingUpgrade is an approved, one-time upgrade of a member: replace the binary whose sha256 is
@@ -86,6 +130,63 @@ type ExistingObserved struct {
 	// Record is an upgrade mamelet began and has not finished (upgrading), or that failed (failed).
 	Record *UpgradeRecord `json:"record,omitempty"`
 	Error  string         `json:"error,omitempty"`
+	// Links are the CLI links the revision names (Member.Links), in its order: what is at each path.
+	// Leftovers are the versioned copies of k3s in /usr/local/bin ("k3s-v1.33.6+k3s1"): another
+	// installer's, which a link may point at. Mamela never removes them. Both only from a mamelet of
+	// LinksWire, and only when the revision names links.
+	Links     []LinkState `json:"links,omitempty"`
+	Leftovers []string    `json:"leftovers,omitempty"`
+}
+
+// What is at the path of a CLI link (LinkState.Type).
+const (
+	LinkAbsent    = "absent"
+	LinkSymlink   = "symlink"
+	LinkFile      = "file"
+	LinkDirectory = "directory"
+	LinkOther     = "other"
+)
+
+// LinkState is what is at /usr/local/bin/<Name>: nothing, a symbolic link (its target as written,
+// never resolved), a regular file (its sha256), a directory, or something else.
+type LinkState struct {
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Target string `json:"target,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	// Elsewhere: nothing is at the path, and the command is at this path of PATH (the install script
+	// does not link it then: the link would shadow it).
+	Elsewhere string `json:"elsewhere,omitempty"`
+	// Error: what is there cannot be read, or a symbolic link's target is not one mamelet reports.
+	Error string `json:"error,omitempty"`
+}
+
+// LinkOK is whether the path is a symbolic link to k3s.
+func (l LinkState) LinkOK() bool {
+	return l.Type == LinkSymlink && l.Error == "" && (l.Target == LinkTarget || l.Target == k3sBinary)
+}
+
+// linkTargetRe is a symbolic link's target mamelet reports and acts on: a path of plain characters.
+// Another target is not reported (it might say anything), and its link is left to a person.
+var linkTargetRe = regexp.MustCompile(`^[A-Za-z0-9._+@/-]{1,255}$`)
+
+// leftoverRe is the name of a versioned copy of k3s in /usr/local/bin.
+var leftoverRe = regexp.MustCompile(`^k3s-v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(\+k3s[0-9]{1,4})?$`)
+
+// maxLeftovers bounds how many leftovers a report lists.
+const maxLeftovers = 16
+
+// validLinks is whether names are 1 to 3 CLI links, sorted, each once.
+func validLinks(names []string) bool {
+	if len(names) < 1 || len(names) > len(CLILinks) || !slices.IsSorted(names) {
+		return false
+	}
+	for i, n := range names {
+		if !slices.Contains(CLILinks, n) || (i > 0 && names[i-1] == n) {
+			return false
+		}
+	}
+	return true
 }
 
 // BinaryState is /usr/local/bin/k3s.
@@ -312,11 +413,17 @@ func existingGrants(raw jsontext.Value) ([]noderev.Grant, error) {
 	if err := decodeExistingStrict(raw, &p); err != nil {
 		return nil, err
 	}
-	if p.Member == nil || p.Member.Upgrade == nil {
+	if p.Member == nil {
 		return nil, nil
 	}
-	g := p.Member.Upgrade.Grant
-	return []noderev.Grant{{Operation: g.Operation, Attempt: g.Attempt, Action: g.Action, Expires: g.Expires}}, nil
+	var out []noderev.Grant
+	if u := p.Member.Upgrade; u != nil {
+		out = append(out, noderev.Grant{Operation: u.Grant.Operation, Attempt: u.Grant.Attempt, Action: u.Grant.Action, Expires: u.Grant.Expires})
+	}
+	if l := p.Member.Relink; l != nil {
+		out = append(out, noderev.Grant{Operation: l.Grant.Operation, Attempt: l.Grant.Attempt, Action: l.Grant.Action, Expires: l.Grant.Expires})
+	}
+	return out, nil
 }
 
 // existingForMamelet is the part as mamelet gets it at now: an upgrade whose grant has ended is not
@@ -334,6 +441,17 @@ func existingForMamelet(raw jsontext.Value, now time.Time) (jsontext.Value, erro
 			m.Upgrade = &u
 		} else {
 			m.Upgrade = nil
+		}
+		p.Member = &m
+	}
+	if p.Member != nil && p.Member.Relink != nil {
+		m := *p.Member
+		if g := noderev.HandOut(&m.Relink.Grant, now); g != nil {
+			l := *m.Relink
+			l.Grant = *g
+			m.Relink = &l
+		} else {
+			m.Relink = nil
 		}
 		p.Member = &m
 	}
@@ -357,8 +475,28 @@ func checkExistingPart(raw jsontext.Value) error {
 	if m.Role != noderev.K3sServer && m.Role != noderev.K3sAgent {
 		return fmt.Errorf("k3s-existing: role %q is not server or agent", m.Role)
 	}
-	if m.Held && m.Upgrade != nil {
-		return errors.New("k3s-existing: a held node has an upgrade")
+	if m.Held && (m.Upgrade != nil || m.Relink != nil) {
+		return errors.New("k3s-existing: a held node has an upgrade or a change of its CLI links")
+	}
+	if m.Links != nil && !validLinks(m.Links) {
+		return fmt.Errorf("k3s-existing: the CLI links %q are not 1 to 3 of %s, sorted, each once", m.Links, strings.Join(CLILinks, ", "))
+	}
+	if l := m.Relink; l != nil {
+		var names []string
+		for _, f := range l.Links {
+			names = append(names, f.Name)
+			if f.Target != "" && !linkTargetRe.MatchString(f.Target) {
+				return fmt.Errorf("k3s-existing: the target the plan saw of the CLI link %s is not a plain path", f.Name)
+			}
+		}
+		switch {
+		case !validLinks(names):
+			return errors.New("k3s-existing: the change of CLI links names 1 to 3 of " + strings.Join(CLILinks, ", ") + ", sorted, each once")
+		case slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(m.Links, n) }):
+			return errors.New("k3s-existing: the change of CLI links names a link the member does not declare")
+		case !noderev.ValidOnce(l.Grant, ActionLinksExisting):
+			return errors.New("k3s-existing: the change of CLI links has a grant that is not one for it")
+		}
 	}
 	if u := m.Upgrade; u != nil {
 		switch {

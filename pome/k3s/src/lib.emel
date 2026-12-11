@@ -22,13 +22,18 @@
 ##
 ##     K3s.existing(nodes, home, K3s.release_pinned("v1.33.6+k3s1"))
 ##
+## Its CLI links (`/usr/local/bin/kubectl`, `crictl`, `ctr`) are Mamela's only when the declaration
+## says so, with `existing_links` (0.2.2): Mamela then points them at k3s, as the install script does.
+##
+##     K3s.existing_links(nodes, home, K3s.cli_links())
+##
 ## And a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
 ## it is given, and `Manifests` has the server apply manifests with cluster-admin rights, which within
 ## the cluster is as much as root on a node.
 
 import Mamela
 import Mamela.{Node}
-import Dynamic.{Dynamic, Text}
+import Dynamic.{Dynamic, Text, Items}
 
 ## The kinds of this Pome: `NodeK3s` (a server or an agent) and `NodeK3sManifest` (a manifest on a
 ## server), which `machine` opens on its node.
@@ -177,6 +182,15 @@ pub fn machine_on[A](
 ## The kind of a member of an existing cluster, which `existing` opens on each of its nodes.
 pub const EXISTING_KINDS = ["NodeK3sExisting"]
 
+## The kind of a member's CLI links, which `existing_links` opens on each of the cluster's nodes.
+pub const EXISTING_LINK_KINDS = ["NodeK3sExistingLinks"]
+
+## The CLI links of k3s the upstream install script makes in `/usr/local/bin`: `kubectl`, `crictl`
+## and `ctr`, each a symbolic link to `k3s`.
+pub fn cli_links() -> List[String] {
+  ["crictl", "ctr", "kubectl"]
+}
+
 ## A k3s cluster that Mamela did not install (the upstream install script did): its name, the URL its
 ## members join at (the registration address, a VIP: as the agents' `--server` and config.yaml's
 ## `server` say it), its servers (with embedded etcd, its etcd members) and its agents. Declare every
@@ -256,4 +270,60 @@ pub fn existing_on(ext: use Mamela.Extension, cluster: Existing, release: Releas
     List.append(base, [("sha256", Text(release.sha256))])
   }
   ext.on_node("NodeK3sExisting", "#{node.name}/k3s", spec)
+}
+
+## Declares that the CLI links `links` (some of `cli_links()`, each once) of every member of `cluster`
+## are Mamela's (`NodeK3sExistingLinks` on each member), with the root capability `nodes`: this Pome
+## opens its kind on the cluster's nodes and no other. Declare the cluster with `existing` too.
+##
+## Mamela then reports, for each link, what is at `/usr/local/bin/<link>` (nothing, a symbolic link
+## and its target, a regular file, a directory) and the versioned copies of k3s next to it
+## (`k3s-v1.33.6+k3s1`), and plans to point at k3s each link that is absent or a symbolic link to
+## something else: a missing link is made with a symbolic link (which replaces nothing), and a link
+## that points elsewhere is replaced by a new symbolic link renamed over it, only while each path is
+## what the plan saw. Each change waits for an approval, and comes only once the member runs its
+## declared release (never in the plan of its upgrade). It never replaces or removes a regular file
+## or a directory at a link's path (a person moves it), never makes a link that would shadow the
+## command elsewhere on PATH (`/usr/bin/kubectl`), never removes the copy a link pointed at, and
+## restarts nothing. A link that does not point at k3s makes the member's health degraded. Removing
+## the links from the declaration leaves them as they are. Needs mamelet 0.12.2 on the members.
+pub fn existing_links(nodes: use Mamela.AnyNode, cluster: Existing, links: List[String]) {
+  existing_links_of(nodes, cluster, links, List.append(cluster.servers, cluster.agents))
+}
+
+fn existing_links_of(
+  nodes: use Mamela.AnyNode,
+  cluster: Existing,
+  links: List[String],
+  members: List[Node],
+) {
+  members match {
+    [] -> ()
+    [n, ..rest] -> {
+      with ext = nodes.Extend(n, EXISTING_LINK_KINDS) {
+        existing_links_on(ext, cluster, links)
+      }
+      existing_links_of(nodes, cluster, links, rest)
+    }
+  }
+}
+
+## Declares the CLI links `links` of the member of `cluster` that `ext` is on, an extension `main`
+## opened itself for one of its nodes (`nodes.Extend(node, ["NodeK3sExistingLinks"])`): the form for
+## an operator who does not trust this Pome with `nodes`. A node that is not one of the cluster's is a
+## defect.
+pub fn existing_links_on(ext: use Mamela.Extension, cluster: Existing, links: List[String]) {
+  node = ext.node()
+  server = cluster.servers.any(|s: Node| s.name == node.name)
+  agent = cluster.agents.any(|a: Node| a.name == node.name)
+  if !server && !agent {
+    panic(
+      "node #{node.name} is neither a server nor an agent of the existing cluster #{cluster.name}",
+    )
+  }
+  ext.on_node(
+    "NodeK3sExistingLinks",
+    "#{node.name}/k3s-links",
+    [("cluster", Text(cluster.name)), ("links", Items(links.map(|l: String| Text(l))))],
+  )
 }

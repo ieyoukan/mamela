@@ -22,4 +22,10 @@ package mamelet
 // member's /health from k3s's HTTP port of etcd (https://127.0.0.1:2382), and each member's status
 // with one gRPC call on its client port (2379 serves gRPC only). 0.12.0 asked 2379 over HTTP and could
 // never read it, so a server's plan waited (MAM-PLAN-0125) and no server was upgraded; update it.
-const Release = "0.12.1"
+//
+// 0.12.2 observes and makes the CLI links of k3s (kubectl, crictl, ctr) on an existing cluster's
+// member that declares them (NodeK3sExistingLinks, ADR 0019's addendum): it lists the k3s-existing
+// extension at version 2, whose part may have members "links" and "relink". The Control Plane puts
+// them only into the part of a node whose mamelet lists version 2, so a 0.12.1 mamelet keeps getting
+// the part it reads, and only the links of its node are blocked (MAM-PLAN-0122).
+const Release = "0.12.2"

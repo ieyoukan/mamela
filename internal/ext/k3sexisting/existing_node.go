@@ -3,6 +3,7 @@ package k3sexisting
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ieyoukan/mamela/internal/ext/k3s"
@@ -29,13 +30,27 @@ func init() {
 			"the token, config.yaml and the unit are not touched, and if the node is not Ready in time mamelet puts the previous binary back and the cluster's upgrade stops",
 		Hint: "read the release notes of the new release (one minor release at a time); the plan checked every member Ready and, for a server, etcd healthy at full membership, and mamelet checks again before it starts"})
 
+	policy.RegisterOp(ExistingName, OpLinksExisting, policy.Decision{Verdict: policy.ApprovalRequired, Code: "MAM-POL-0217",
+		Message: "points the CLI links of k3s on a member of an existing cluster (/usr/local/bin/kubectl, crictl, ctr) at /usr/local/bin/k3s, as the install script makes them: " +
+			"from then on they run the release Mamela keeps k3s at, not the one they pointed at; a link is made only where nothing is, or replaces a symbolic link that points elsewhere, " +
+			"never a regular file or a directory; the file a link pointed at is kept, and nothing restarts",
+		Hint: "read which programs the links pointed at (the plan's diffs): scripts and people on the node run the k3s release from then on; the file they pointed at stays until a person removes it"})
+
 	noderev.RegisterPart(ExistingName, noderev.Part{Version: ExistingWire, Grants: existingGrants, ForMamelet: existingForMamelet})
 
 	target := spec.Target{Type: node.TargetNode, Ref: "{node}"}
 	node.Register(node.Extension{
 		Name: ExistingName,
 		Wire: ExistingWire,
-		Kinds: []spec.Kind{{Kind: KindExisting, Operations: []spec.Operation{{
+		Kinds: []spec.Kind{{Kind: KindExistingLinks, Operations: []spec.Operation{{
+			Op: OpLinksExisting, Support: spec.Supported, Needs: []spec.Need{{
+				Capability: CapLinksExisting, Target: target, Object: "the CLI links of k3s ({links}) of cluster {cluster}", Always: true,
+				Conditions: node.GrantConditions(),
+				Note: "mamelet checks that each link's path is still what the plan saw (nothing there, or a symbolic link to the same target), and none is a regular file, a directory or shadows the command elsewhere on PATH; " +
+					"it makes a missing link with symlink (which replaces nothing) and repoints one with a new symbolic link renamed over it, in /usr/local/bin only; it removes nothing and restarts nothing",
+				Reasons: []string{"mamelet writes symbolic links in /usr/local/bin as root"},
+			}},
+		}}}, {Kind: KindExisting, Operations: []spec.Operation{{
 			Op: OpUpgradeExisting, Support: spec.Supported, Needs: []spec.Need{{
 				Capability: CapUpgradeExisting, Target: target, Object: "k3s {version} of cluster {cluster}", Always: true,
 				Conditions: append(node.GrantConditions(),
@@ -47,52 +62,80 @@ func init() {
 		}}}},
 		Publish: publishExisting,
 		Protect: protectExisting,
-		Prune: func(g *graph.Graph, name string, r *noderev.Revision) {
-			if _, ok := r.Ext[ExistingName]; !ok {
-				return
-			}
-			want := existingOn(g, name)
-			if want == nil {
-				setExistingPart(r, ExistingPart{})
-				return
-			}
-			p := existingPartOf(r)
-			m := Member{Role: string(want.Role)}
-			if p.Member != nil && p.Member.Upgrade != nil && p.Member.Role == m.Role &&
-				p.Member.Upgrade.Version == want.Version && p.Member.Upgrade.SHA256 == want.SHA256 {
-				m.Upgrade = p.Member.Upgrade
-			}
-			setExistingPart(r, ExistingPart{Member: &m})
-		},
-		Grants: map[policy.Op]node.GrantFunc{OpUpgradeExisting: grantUpgradeExisting},
+		Prune:   pruneExisting,
+		Grants:  map[policy.Op]node.GrantFunc{OpUpgradeExisting: grantUpgradeExisting, OpLinksExisting: grantLinksExisting},
 	})
 }
 
-// publishExisting gives a member's revision its part (its role), and takes away a held mark the
-// part has: Protect, which comes after it, puts it back while the node is held.
-func publishExisting(_ context.Context, _ *store.Store, g *graph.Graph, name string) (func(r *noderev.Revision), error) {
+// pruneExisting takes out of a node's part what g no longer declares: the part of a node that is no
+// member, an upgrade to another release, the CLI links it no longer declares (and their grant).
+func pruneExisting(g *graph.Graph, name string, r *noderev.Revision) {
+	if _, ok := r.Ext[ExistingName]; !ok {
+		return
+	}
 	want := existingOn(g, name)
+	if want == nil {
+		setExistingPart(r, ExistingPart{})
+		return
+	}
+	p := existingPartOf(r)
+	m := Member{Role: string(want.Role)}
+	if p.Member != nil && p.Member.Upgrade != nil && p.Member.Role == m.Role &&
+		p.Member.Upgrade.Version == want.Version && p.Member.Upgrade.SHA256 == want.SHA256 {
+		m.Upgrade = p.Member.Upgrade
+	}
+	if links := linksOn(g, name); links != nil && p.Member != nil && slices.Equal(p.Member.Links, links.Links) {
+		m.Links, m.Relink = p.Member.Links, p.Member.Relink
+	}
+	setExistingPart(r, ExistingPart{Member: &m})
+}
+
+// publishExisting gives a member's revision its part (its role, and the CLI links it declares when
+// its mamelet reads them), and takes away a held mark the part has: Protect, which comes after it,
+// puts it back while the node is held. It takes away nothing else the declaration in force allows.
+func publishExisting(ctx context.Context, st *store.Store, g *graph.Graph, name string) (func(r *noderev.Revision), error) {
+	want := existingOn(g, name)
+	var links []string
+	if l := linksOn(g, name); want != nil && l != nil {
+		reads, err := takesLinks(ctx, st, name)
+		if err != nil {
+			return nil, err
+		}
+		if reads {
+			links = l.Links
+		}
+	}
 	return func(r *noderev.Revision) {
 		if want == nil {
 			return
 		}
 		p := existingPartOf(r)
-		switch {
-		case p.Member == nil:
-			p.Member = &Member{Role: string(want.Role)}
-		case p.Member.Held:
+		changed := false
+		if p.Member == nil {
+			p.Member, changed = &Member{Role: string(want.Role)}, true
+		}
+		m := *p.Member
+		if m.Held {
 			// Protect, which comes after, marks a node that is still held.
-			m := *p.Member
-			m.Held = false
-			p.Member = &m
-		default:
+			m.Held, changed = false, true
+		}
+		if links != nil && !slices.Equal(m.Links, links) {
+			// What mamelet observes: a grant for other links (Relink) is the declaration in force's
+			// until Prune takes it away; mamelet checks each link of it against what it finds.
+			m.Links, changed = slices.Clone(links), true
+			if m.Relink != nil && slices.ContainsFunc(m.Relink.Links, func(f LinkFrom) bool { return !slices.Contains(links, f.Name) }) {
+				m.Relink = nil
+			}
+		}
+		if !changed {
 			return
 		}
+		p.Member = &m
 		setExistingPart(r, p)
 	}, nil
 }
 
-// protectExisting takes the upgrade out of the part of a protected (or observe-only) node, and marks
+// protectExisting takes the upgrade and the change of CLI links out of the part of a protected (or observe-only) node, and marks
 // it held: mamelet still observes the member, changes nothing, and its Recover restarts nothing.
 func protectExisting(r *noderev.Revision) {
 	if _, ok := r.Ext[ExistingName]; !ok {
@@ -101,7 +144,7 @@ func protectExisting(r *noderev.Revision) {
 	p := existingPartOf(r)
 	if p.Member != nil {
 		m := *p.Member
-		m.Upgrade, m.Held = nil, true
+		m.Upgrade, m.Relink, m.Held = nil, nil, true
 		p.Member = &m
 	}
 	setExistingPart(r, p)

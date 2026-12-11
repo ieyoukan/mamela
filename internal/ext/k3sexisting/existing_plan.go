@@ -27,7 +27,8 @@ const (
 )
 
 var existingCodes = []string{codeExistingOrder, codeExistingHealth, codeExistingAwait, codeExistingFacts,
-	codeExistingUnobserved, codeExistingMismatch, codeExistingFailed, codeExistingVersion, codeExistingHeld}
+	codeExistingUnobserved, codeExistingMismatch, codeExistingFailed, codeExistingVersion, codeExistingHeld,
+	codeLinksWait, codeLinksRefused}
 
 // How long the parts of an upgrade may take on the node. ReadyTimeout is how long mamelet waits,
 // after it restarts k3s into a new release, for the node to be Ready at it (and a server's etcd
@@ -73,6 +74,14 @@ func init() {
 				Health: existingHealth,
 				Reported: func(k *plan.Kit, r graph.Resource) bool {
 					e, ok := k.Ext(ExistingOf(r).Node, ExistingName)
+					return ok && len(e.Payload) > 0
+				},
+			},
+			KindExistingLinks: {
+				Plan:   linksChange,
+				Health: linksHealth,
+				Reported: func(k *plan.Kit, r graph.Resource) bool {
+					e, ok := k.Ext(LinksOf(r).Node, ExistingName)
 					return ok && len(e.Payload) > 0
 				},
 			},

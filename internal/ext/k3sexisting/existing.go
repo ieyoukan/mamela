@@ -104,7 +104,7 @@ func init() {
 				return fmt.Sprintf("existing k3s %s of cluster %s (joined at %s) on %s, upgraded to %s (%s); its token, config and unit are not Mamela's",
 					s.Role, s.Cluster, s.Join, s.Node, s.Version, sum)
 			},
-		}},
+		}, linksKind},
 		Check:        checkExisting,
 		Warnings:     existingWarnings,
 		WarningCodes: []graph.Code{CodeFewServers},
@@ -221,6 +221,7 @@ func checkExisting(g *graph.Graph, v *graph.Validator) {
 			}
 		}
 	}
+	checkLinks(g, v)
 	legacy := map[string]bool{}
 	for _, r := range g.Resources {
 		if k := k3s.SpecOf(r); k != nil {
