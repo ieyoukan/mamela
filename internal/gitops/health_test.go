@@ -67,6 +67,7 @@ func newHealthFixture(t *testing.T) *healthFixture {
 	f.e.Mamela = hf.hm
 	f.e.Store.clock = hf.clk.now
 	f.e.Config.NotifyWebhookFile = "/etc/mamelacd/webhook-url"
+	f.e.Config.NotifySettle = "0" // TestHealthNotificationSettles has the default
 	f.e.Notify = func(_ context.Context, n Notification) error {
 		if hf.failing {
 			return errors.New("the webhook answered 502")
@@ -239,6 +240,69 @@ func TestHealthNotificationsAreBounded(t *testing.T) {
 	f.once()
 	if len(f.sent) != 2 || f.sent[1].State != "ok" {
 		t.Fatalf("after the webhook came back: %+v", f.sent)
+	}
+}
+
+// A health that goes back and forth around a limit (a host's free memory near a guard's minimum) is
+// not notified at every turn: a new state is told once it has lasted notify_settle (default 30m),
+// unhealthy at once. The commit status follows every check.
+func TestHealthNotificationSettles(t *testing.T) {
+	f := newHealthFixture(t)
+	f.e.Config.NotifySettle = ""
+	head := f.push("v1", "alice")
+	f.once()
+	for range 4 {
+		f.hm.state, f.hm.reason = health.Degraded, "only 2009 MiB is available on pve-2"
+		f.clk.pass(10 * time.Minute)
+		f.once()
+		f.hm.state = health.OK
+		f.clk.pass(20 * time.Minute)
+		f.once()
+	}
+	if len(f.sent) != 0 {
+		t.Fatalf("flapping was notified: %+v", f.sent)
+	}
+	if s := f.healthStatuses(head); len(s) < 8 {
+		t.Fatalf("the status does not follow the checks: %v", s)
+	}
+
+	// Degraded for longer than notify_settle: told once, with the time it began.
+	f.hm.state = health.Degraded
+	f.clk.pass(10 * time.Minute)
+	f.once()
+	since := f.record().SinceMs
+	for range 3 {
+		f.clk.pass(10 * time.Minute)
+		f.once()
+	}
+	if len(f.sent) != 1 || f.sent[0].State != "degraded" || f.sent[0].Previous != "ok" || f.sent[0].Since != time.UnixMilli(since).UTC().Format(time.RFC3339) {
+		t.Fatalf("a lasting degraded: %+v", f.sent)
+	}
+	var out strings.Builder
+	f.hm.state = health.OK
+	f.clk.pass(10 * time.Minute)
+	f.once()
+	writeHealth(&out, f.e.Config, []DirHealth{f.record()}, func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }, func(int64) string { return "0s" })
+	if !strings.Contains(out.String(), "the change to ok is notified if it lasts 30m0s") {
+		t.Fatalf("status does not say the change waits: %s", out.String())
+	}
+
+	// Unhealthy is told at once.
+	f.hm.state = health.Unhealthy
+	f.clk.pass(10 * time.Minute)
+	f.once()
+	if len(f.sent) != 2 || f.sent[1].State != "unhealthy" || f.sent[1].Previous != "degraded" {
+		t.Fatalf("unhealthy waited: %+v", f.sent)
+	}
+}
+
+func TestNotifySettleConfig(t *testing.T) {
+	for v, ok := range map[string]bool{"": true, "0": true, "45m": true, "-1m": false, "25h": false, "soon": false} {
+		c := Config{NotifySettle: v}
+		_, err := c.notifySettle()
+		if (err == nil) != ok {
+			t.Errorf("notify_settle %q: %v", v, err)
+		}
 	}
 }
 

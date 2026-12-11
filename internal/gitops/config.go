@@ -78,6 +78,11 @@ type Config struct {
 	// a declaration's health is posted there as JSON (with content and text for Discord and Slack).
 	// Empty: no notification (the commit status and the log only).
 	NotifyWebhookFile string `toml:"notify_webhook_file"`
+	// NotifySettle is how long a new state of health must last before it is notified (default 30m,
+	// "0" at once): a health that goes back and forth around a limit (a host's free memory near a
+	// guard's minimum) is not told at every turn. Unhealthy is notified without waiting. The commit
+	// status and the log follow every check regardless.
+	NotifySettle string `toml:"notify_settle"`
 }
 
 // UsesPullRequests says whether pull requests are read (the default).
@@ -142,6 +147,9 @@ func (c Config) Check() error {
 	if _, err := c.healthInterval(); err != nil {
 		return err
 	}
+	if _, err := c.notifySettle(); err != nil {
+		return err
+	}
 	if c.NotifyWebhookFile != "" && !path.IsAbs(c.NotifyWebhookFile) {
 		return fmt.Errorf("notify_webhook_file %q: an absolute path (the file holds the webhook's URL, a secret)", c.NotifyWebhookFile)
 	}
@@ -163,6 +171,24 @@ func (c Config) healthInterval() (time.Duration, error) {
 // HealthIntervalOrDefault is how often health is checked (0: never).
 func (c Config) HealthIntervalOrDefault() time.Duration {
 	d, _ := c.healthInterval()
+	return d
+}
+
+// notifySettle is how long a new state of health lasts before it is notified (0: at once).
+func (c Config) notifySettle() (time.Duration, error) {
+	if c.NotifySettle == "" {
+		return 30 * time.Minute, nil
+	}
+	d, err := time.ParseDuration(c.NotifySettle)
+	if err != nil || d < 0 || d > 24*time.Hour {
+		return 0, fmt.Errorf("notify_settle %q: a duration from 0 to 24h (how long a new state of health lasts before it is notified)", c.NotifySettle)
+	}
+	return d, nil
+}
+
+// NotifySettleOrDefault is how long a new state of health lasts before it is notified.
+func (c Config) NotifySettleOrDefault() time.Duration {
+	d, _ := c.notifySettle()
 	return d
 }
 

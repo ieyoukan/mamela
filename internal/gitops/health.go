@@ -25,9 +25,9 @@ import (
 //     unknown, failure when degraded or unhealthy), apart from the deployment's "mamela/<dir>";
 //   - logs a change of state once (ok -> unhealthy, and back), not every check;
 //   - records the state and since when (`mamelacd status` shows them);
-//   - posts a change of state to a webhook, when notify_webhook_file says one: at most one per
-//     declaration every notifyGap, and a failed post is tried again at later polls, a bounded number
-//     of times.
+//   - posts a change of state to a webhook, when notify_webhook_file says one: once the new state has
+//     lasted notify_settle (unhealthy at once), at most one per declaration every notifyGap, and a
+//     failed post is tried again at later polls, a bounded number of times.
 //
 // Health decides nothing: no plan is approved, held or applied by it. A check that cannot be made
 // (the API does not answer, or is older) is logged and leaves everything else as it is.
@@ -201,7 +201,7 @@ func reasonLines(r health.Report) string {
 }
 
 // notifyAll posts the changes of health that are not told yet: one per declaration, the state it has
-// now, not within notifyGap of the last, and a failed post again after notifyRetry, at most
+// now, once it has settled, not within notifyGap of the last, and a failed post again after notifyRetry, at most
 // maxNotifyAttempts times. Without a webhook, a change is only logged and in the status.
 func (e *Engine) notifyAll(ctx context.Context) {
 	recs, err := e.Store.Healths(ctx, e.Config.Repo)
@@ -222,6 +222,9 @@ func (e *Engine) notifyAll(ctx context.Context) {
 		if now-rec.NotifiedMs < notifyGap.Milliseconds() || rec.NotifyAttempts > 0 && now-rec.NotifyMs < notifyRetry.Milliseconds() {
 			continue
 		}
+		if !settled(rec, now, e.Config.NotifySettleOrDefault()) {
+			continue
+		}
 		n := e.notification(rec)
 		err := e.notify(ctx, n)
 		if err == nil {
@@ -239,6 +242,12 @@ func (e *Engine) notifyAll(ctx context.Context) {
 			e.logf("mamelacd: recording the notification of %s: %v", rec.Dir, err)
 		}
 	}
+}
+
+// settled says whether a state has lasted long enough to be notified: unhealthy at once, any
+// other after settle. A state that turns back to the one notified before it settles is not told.
+func settled(rec DirHealth, now int64, settle time.Duration) bool {
+	return rec.State == string(health.Unhealthy) || now-rec.SinceMs >= settle.Milliseconds()
 }
 
 func (e *Engine) notification(rec DirHealth) Notification {

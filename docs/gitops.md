@@ -50,6 +50,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    # pull_requests = false        # sync = "push" で PR を使わないとき。PR を読まない（トークンに Pull requests の権限が要らない）
    # health_interval = "10m"      # 各宣言の健康を見る間隔（既定 10m、1m 以上、"0" で見ない）。apply の後にもすぐ見る（下の「健康を見続ける」）
    # notify_webhook_file = "/etc/mamelacd/webhook-url"   # 健康の変わり目を POST する webhook の URL を置いたファイル（秘密。所有者 mamelacd、0600）
+   # notify_settle = "30m"        # 新しい健康の状態がこれだけ続いてから通知する（既定 30m、"0" ですぐ、24h まで）。unhealthy は待たない
    interval = "1m"                 # GitHub を読む間隔
    mamela_socket = "/run/mamela/api.sock"
    state_db = "/var/lib/mamelacd/state.db"
@@ -171,6 +172,7 @@ mamelacd は、正常に待っているあいだは何も出さない。それ�
 - **ログ:** 状態が変わったときだけ、1 行（`mamelacd: health of lab/k3s: ok -> unhealthy after 3h0m0s: ...`）。最初の確認も 1 行。聞けなかったとき（API が答えない、評価できない）は、同じ理由を 1 度だけ（`MAM-HEALTH-0401`）。
 - **`mamelacd status`:** 各宣言の状態、いつからか、最後に見た時刻、悪い理由、通知が残っているかを出す。健康が悪くても、`mamelacd status` の終了コードは変わらない（mamelacd 自身の健康だけを言う）。
 - **通知（任意）:** `notify_webhook_file` に webhook の URL を 1 行で置く（所有者 `mamelacd`、0600。URL は秘密で、ログにもエラーにも出さない。送るたびに読み直すので、入れ替えに再起動は要らない）。状態が変わると、JSON を POST する。`content`（Discord）と `text`（Slack）に同じ 1 行（`Mamela you/infra lab/k3s: ok -> unhealthy: ...`）、ほかに `repo`・`dir`・`commit`・`state`・`previous`・`since`・`summary`・`reasons`。
+  - 新しい状態は、`notify_settle`（既定 30 分）続いてから送る。閾値の近くで行き来する健康（ホストの空きメモリが guard の最小値の前後にあるなど）を、行き来のたびに送らない。続く前に前に送った状態に戻れば、何も送らない。`unhealthy` だけは待たずに送る。commit status とログは、確認ごとに今の状態を出す（待たない）。`mamelacd status` は、待っている変わり目と、いつまで続けば送るかを出す。
   - 宣言ごとに 5 分に 1 度まで。その間に揺れたら、5 分後の状態だけを送る（前に送った状態に戻っていれば何も送らない）。
   - 送れなければ、1 分おきに 5 回まで送り直し、あきらめたらログに 1 度出す（`MAM-GIT-0601`）。poll は止めない。
   - https か、ループバックへの http だけ。リダイレクトは追わない。
