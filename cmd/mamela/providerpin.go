@@ -60,6 +60,7 @@ func runProviderPin(ctx context.Context, args []string, stdout, stderr io.Writer
 		if len(lines) > 0 {
 			found = true
 			fmt.Fprintln(stdout, "# the Pomes that take a root capability (Mamela.AnyNode, Mamela.AnyProvider): trusted by their hash in Pome.lock (ADR 0018)")
+			fmt.Fprintln(stdout, "# a Pome given only what main opens for it (Mamela.SomeNodes, Mamela.Provided) needs no line (ADR 0022)")
 			fmt.Fprintln(stdout, "[trusted_pomes]")
 			for _, l := range lines {
 				if l.Want == "" {

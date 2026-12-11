@@ -52,6 +52,31 @@ func Builtin(k Kind) bool {
 // Graph is a decoded and validated desired state.
 type Graph struct {
 	Resources []Resource
+	// Grants are what the declaration's main gave role Pomes with nodes.Nodes (the Mamela Pome
+	// 0.6.0, ADR 0022): kinds on some nodes, and the resources declared through each, which Validate
+	// checks against it (MAM-GRAPH-0112). They are evidence of the evaluation, like Sources: not part
+	// of the canonical form or the digest (a declaration that gives a role Pome its kinds this way is
+	// the same graph as one that opened them otherwise), and a graph read back from its canonical
+	// form has none.
+	Grants []Grant
+}
+
+// Grant is what main gave a role Pome with nodes.Nodes(nodes, kinds), as the Mamela Pome records it:
+// those kinds on those nodes, and nothing else.
+type Grant struct {
+	Nodes []string
+	Kinds []Kind
+	// Resources are the resources declared through it ("Kind name").
+	Resources []string
+}
+
+// String is the grant for a person: "NodeK3sExisting on s1, s2".
+func (g Grant) String() string {
+	kinds := make([]string, len(g.Kinds))
+	for i, k := range g.Kinds {
+		kinds[i] = string(k)
+	}
+	return strings.Join(kinds, ", ") + " on " + strings.Join(g.Nodes, ", ")
 }
 
 // Resource is one desired resource. Exactly one of the spec pointers (or Ext) is set, matching Kind.

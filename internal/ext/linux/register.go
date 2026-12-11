@@ -92,7 +92,7 @@ func init() {
 		wcodes, codes, programs = append(wcodes, k.warningCodes...), append(codes, k.codes...), append(programs, k.programs...)
 	}
 	codes = append(codes, codeNoRoom) // every kind's (targets.go)
-	graph.Register(graph.Extension{Name: Name, Kinds: defs, Check: checkGraph, Warnings: graphWarnings, WarningCodes: wcodes})
+	graph.Register(graph.Extension{Name: Name, Kinds: defs, Check: checkGraph, Warnings: graphWarnings, WarningCodes: wcodes, Machine: true})
 
 	plan.Register(plan.Extension{
 		Name:     Name,

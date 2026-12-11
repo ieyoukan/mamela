@@ -1,0 +1,22 @@
+# main gives a role Pome NodeK3sExisting on k3s-1 (nodes.Nodes); the role opens an extension on db-1
+# through it: a defect, since main did not give that node.
+import Mamela
+import Mamela.{Node}
+import Dynamic.{Text}
+
+fn role(k3s: use Mamela.SomeNodes) {
+  Mamela.extend(
+    k3s,
+    Node(name: "db-1"),
+    ["NodeK3sExisting"],
+    |ext| ext.on_node("NodeK3sExisting", "db-1/k3s", [("role", Text("server"))]),
+  )
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with k3s = nodes.Nodes([Node(name: "k3s-1")], ["NodeK3sExisting"]) {
+      role(k3s)
+    }
+  })
+}
