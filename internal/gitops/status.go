@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ieyoukan/mamela/internal/health"
 )
 
 // headMeaning says, for a state of a declaration at the head, what it means and what to do.
@@ -188,6 +190,9 @@ func writeHealth(w io.Writer, cfg Config, healths []DirHealth, ts, ago func(int6
 		case h.Notified == h.State || cfg.NotifyWebhookFile == "":
 		case h.NotifyAttempts >= maxNotifyAttempts:
 			fmt.Fprintf(w, "      the change to %s could not be notified (%s, %d attempts): see the log\n", h.State, CodeNotify, h.NotifyAttempts)
+		case h.NotifyAttempts == 0 && h.State != string(health.Unhealthy) && cfg.NotifySettleOrDefault() > 0:
+			settle := cfg.NotifySettleOrDefault()
+			fmt.Fprintf(w, "      the change to %s is notified if it lasts %s (until %s; notify_settle)\n", h.State, settle, ts(h.SinceMs+settle.Milliseconds()))
 		default:
 			fmt.Fprintf(w, "      the change to %s is to be notified (%d failed attempt(s))\n", h.State, h.NotifyAttempts)
 		}
