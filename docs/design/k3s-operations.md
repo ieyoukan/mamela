@@ -165,4 +165,5 @@ Mamela が入れていない k3s のクラスタ（embedded etcd の server と 
 | drain | しない。Pod は再起動の間だけ止まる（PVC のデータは消えない） |
 | k3s を再起動する宣言（`NodeService`、ファイルの `restart`・`reload`） | メンバーのノードでは宣言を拒否する（MAM-GRAPH-0110）。順番と健全さの確認を通らないため |
 | observe-only・保護のノード | 版上げの許可を出さない。途中の版上げが残っていても、mamelet は再起動しない |
+| CLI のリンク（`kubectl`・`crictl`・`ctr`）が版つきの写しを指す | 宣言しなければ触れない。`K3s.existing_links` で宣言すると、メンバーが宣言の版で動いているときに、承認を得て `k3s` へのリンクに向け直す（`k3s.links-existing`、MAM-POL-0217）。通常のファイル・ディレクトリは置き換えず（MAM-PLAN-0233）、写しは消さず、何も再起動しない（ADR 0019 の追記） |
 

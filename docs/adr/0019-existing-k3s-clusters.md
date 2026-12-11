@@ -129,6 +129,43 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 - **etcd のメンバー名:** k3s の名づけ（`<ノード名>-<16 進 8 桁>`）に頼る。違う名づけのクラスタでは、plan が MAM-PLAN-0206 で止まる（安全な側）。
 - **環境ファイルの設定:** unit の環境ファイル（token を含みうる）は読まないので、そこにある `K3S_DATA_DIR`・`K3S_ETCD_SNAPSHOT_DIR` は見えない。config.yaml と config.yaml.d は、スナップショットの場所と data-dir だけを読む。
 
+## 追記: CLI のリンク（kubectl・crictl・ctr。2026-12-11）
+
+### 文脈
+
+upstream の install スクリプトは、`/usr/local/bin` に `kubectl`・`crictl`・`ctr` を `k3s` へのシンボリックリンクとして作る（`ln -sf k3s /usr/local/bin/<名前>`。`INSTALL_K3S_SYMLINK=skip` なら作らない。既定では、そのパスに何かあれば〔`-e` はリンクをたどるので、行き先のないリンクは「ない」〕、または同じコマンドが PATH のほかの所にあれば作らない。`force` なら上書きする）。
+
+ところが、別の道具（Ansible の role など）で入れたクラスタでは、これらが版つきの写し（`/usr/local/bin/k3s-v1.33.6+k3s1`、通常のファイル）へのリンクになっていることがある。Mamela が `/usr/local/bin/k3s` を上げても、`kubectl` などは古い版のままになる。運用者は、これを Mamela に任せたい。
+
+### 決定
+
+1. **宣言は opt-in で、別の kind にする。** `NodeK3sExistingLinks`（名前 `<node>/k3s-links`、spec は `node`・`cluster`・`links`。`links` は `crictl`・`ctr`・`kubectl` のうち 1〜3 個、重複なし、正規形では名前の順）。K3s の Pome 0.2.2 の `K3s.existing_links(nodes, cluster, K3s.cli_links())`（信用しない運用者は `K3s.existing_links_on(ext, cluster, links)`）で、クラスタの全メンバーに宣言する。同じ宣言のそのノードに、同じクラスタの `NodeK3sExisting` がなければ拒否する（MAM-GRAPH-0110）。
+   - `K3s.Existing` は pub な record なので、フィールドを足すと、それを作るすべての宣言が壊れる。`existing` に引数を足しても同じである。別の関数なら、今の宣言は何も変わらない（追加なので patch。0.2.1 から 0.2.2）。
+   - `NodeK3sExisting` の spec にフィールドを足す案もあった。足さない宣言の正規形は変わらないが、別の kind にすると、(a) 宣言から外すのが行 1 つで済み、(b) plan の状態（版上げを待つ・拒否・change）と健康を版上げと別に示せ、(c) 版上げの plan と golden に触れない。名前は `links` を自分で選べる（`/usr/bin/kubectl` を使い続けたいノードは `kubectl` を外す）。
+   - リンクの名前は 3 つに限る。Mamela は `/usr/local/bin` の決まった 3 つのパスにしか書かない。
+2. **観測（mamelet 0.12.2、読み取りだけ）。** revision の部分の `member.links` が挙げるリンクだけを見る。各パスを `lstat` で（リンクをたどらずに）読み、ない（`absent`。そのときは PATH のほかの所〔`/usr/local/sbin`・`/usr/sbin`・`/usr/bin`・`/sbin`・`/bin`・`/snap/bin`〕に同じコマンドがあるか）、シンボリックリンク（書いてあるとおりの行き先。`[A-Za-z0-9._+@/-]` で 255 字までで、アドレスを含まないものだけを報告し、ほかは「報告しない行き先」とする）、通常のファイル（sha256）、ディレクトリ、その他、のどれかを報告する。あわせて `/usr/local/bin` の版つきの写し（`k3s-v<版>` の通常のファイル、16 個まで）を「残っているもの」として報告する。plan はこれを MAM-PLAN-0127 の facts に示す。宣言しないノードの報告には何も足さない。
+3. **変更（`k3s.links-existing`、MAM-POL-0217）。** 宣言したリンクのうち、ないもの・`k3s` 以外を指すリンクを `k3s` に向ける（行き先は install スクリプトと同じ相対の `k3s`。`k3s` と `/usr/local/bin/k3s` のどちらを指していても同期しているとみなす）。
+   - **承認が要る**（ApprovalRequired）。何も再起動しないが、ノードの上の人やスクリプトが使う `kubectl` の版が変わる（今は v1.33.6 のものを v1.33.13 にする）ので、自動にはしない。削除を含まないので、`sync = "push"` の push でも承認されうる。observe-only・保護のノードでは拒否し（MAM-POL-0312）、許可を出さない（`Protect` が `relink` を外す）。
+   - **拒否するもの（MAM-PLAN-0233、Blocked）:** 宣言したリンクのどれかのパスに、通常のファイル・ディレクトリ・その他・報告しない行き先のリンクがある、または、ないが同じコマンドが PATH のほかの所にある（作ると、それを隠す。install スクリプトと同じく作らない）。そのメンバーのリンクは 1 つも変えない。人が動かす（または宣言から外す）。
+   - **版上げとは同じ plan に入らない。** メンバーが宣言の版で動いていて（`NodeK3sExisting` が in sync になる条件）、宣言と違う所がなく、版上げの途中の記録がないときだけ計画する。そうでなければ待つ（MAM-PLAN-0128）。失敗の記録（MAM-PLAN-0207）は、リンクを止めない（リンクは何も再起動しない）。etcd の健全さも見ない。
+   - **mamelet は、許可の前提を確かめてから変える。** 許可は、各リンクについて plan が見たもの（ない、または同じ行き先のリンク）を持つ。mamelet は、どれか 1 つでも今そうでなければ、何も変えずに断る（Refused。すでに `k3s` を指すものは済みとして飛ばす）。`/usr/local/bin/k3s` が通常のファイルでなくても断る。版上げの途中（記録が upgrading）、observe-only・保護でも断る。
+   - **作り方:** ないパスには `symlink(2)` で直接作る（何かあれば失敗し、何も置き換えない）。リンクを向け直すときは、同じディレクトリに新しいリンク（`.<名前>.mamela-new`）を作り、rename の直前にもう一度パスが plan の見たリンクのままかを確かめ、rename で置き換える（パスがなくなる瞬間がない）。前の回の新しいリンクが残っていれば（シンボリックリンクなら）置き換え、通常のファイルなら触らずに失敗にする。書くのは `/usr/local/bin` の、宣言した名前とその新しいリンクだけである。
+   - **消さない:** リンクが指していた写し（`k3s-v1.33.6+k3s1`）は消さない。plan の diff の `keeps` と facts が「残っている」と言う。人が、使うものがないと確かめてから消す。
+   - **再起動しない:** k3s と unit に触れない。
+4. **健康（ADR 0020）。** `NodeK3sExistingLinks` の健康は、宣言したリンクが全部 `k3s` を指せば ok、そうでなければ degraded（MAM-HEALTH-1008）。unhealthy にはしない（k3s 自体は動いている）。報告がない・古いときは unknown。
+5. **互換。** mamelet 0.12.2 は、報告で拡張 `k3s-existing` の版を 2 と言う。Control Plane が書く部分の版は 1 のままで、`links`・`relink` は版 2 を言う mamelet のノードの部分にだけ入れる（入れると 0.12.1 は部分ごと断るため）。リンクを宣言しないノードは 0.12.1 のままでよい。0.12.1 のノードにリンクを宣言すると、そのリンクの plan だけが MAM-PLAN-0122 で止まり、版上げはそのまま進む。node provider のマニフェストの digest は変わる（新しい kind と操作）ので、この版の前に作った plan の承認は使えない。
+
+### 結果
+
+- 5 の「書くのは `/usr/local/bin/k3s`…だけ」に、宣言したときだけ `/usr/local/bin/{kubectl,crictl,ctr}`（とその新しいリンク）が加わる。それ以外の約束は変わらない。
+- 宣言しないクラスタの graph・plan・部分・報告は変わらない（テストで確かめる）。
+
+### まだないもの
+
+- install スクリプトの `force` に当たるもの（通常のファイルを置き換える）は作らない。人が動かす。
+- `/usr/local/bin` 以外の `BIN_DIR`（`INSTALL_K3S_BIN_DIR`、`/opt/bin`）のクラスタは扱わない（版上げも `/usr/local/bin/k3s` だけを扱う）。
+- 残っている写しを消す明示操作（`mamela act`）はない。
+
 ## 代わりに考えたもの
 
 - **`NodeK3s` に「引き継ぐ」フラグを足す:** 種類・通信・golden を共有すると、Mamela の作るクラスタの約束（unit と token を書く）と、既存のクラスタの約束（書かない）が 1 つの kind に混ざる。分けた。

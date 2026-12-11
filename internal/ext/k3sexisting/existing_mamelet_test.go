@@ -494,7 +494,7 @@ func TestARoundWithTheExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Extensions[ExistingName] != ExistingWire || len(rep.Results) != 1 || rep.Results[0].Outcome != noderev.OutcomeDone || f.onDisk() != newVer {
+	if rep.Extensions[ExistingName] != LinksWire || len(rep.Results) != 1 || rep.Results[0].Outcome != noderev.OutcomeDone || f.onDisk() != newVer {
 		t.Fatalf("%+v %v", rep.Results, rep.Extensions)
 	}
 	if strings.Contains(string(rep.Ext[ExistingName]), secret) {

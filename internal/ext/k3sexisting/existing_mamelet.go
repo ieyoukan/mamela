@@ -60,7 +60,7 @@ const pollInterval = 5 * time.Second
 func init() {
 	mamelet.Register(mamelet.Extension{
 		Name:     ExistingName,
-		Wire:     ExistingWire,
+		Wire:     LinksWire, // it reads a part of ExistingWire too (LinksWire only adds members)
 		Check:    checkExistingPart,
 		Programs: []string{progK3s},
 		Observe:  observeExistingNode,
@@ -91,6 +91,9 @@ func observeExistingNode(ctx context.Context, sys *mamelet.System, rev *noderev.
 	s := system{sys}
 	s.markHeld(m.Held)
 	o := s.observeExisting(ctx, m.Role, rev.Node)
+	if len(m.Links) > 0 {
+		o.Links, o.Leftovers = s.observeLinks(m.Links)
+	}
 	if rep.Ext == nil {
 		rep.Ext = map[string]jsontext.Value{}
 	}
@@ -979,24 +982,36 @@ func configKey(text, key string) (string, bool) {
 	return "", false
 }
 
-// actExisting carries out the upgrade grant (before mamelet's own update).
+// actExisting carries out the grants of the part (before mamelet's own update): the change of the
+// CLI links, which restarts nothing, then the upgrade.
 func actExisting(ctx context.Context, x *mamelet.Act, phase mamelet.Phase) bool {
 	if phase != mamelet.BeforeUpdate || !x.Online {
 		return false
 	}
 	m := partOfRevision(x.Revision)
-	if m == nil || m.Upgrade == nil {
+	if m == nil {
 		return false
+	}
+	changed := false
+	if m.Relink != nil {
+		if g := m.Relink.Grant; !x.Done(g.Operation, g.Attempt) {
+			outcome, detail, did := system{x.System}.relink(x.Node, *m)
+			x.Record(g.Operation, g.Attempt, outcome, detail)
+			changed = changed || did
+		}
+	}
+	if m.Upgrade == nil {
+		return changed
 	}
 	g := m.Upgrade.Grant
 	if x.Done(g.Operation, g.Attempt) {
-		return false
+		return changed
 	}
-	outcome, detail, changed := system{x.System}.upgradeExisting(ctx, x.Node, *m)
+	outcome, detail, did := system{x.System}.upgradeExisting(ctx, x.Node, *m)
 	if outcome != "" {
 		x.Record(g.Operation, g.Attempt, outcome, detail)
 	}
-	return changed
+	return changed || did
 }
 
 // upgradeExisting carries out an approved upgrade of a member. It changes nothing until every check
@@ -1186,17 +1201,28 @@ func recoverExisting(ctx context.Context, sys *mamelet.System) {
 	s.failed(ctx, dir, *rec, fmt.Sprintf("mamelet stopped during the upgrade to %s, and the node or the cluster was not well by its deadline (%s)", rec.Version, w.problem()), w)
 }
 
-// existingResults is the recorded outcome of the upgrade grant.
+// existingResults are the recorded outcomes of the part's grants: the change of the CLI links, then
+// the upgrade (the order actExisting carries them out in).
 func existingResults(rev *noderev.Revision, phase mamelet.Phase, known func(op string, attempt int) (noderev.Result, bool)) []noderev.Result {
 	if phase != mamelet.BeforeUpdate {
 		return nil
 	}
 	m := partOfRevision(rev)
-	if m == nil || m.Upgrade == nil {
+	if m == nil {
 		return nil
 	}
-	if r, ok := known(m.Upgrade.Grant.Operation, m.Upgrade.Grant.Attempt); ok {
-		return []noderev.Result{r}
+	var out []noderev.Result
+	var grants []noderev.Once
+	if m.Relink != nil {
+		grants = append(grants, m.Relink.Grant)
 	}
-	return nil
+	if m.Upgrade != nil {
+		grants = append(grants, m.Upgrade.Grant)
+	}
+	for _, g := range grants {
+		if r, ok := known(g.Operation, g.Attempt); ok {
+			out = append(out, r)
+		}
+	}
+	return out
 }

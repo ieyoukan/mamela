@@ -113,3 +113,43 @@ fn an_existing_member_opened_by_main_leaves_its_sha256_to_mamela_sum() {
   )
   assert !json.contains("sha256")
 }
+
+@test
+fn an_existing_clusters_links_are_declared_on_each_member() {
+  json = Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      home = Lib.Existing(
+        name: "home",
+        join: "https://k3s.example.internal:6443",
+        servers: [Mamela.Node(name: "s1")],
+        agents: [Mamela.Node(name: "a1")],
+      )
+      Lib.existing(nodes, home, Lib.release_pinned("v1.33.6+k3s1"))
+      Lib.existing_links(nodes, home, Lib.cli_links())
+    }),
+  )
+  assert json.contains(
+    "{\"kind\":\"NodeK3sExistingLinks\",\"name\":\"s1/k3s-links\",\"spec\":{\"cluster\":\"home\",\"links\":[\"crictl\",\"ctr\",\"kubectl\"],\"node\":\"s1\"}}",
+  )
+  assert json.contains("\"name\":\"a1/k3s-links\"")
+}
+
+@test
+fn an_existing_members_links_opened_by_main() {
+  json = Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      home = Lib.Existing(
+        name: "home",
+        join: "https://k3s.example.internal:6443",
+        servers: [Mamela.Node(name: "s1")],
+        agents: [],
+      )
+      with ext = nodes.Extend(Mamela.Node(name: "s1"), ["NodeK3sExistingLinks"]) {
+        Lib.existing_links_on(ext, home, ["kubectl"])
+      }
+    }),
+  )
+  assert json.contains(
+    "{\"kind\":\"NodeK3sExistingLinks\",\"name\":\"s1/k3s-links\",\"spec\":{\"cluster\":\"home\",\"links\":[\"kubectl\"],\"node\":\"s1\"}}",
+  )
+}

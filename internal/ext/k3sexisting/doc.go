@@ -1,6 +1,8 @@
 // Package k3sexisting is the node extension of existing k3s clusters (ADR 0019): a k3s HA cluster
 // with embedded etcd that Mamela did not install, whose members Mamela observes and upgrades one
-// node at a time (NodeK3sExisting), and nothing else. It is an extension of its own (its own part of
+// node at a time (NodeK3sExisting), and, when the declaration says they are Mamela's, the CLI links
+// of k3s in /usr/local/bin (NodeK3sExistingLinks: kubectl, crictl and ctr pointed at k3s, never
+// replacing a file), and nothing else. It is an extension of its own (its own part of
 // the generic wire, "k3s-existing"), apart from the k3s extension of the clusters Mamela makes, so
 // that their kinds, wire and plans stay as they were. It registers itself in init; cmd/mamela and
 // cmd/mamelet compile it in with a blank import.
