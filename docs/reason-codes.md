@@ -125,6 +125,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-POL-0214 | ApprovalRequired | Kubernetes のノードを、クラスタから消す（Ready なら先に drain する）。宣言に無いノードだけ。削除なので、承認は Control Plane のホストだけが行う（`mamela approve`） |
 | MAM-POL-0215 | ApprovalRequired | mamelet 自身を、宣言した sha256 の binary（Control Plane が配る）に置き換えて再起動する。前の binary は残し、新しいものが報告しなければ戻る。ノードは 1 台ずつ |
 | MAM-POL-0216 | ApprovalRequired | 既存の k3s クラスタ（ADR 0019）のメンバーの版上げ（`k3s.upgrade-existing`）。`/usr/local/bin/k3s` を sha256 で固定した版に置き換え（置き換えたものは `/usr/local/bin/k3s.mamela-previous` に残す）、k3s の unit を再起動する。Pod は動き続ける（`KillMode=process` で containerd とコンテナは止まらない）が、ノードはしばらく Ready でなく、server では API server と etcd のメンバーが再起動する。server は先に etcd のスナップショットを取る。token、config.yaml、unit は書かない。時間内に健全にならなければ、クラスタの版上げは止まる（MAM-PLAN-0207）。戻す（前のバイナリでもう一度再起動する）のは、このノードが問題で、ほかの etcd のメンバーが直前に全員 healthy なときだけ。削除を含まないので、push 同期でも承認されうる |
+| MAM-POL-0217 | ApprovalRequired | 既存の k3s のメンバーの CLI のリンク（`k3s.links-existing`、`NodeK3sExistingLinks`、ADR 0019 の追記）。宣言した `/usr/local/bin/kubectl`・`crictl`・`ctr` のうち、ないもの・`k3s` 以外を指すシンボリックリンクを、`k3s` へのリンクにする。ないパスは `symlink` で作り（何も置き換えない）、リンクは隣に作った新しいリンクの rename で置き換える。どれも plan が見たときのままのときだけ。通常のファイル・ディレクトリは置き換えない。リンクが指していた写しは消さない。何も再起動しないが、ノードで使う `kubectl` などの版が変わる |
 | MAM-POL-0220 | ApprovalRequired | `linux.write-file`（`NodeFile`）。root としてファイルを、plan のとおりの内容・mode・owner で書き、挙げたサービスを（動いていれば）再起動する。plan に全文が出る。`check` があれば、同じ検査の同じノードのファイルを書いたあとに mamelet の固定の検査（`nginx -t`）を一度走らせ、失敗すればそれらを元に戻し、何も reload も再起動もしない。`reload` のサービスは、active なときだけ reload する（plan の `check:` と `reload:` の行） |
 | MAM-POL-0221 | ApprovalRequired | `linux.create-user`（`NodeUser`）。ユーザーを作る（`useradd`。plan のとおりの shell・home・uid と、ユーザーの名前のグループ）。宣言したグループに入れ、SSH の公開鍵を書く。そのユーザーは、その鍵でログインでき、グループが許すことができる |
 | MAM-POL-0222 | ApprovalRequired | `linux.change-user`（`NodeUser`）。あるユーザーを、宣言したグループに入れ（`usermod --append`。外さない）、宣言した shell にし、`authorized_keys` を宣言した鍵だけにする。plan が、足す鍵と外す鍵を fingerprint で示す |
@@ -178,6 +179,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0125 | 既存の k3s クラスタの版上げ（またはメンバーのマシンの再起動）は、クラスタが健全なあいだだけ進む（Waiting）。全メンバーの Kubernetes ノードが、どの server から見ても Ready であること。server を上げるときは、どの server から見ても etcd のメンバーが名前で宣言した server とちょうど同じで（`<ノード名>-<16 進 8 桁>`）、learner がなく、全員 healthy であること（healthy: ローカルのメンバーは etcd の `/health` が true、どのメンバーも gRPC の Status が leader を言い、errors がなく、ローカルのメンバーと同じ leader に従う。ADR 0019 の 3）。server がノードや etcd を報告していない（mamelet 0.12.0 は k3s の etcd を読めない。0.12.1 以降に更新する）、またはメンバーの版上げが途中（mamelet が終えていない）のときも待つ。メンバーのマシンの再起動も、クラスタのどれかのメンバーに版上げの記録（途中・失敗）があるあいだは待つ |
 | MAM-PLAN-0126 | mamelet からの、既存の k3s のメンバーの報告を待つ |
 | MAM-PLAN-0127 | 情報。既存の k3s のメンバーで動いているもの: unit（`k3s.service` など。install スクリプトのものか、mamelet のものか、手で書いたものか。判定はしない）とそのモード、バイナリの版と sha256、動いているか、join URL、cluster-init、Kubernetes ノードの Ready と版、server では etcd の healthy なメンバーの数、残した前のバイナリ。token とアドレスは出さない。状態も操作も変えない |
+| MAM-PLAN-0128 | 既存の k3s のメンバーの CLI のリンク（`NodeK3sExistingLinks`）の変更が、そのメンバーが宣言の版で動くのを待つ（Waiting）。版上げが計画された・順番や健全さを待つ・止まっている・途中のあいだは、リンクを変えない（版上げとリンクは同じ plan に入らない）。メンバーの plan（`<node>/k3s`）が、何を待つかを言う |
 | MAM-PLAN-0140 | mamelet からのファイル（`NodeFile`）の報告を待つ。宣言を変えた直後に、所有者・グループがあるかの報告を待つときもこれ |
 | MAM-PLAN-0141 | `NodeFile` の owner または group が、そのノードにない（Blocked）。それを作るパッケージを宣言するか、`NodeUser` で宣言するか、ある owner（root など）にする。同じ宣言の `NodeUser` が作るユーザー（とその名前のグループ）や、同じノードにまだ入っていない `NodePackage` があるときは、MAM-PLAN-0143 の待ちになる |
 | MAM-PLAN-0142 | サービスの起動が、そのサービスを `restart` に挙げた `NodeFile` が書かれるのを待つ（設定を置いてから起動する） |
@@ -229,6 +231,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0230 | `NodeFile` を宣言どおりの内容で書いたが、元に戻した。同じ検査（`check`）の、同じノードで同じ apply が書いたファイルをすべて書いたあと、検査（`nginx -t`）が失敗したため、mamelet はそれらを書く前の内容・mode・所有者に戻し（なかったファイルは消し）、何も reload も再起動もしなかった。plan は、その内容の書き込みをもう一度承認するよう示し、検査が言ったこと（長さを限り、制御文字は書き出す）を出す。宣言を直す（検査が言う誤りを直す）。そのまま承認すると、同じ内容をもう一度書き、ノードの上の検査が読むもの（include するファイル、証明書）が変わっていなければ、また元に戻る。ファイルがその戻した状態の間、報告される |
 | MAM-PLAN-0231 | `NodeFile` を書いたが、その検査がまだ走っていない（書いたあと、検査の前に mamelet が止まった）。Waiting。mamelet は、次に動き始めたとき（どの周でも、revision がなくても）、状態ディレクトリの記録（`linux-checks.json`。書く前に記録する）から検査をやり直し、失敗すればファイルを元に戻す。終わったことにはしない。次の報告を待つ |
 | MAM-PLAN-0232 | `NodeFile` の検査が失敗したが、mamelet がファイルを元に戻せていない（Blocked。理由を示す。mamelet は周ごとにやり直し、何も reload も再起動もしない）。または、mamelet が検査の記録を読めない、読めずに状態ディレクトリに `linux-checks.json.corrupt` として除けた（検査の途中のものがあったかが分からない。`check` のあるファイルだけ）。原因を直す、またはノードで手で検査（`nginx -t`）し、通らないものを手で戻す。そのあと、除けたファイルを消して plan し直す |
+| MAM-PLAN-0233 | mamelet は、既存の k3s のメンバーの CLI のリンクを作らない（Blocked）。宣言したリンクのパスに、通常のファイル・ディレクトリ・その他、または報告しない行き先のシンボリックリンクがある。または、パスにないが同じコマンドが PATH のほかの所（`/usr/bin/kubectl` など）にあり、作ると隠してしまう（install スクリプトも作らない）。そのメンバーのリンクは 1 つも変えない。人が確かめて動かすか、`K3s.existing_links` の `links` から外す |
 | MAM-PLAN-0203 | プロバイダーの変更が、別の宣言に対して計算されたもの（Blocked。観測し直す） |
 | MAM-PLAN-0301 | 現在の宣言にないため保持する（理由を記録していない既定。0302〜0306・0308 が詳しい） |
 | MAM-PLAN-0302 | 現在の宣言にないが、別の宣言（stack）が作った物なので保持する（ADR 0013）。作った宣言から消す |
@@ -353,6 +356,7 @@ mamelacd（`internal/gitops`）が、GitHub や自分の判断について出す
 | MAM-HEALTH-1005 | degraded | 既存の k3s: etcd のメンバーが、宣言の server と違う（足りない、余分、learner） | すべての server を宣言する、またはメンバーを直す（MAM-PLAN-0206 と同じ） |
 | MAM-HEALTH-1006 | degraded | 既存の k3s: 版上げが失敗した記録がある。クラスタの版上げは止まる | `mamela plan` の MAM-PLAN-0207 の hint（原因を見て、記録を消す） |
 | MAM-HEALTH-1007 | unknown | 既存の k3s: mamelet が k3s を観測できない、報告を読めない | 理由の文。mamelet と Control Plane の版をそろえる |
+| MAM-HEALTH-1008 | degraded | 既存の k3s の CLI のリンク（`NodeK3sExistingLinks`）: 宣言したリンクが `k3s` を指していない（ない、別の写しを指す、通常のファイル）。そのリンクで動くのは、ノードの k3s と違うもの | `mamela plan` の `<node>/k3s-links`（MAM-PLAN-0233 なら人が動かす） |
 
 ## MAM-ACT — 明示操作（`mamela act`）
 

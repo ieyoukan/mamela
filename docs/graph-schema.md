@@ -50,7 +50,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ## kind
 
-組み込みの kind は、核の `NodePackage`、`NodeService`、`NodeMamelet` と、ノード拡張（[ノード拡張](design/node-extensions.md)）の `NodeK3s`、`NodeK3sManifest`（k3s）、`NodeK3sExisting`（k3s-existing、ADR 0019）、`NodeUser`、`NodeAptRepo`、`NodeArtifact`、`NodeFile`、`NodeAptUpgrades`（linux、ADR 0016）で、どれもマシンの上のものである。
+組み込みの kind は、核の `NodePackage`、`NodeService`、`NodeMamelet` と、ノード拡張（[ノード拡張](design/node-extensions.md)）の `NodeK3s`、`NodeK3sManifest`（k3s）、`NodeK3sExisting`・`NodeK3sExistingLinks`（k3s-existing、ADR 0019）、`NodeUser`、`NodeAptRepo`、`NodeArtifact`、`NodeFile`、`NodeAptUpgrades`（linux、ADR 0016）で、どれもマシンの上のものである。
 
 **マシンは、プロバイダーの kind である**（ADR 0004、0006）。プロバイダーがマニフェストで `node: true` とした kind（Proxmox の VM、EC2 のインスタンスなど）のリソースが、mamelet の載るマシンになる。組み込みの `VirtualMachine` はなくなった。書くと MAM-GRAPH-0005 で拒否し、プロバイダーの Pome で宣言するよう示す。
 
@@ -183,10 +183,25 @@ Mamela が入れていない既存の k3s クラスタ（upstream の install �
 | `spec.sha256` | string | そのリリースの linux/amd64 のバイナリの sha256。書かなければ `mamela.sum`（`NodeK3s` と同じ URL） |
 
 - **クラスタの規則（MAM-GRAPH-0110、0106）:** 同じクラスタのメンバーは、join・version・sha256 が同じ。server が 1 台以上。`NodeK3s` と同じノードには宣言できない。server が 1〜2 台なら警告（MAM-GRAPH-0220）。
+- **CLI のリンク:** 宣言しない限り、Mamela は `kubectl`・`crictl`・`ctr` に触れない（下の `NodeK3sExistingLinks`）。
 - **観測:** mamelet（0.12.0 から、拡張 `k3s-existing`）が読み取りだけで報告する: バイナリの sha256 と `k3s --version`、unit（`k3s.service`、なければ `k3s-agent.service`）の名前・モード・`--server` の sha256（URL そのものは出さない）・`--cluster-init`・書いたもの（install スクリプト・mamelet・その他。判定はしない）、config.yaml の `server` の sha256 と `cluster-init` だけ、動いているか（バイナリより古いプロセスか）、server では Kubernetes ノードの一覧と etcd のメンバー（0.12.1 から。名前・healthy・learner。アドレスとホスト名は出さない。メンバー名は `<ノード名>-<16 進 8 桁>` として宣言の server と照合する）、agent では自分のノード。token ファイル、環境ファイルは開かない。plan は、これを注記（MAM-PLAN-0127）に示す。
 - **版上げ:** `k3s.upgrade-existing`（MAM-POL-0216）。条件と順番は ADR 0019 と MAM-PLAN-0124〜0126、0205〜0209。
 - **消さない:** 宣言から外しても、何も変えない（観測をやめるだけ）。
 - **k3s に触れる宣言を拒否する（MAM-GRAPH-0110）:** メンバーのノードで、`k3s`・`k3s-agent` の `NodeService`、それを `restart`・`reload` に挙げた `NodeFile`・`NodeArtifact`。
+
+### NodeK3sExistingLinks
+
+既存の k3s クラスタのメンバーの CLI のリンク（`/usr/local/bin/kubectl`・`crictl`・`ctr`）を Mamela のものとする宣言（ADR 0019 の追記）。宣言したときだけ、Mamela はそれらを観測し、ないもの・`k3s` 以外を指すシンボリックリンクを、install スクリプトと同じ `k3s` へのリンクにする（`k3s.links-existing`、MAM-POL-0217）。通常のファイル・ディレクトリは置き換えず（MAM-PLAN-0233）、リンクが指していた写しは消さず、何も再起動しない。メンバーが宣言の版で動き、版上げの途中でないときだけ変える（MAM-PLAN-0128）。宣言は K3s の Pome 0.2.2 の `K3s.existing_links(nodes, cluster, K3s.cli_links())`。信用しない運用者は `with ext = nodes.Extend(node, ["NodeK3sExistingLinks"]) { K3s.existing_links_on(ext, cluster, links) }`。mamelet 0.12.2 以降が要る（古ければ、このリソースだけが MAM-PLAN-0122）。
+
+| フィールド | 型 | 規則 |
+|---|---|---|
+| `name` | string | `<node>/k3s-links` |
+| `spec.node` | string | 同じ Graph の `NodeK3sExisting` のメンバーのマシン |
+| `spec.cluster` | string | そのメンバーのクラスタの名前（違えば MAM-GRAPH-0110） |
+| `spec.links` | string の配列 | `crictl`・`ctr`・`kubectl` のうち 1〜3 個、重複なし。正規形は名前の順 |
+
+- **観測:** 各パスを（リンクをたどらずに）読む: ない（そのとき、PATH のほかの所に同じコマンドがあるか）、シンボリックリンクとその行き先（平らなパスだけ。ほかは報告しない）、通常のファイル（sha256）、ディレクトリ。`/usr/local/bin` の版つきの写し（`k3s-v1.33.6+k3s1` など）も報告する（消さない）。plan の注記（MAM-PLAN-0127）と健康（ずれていれば degraded、MAM-HEALTH-1008）に出る。
+- **消さない:** 宣言から外しても、リンクはそのまま。
 
 ### NodeMamelet
 
@@ -525,6 +540,8 @@ Mamela のバイナリにはまだ版のタグがなく、`mamela version` は b
 | `pome/k3s` | 0.1.1 | `NodeK3sManifest`（`K3s.manifest`） | PR #18（`754c452`）以降 |
 | `pome/k3s` | 0.1.2 | `sha256` のない `NodeK3s`（`K3s.server_pinned`、`K3s.agent_pinned`。`mamela.sum` から）、`contentFrom` の `NodeK3sManifest`（`K3s.manifest_from`）。依存は `pome/mamela` 0.3.0 のまま | PR #53（`4ac3755`）以降（`K3s.manifest_from` の `contentFrom` は PR #52（`065d791`）以降）。古いバイナリは MAM-GRAPH-0004 / 0003 で断る |
 | `pome/k3s` | 0.2.0 | 新しい kind・member はない。宣言の API を capability に置き換えた（ADR 0017 の 4、ADR 0018。互換のない変更）: `K3s.machine(nodes, node, \|k3s\| ...)`、effect `Server`・`Agent`・`Manifests`、agent はクラスタの handle（`K3s.Cluster`）を受け取る。`pome/mamela` 0.5.0 に依存し、Emela 0.29.0 が要る | Mamela Pome 0.5.0 の PR #64（`4c3ab90`）以降 |
+| `pome/k3s` | 0.2.1 | `NodeK3sExisting`（`K3s.existing`、`K3s.existing_on`、`K3s.Existing`、`K3s.release`、`K3s.release_pinned`。ADR 0019） | PR #68（`e2da9d3`）以降。古いバイナリは MAM-GRAPH-0005 |
+| `pome/k3s` | 0.2.2 | `NodeK3sExistingLinks`（`K3s.existing_links`、`K3s.existing_links_on`、`K3s.cli_links`。ADR 0019 の追記） | この変更の PR 以降。古いバイナリは MAM-GRAPH-0005。ノードには mamelet 0.12.2 が要る |
 
 新しい kind や member を出す版を公開する PR は、この表に行を足す（[releasing.md](releasing.md)）。Emela は依存の中で最も高い版を選ぶので、`pome/k3s` が要求する `pome/mamela` の版を上げると、K3s を使う宣言すべてが、その版の要るバイナリを求める。
 
