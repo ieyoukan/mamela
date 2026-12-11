@@ -74,7 +74,7 @@ plan は、次をすべて満たすメンバー 1 台だけに版上げを出す
 2. どのメンバーにも、同じ版への失敗の記録がない（MAM-PLAN-0207）。途中の記録があれば待つ（MAM-PLAN-0125）。
 3. 版は、全メンバーの動いている版（Kubernetes ノードの報告、なければバイナリ）から決める（MAM-PLAN-0208）: どのメンバーの版より古くない、いちばん古いメンバーの minor の 1 つ上まで、メンバーの版がそろっていないあいだは、いちばん新しいメンバーの版（途中の版上げを終える）だけ。`k3s --version` が pre-release（`v1.33.6-rc1+k3s1`）を言えば、版とみなさない。
 4. ほかのメンバーが observe-only・保護でない（MAM-PLAN-0209）。自分が observe-only なら、plan は変更を示して拒否する（MAM-POL-0312）。mamelet には許可を出さない（`Protect`）。
-5. 全メンバーが新しく報告している。順番: server が名前の順に 1 台ずつ、全 server が宣言の版で動いてから agent が名前の順に 1 台ずつ（MAM-PLAN-0124）。
+5. 全メンバーが新しく報告している。順番: server が 1 台ずつ、全 server が宣言の版で動いてから agent が 1 台ずつ、それぞれ宣言した順（`K3s.Existing` の `servers`・`agents` の順。K3s 0.3.0 が `spec.order` に書く。書かない K3s 0.2 は名前の順。[ADR 0022](0022-narrowed-node-capabilities.md) の 5）（MAM-PLAN-0124）。
 6. 全メンバーの Kubernetes ノードが、どの server から見ても Ready。server を上げるときは、どの server から見ても etcd のメンバーが**名前で**宣言した server とちょうど同じで（k3s はメンバーを `<ノード名>-<16 進 8 桁>` と名づける。各 server にメンバーが 1 つ、どの server のでもないメンバーがない）、learner がなく、全員 healthy（MAM-PLAN-0125）。違うのは宣言の問題として止める（MAM-PLAN-0206）。
 7. この plan がクラスタのどのメンバーのマシンも再起動しない（MAM-PLAN-0124）。逆に、マシンの再起動は、クラスタのどのメンバーにも版上げの記録（途中・失敗）があるあいだは待つ（MAM-PLAN-0125）。マシンの再起動と k3s の再起動は、同じ plan に入らない（マシンが先）。
 
@@ -105,7 +105,7 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 - 書くのは `/usr/local/bin/k3s`、`/usr/local/bin/k3s.mamela-previous`、mamelet の状態ディレクトリの記録だけ。実行するのは `systemctl show`・`systemctl restart <unit>`、`k3s --version`、`k3s kubectl get`、`k3s etcd-snapshot save` だけ。
 - 1 回の plan で、1 つのクラスタのメンバーを高々 1 台しか上げない。server は全員が健全で etcd が完全なときだけ。k3s の再起動（版上げと戻し）は、server ではいつも、直前にほかの etcd のメンバーが全員 healthy なときだけ。
 - 失敗は、人が見るまで次へ進まない。
-- メンバーのマシンの再起動（プロバイダーの変更）も、クラスタの中で 1 台ずつ、健全なあいだだけ（agent が先、server が最後）。k3s の版上げと同じ plan には入らず、版上げの記録があるあいだは待つ。
+- メンバーのマシンの再起動（プロバイダーの変更）も、クラスタの中で 1 台ずつ、健全なあいだだけ（agent が先、server が最後。それぞれ版上げと同じ順）。k3s の版上げと同じ plan には入らず、版上げの記録があるあいだは待つ。
 - 宣言から外しても、何も変えない。
 - メンバーのノードで、k3s（`k3s`、`k3s-agent`）を起動・停止・再起動・reload する宣言（`NodeService`、`NodeFile`・`NodeArtifact` の `restart`・`reload`）は、宣言の時点で拒否する（MAM-GRAPH-0110）。それらは版上げの順番と健全さの確認を通らずに k3s を再起動し、1 回の apply で server を全部再起動しうる。k3s の設定の変更は、人が 1 台ずつ行う。どの kind がどの service に触れうるかは、kind が汎用の `KindDef.Services` で言う。
 

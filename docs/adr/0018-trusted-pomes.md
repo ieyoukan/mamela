@@ -4,6 +4,7 @@
 - 日付: 2026-12-01
 - 対象: ADR 0017（宣言を capability で書く）、0015（プロバイダーのプログラムとカタログの固定）、0012（mamelacd の信頼の範囲）
 - 前提: Emela の `Pome.lock` は、依存の Pome ごとに中身の hash（`h1:...`）を持ち、`emela pome verify` が Pome のキャッシュをそれと照合する。Mamela は評価の前に verify する（MAM-EVAL-0103）。
+- 追記: [ADR 0022](0022-narrowed-node-capabilities.md) で、ロールの Pome に root でなく `nodes.Nodes(nodes, kinds)`（`use Mamela.SomeNodes`）を渡す形を足した。root の名前を持たない Pome（K3s Pome 0.3.0 から）は `[trusted_pomes]` の行が要らない。残した行は照合され、`mamela provider pin` とメッセージが「要らない」と言う。
 
 ## 文脈
 

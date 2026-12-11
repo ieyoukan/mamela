@@ -7,6 +7,7 @@
 - 互換: **破壊的変更。** `Graph |>` で組み立てる API はなくなる。Graph の JSON（`mamela-graph/v1`、`v2`）は変わらないので、Go の側は変わらない。
 - レビュー: 「何が動くか」「権限が分かるか」「一般の利用者（AWS など）に通用するか」の 3 つの観点で、案をレビューした。指摘を受けて直した点は、各節に書く。
 - 追記: [ADR 0018](0018-trusted-pomes.md) で、運用者が中身を固定した（信用した）Pome には root の capability を渡し、main を 1 段で書く形にした（`Proxmox.site(providers, site(), |px| ...)`、`K3s.machine(nodes, node, |k3s| ...)`）。この ADR の 2 段の形（`providers.Provider(name)`、`nodes.Extend(node, kinds)` を main が開いて渡す）は、信用しない Pome のための形として残る。
+- 追記: [ADR 0022](0022-narrowed-node-capabilities.md) で、ロールの Pome には main が `nodes.Nodes(nodes, kinds)` で node と種類を絞って渡す形を足した（`use Mamela.SomeNodes`。Mamela Pome 0.6.0、K3s Pome 0.3.0）。範囲は main に書かれ、Mamela Pome と Go（Graph の `grants`、MAM-GRAPH-0112）が確かめるので、その Pome は信用しなくてよい。
 
 ## 文脈
 
