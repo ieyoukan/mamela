@@ -74,6 +74,12 @@ type Engine struct {
 	healthDue map[string]bool
 	// noHealth: the Control Plane's API has no health (it is older): not asked again.
 	noHealth bool
+
+	// NotifyCapabilities posts an expansion of capabilities (nil: to the webhook of
+	// notify_webhook_file). For tests.
+	NotifyCapabilities func(ctx context.Context, n CapsNotification) error
+	// warnedNoCaps: said that the Control Plane's API says nothing of capabilities.
+	warnedNoCaps bool
 }
 
 // pollError is what a poll could not do: several things, each in its own words. It is one line.
@@ -228,6 +234,8 @@ func (e *Engine) syncBranch(ctx context.Context, closed []PR) (errs []error) {
 		}
 	}
 	if !anyFatal(errs) {
+		// Expansions of capabilities not posted yet (ADR 0021).
+		e.notifyCaps(ctx)
 		// How the declarations at the head are doing (ADR 0020): shown, never acted on.
 		e.checkHealth(ctx, head)
 	}

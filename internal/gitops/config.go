@@ -83,7 +83,24 @@ type Config struct {
 	// guard's minimum) is not told at every turn. Unhealthy is notified without waiting. The commit
 	// status and the log follow every check regardless.
 	NotifySettle string `toml:"notify_settle"`
+	// CapabilityExpansion says what approves a plan of the head whose capabilities (ADR 0021: what
+	// the declaration can do, as the Control Plane computes them) expanded since the last applied
+	// head: "push" (the default: as any other plan) or "host" (only with sync = "push": a push does
+	// not approve it, a person does on the Control Plane's host, MAM-GIT-0702). Either way, a change
+	// of capabilities is shown in a commit status of its own (mamela/capabilities: <dir>), in the log,
+	// and, when they expanded, posted to notify_webhook_file.
+	CapabilityExpansion string `toml:"capability_expansion"`
 }
+
+// The values of Config.CapabilityExpansion.
+const (
+	ExpansionPush = "push"
+	ExpansionHost = "host"
+)
+
+// ExpansionNeedsHost says whether a plan whose capabilities expanded is approved only on the
+// Control Plane's host.
+func (c Config) ExpansionNeedsHost() bool { return c.CapabilityExpansion == ExpansionHost }
 
 // UsesPullRequests says whether pull requests are read (the default).
 func (c Config) UsesPullRequests() bool { return c.PullRequests == nil || *c.PullRequests }
@@ -116,6 +133,10 @@ func (c Config) Check() error {
 		return fmt.Errorf("pull_requests = false needs sync = %q: without pull requests only a push can approve", SyncPush)
 	case c.SelfHeal && !c.PushSync():
 		return fmt.Errorf("self_heal needs sync = %q (the author's push is what approves)", SyncPush)
+	case c.CapabilityExpansion != "" && c.CapabilityExpansion != ExpansionPush && c.CapabilityExpansion != ExpansionHost:
+		return fmt.Errorf("capability_expansion %q: %q (the default) or %q", c.CapabilityExpansion, ExpansionPush, ExpansionHost)
+	case c.ExpansionNeedsHost() && !c.PushSync():
+		return fmt.Errorf("capability_expansion = %q needs sync = %q (it says what a push does not approve; with approvals by comment, an approver reads the capabilities in the plan's comment)", ExpansionHost, SyncPush)
 	case c.MamelaSocket == "":
 		return fmt.Errorf("mamela_socket is required (the Control Plane's local API, `mamela api --socket`)")
 	case c.StateDB == "":

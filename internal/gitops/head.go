@@ -85,6 +85,8 @@ type headSync struct {
 	retry bool // planned again because the apply failed
 	// moved: this poll made progress that the next step builds on (a plan approved, an apply done).
 	moved bool
+	// caps: the capabilities of the plan just made, against the baseline (ADR 0021).
+	caps capsView
 }
 
 // maxChain bounds the steps of one declaration in one poll.
@@ -243,6 +245,9 @@ func (h *headSync) recordPlanned(ctx context.Context, rev string, planned api.Pl
 	case err != nil:
 		return err
 	}
+	if err := h.capabilities(ctx, planned); err != nil {
+		return err
+	}
 	if h.pushApproves(planned) {
 		n, err := h.repeats(ctx, planned)
 		if err != nil {
@@ -309,7 +314,8 @@ func (h *headSync) giveUp(ctx context.Context, rev string, p api.Planned, n int)
 // changes something that is no deletion and is not blocked, and (B7) it is no drift repair unless
 // self_heal says so.
 func (h *headSync) pushApproves(p api.Planned) bool {
-	return h.by != "" && p.Changes > 0 && p.Blocked == 0 && p.Removals == 0 && (!h.drift || h.e.Config.SelfHeal)
+	return h.by != "" && p.Changes > 0 && p.Blocked == 0 && p.Removals == 0 && (!h.drift || h.e.Config.SelfHeal) &&
+		!(h.e.Config.ExpansionNeedsHost() && h.caps.expanded())
 }
 
 // tell reports something about the head where its author reads: on the pull request merged as it,
@@ -329,6 +335,9 @@ func (h *headSync) approveByPush(ctx context.Context, p api.Planned) error {
 	if h.drift && !e.Config.SelfHeal {
 		e.logf("mamelacd: %s drifted: plan %s needs an approval (self_heal is off)", h.dir, short(p.Digest))
 		return nil
+	}
+	if h.gatesExpansion(ctx, p) {
+		return nil // capability_expansion = "host": approved on the Control Plane's host (ADR 0021)
 	}
 	ttl, _ := e.Config.ttl()
 	if err := e.Mamela.Approve(ctx, p.Digest, "push:"+h.by, ttl); err != nil {
@@ -487,6 +496,12 @@ func (h *headSync) apply(ctx context.Context, rev string, p Plan) error {
 	}
 	if err := h.store(ctx, rev, state, p.Digest); err != nil {
 		return err
+	}
+	if outcome == outcomeApplied {
+		// What runs now can do what this plan could: the baseline of the capabilities (ADR 0021).
+		if err := e.capsApplied(ctx, h.dir, h.sha, p); err != nil {
+			return err
+		}
 	}
 	pr := h.owner
 	if pr == 0 {

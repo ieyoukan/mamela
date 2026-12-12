@@ -337,6 +337,10 @@ mamelacd（`internal/gitops`）が、GitHub や自分の判断について出す
 | MAM-GIT-0302 | 設定の authors・approvers の login が GitHub にない。何についても信頼されない | 設定の login を直す |
 | MAM-GIT-0501 | `mamelacd status` が、最後の poll の終わりが `interval` の 3 倍より古い（レート制限の待ちを除く）ことを見つけた、または heartbeat がない。止まっている疑い | `systemctl status mamelacd`、`journalctl -u mamelacd -n 100`。API（`mamela api`）が答えているか確かめる |
 | MAM-GIT-0601 | 健康の変わり目を webhook に送れなかった（ADR 0020）。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL（https か、ループバックへの http）と、webhook の側を確かめる。状態は commit status `mamela/health: <dir>` と `mamelacd status` にある。次の変わり目で数え直す |
+| MAM-GIT-0701 | 先頭の宣言の capability（ADR 0021）が、最後に apply した先頭のものと違う。ログに 1 度、commit status `mamela/capabilities: <dir>`（いつも success）に出し、増えたときは webhook にも送る。何も止めない | 差分（status、ログ、PR の plan のコメント、`mamela check --diff <sha> <dir>`）を読む。意図していなければ宣言を戻す |
+| MAM-GIT-0702 | `capability_expansion = "host"`: capability が増えた（または分からない: 古い API、まだ基準がない）plan を、push では承認しない | Control Plane のホストで差分を読み、`mamela approve <digest>`（次の poll で apply する）。以後はそれが基準になる |
+| MAM-GIT-0703 | Control Plane の局所 API が capability を返さない（mamela が ADR 0021 より古い）。`capability_expansion = "host"` のときだけ 1 度出し、push は何も承認しない | Control Plane の mamela を mamelacd と同じ版にする |
+| MAM-GIT-0704 | capability が増えたことを webhook に送れなかった。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL と webhook の側を確かめる。差分は commit status とログにある |
 
 ## MAM-HEALTH — 健康（ADR 0020）
 
