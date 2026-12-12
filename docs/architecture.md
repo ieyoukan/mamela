@@ -147,7 +147,7 @@ fn main() {
 - root は自分では何も宣言しない。範囲の狭い capability を開くだけである。
   - `with m = nodes.Machine(node) { ... }`: そのノードだけに、組み込みの種類ごとの effect（`Mamela.Packages`、`Services`、`Files`、`Artifacts`、`Users`、`AptRepos`、`AptUpgrades`、`Mamelet`）。
   - provider の Pome の範囲の関数（`Ec2.provider(providers, |ec2| ...)`、生成した `Kv.provider(providers, |kv| ...)`、`Proxmox.site(providers, site(), |px| ...)`）: Pome が自分の名前で provider を開き、その provider の資源だけを宣言する。`main` は provider の名前を書かない。
-  - ロールの Pome（`K3s.machine(nodes, node, |k3s| ...)`）: そのノードの、その Pome の種類（`NodeK3s`、`NodeK3sManifest`）だけ。
+  - ロールの Pome（K3s 0.2.x の `K3s.machine(nodes, node, |k3s| ...)`）: そのノードの、その Pome の種類（`NodeK3s`、`NodeK3sManifest`）だけ。K3s 0.3.0 からは root を受け取らず、`main` が `nodes.Nodes` で渡した範囲だけ（下）。
 - **root を受け取る Pome は信用したものだけ:** root を受け取る Pome は何でも宣言できる。effect の意味を決める Mamela の Pome 自身もそうである。運用者は、そういう Pome を `mamela.providers.toml` の `[trusted_pomes]` に、`Pome.lock` の hash で固定する（下の「2段階のポリシー」）。
 - **信用しない Pome には root を渡さない:** `main` が `with p = providers.Provider("name") { ... }`（その provider の資源だけ、`use Mamela.Provided`）、`with k3s = nodes.Nodes([s1, s2, w1], ["NodeK3sExisting"]) { ... }`（`main` が書いたノードの、書いた種類だけ、`use Mamela.SomeNodes`。Mamela Pome 0.6.0、ADR 0022）や `with ext = nodes.Extend(node, kinds) { ... }`（そのノードの、`main` が名指した種類だけ、`use Mamela.Extension`）で絞ってから渡す（ADR 0017 の 2 段の形。K3s なら `K3s.machine_on(ext, ...)`）。`nodes.Nodes` で渡した範囲は Graph の `grants` に記録され、Go がもう一度確かめる（MAM-GRAPH-0112）。root の名前を持たない Pome（K3s 0.3.0 から）は信用しなくてよい。`main` で provider の資源を直接宣言するときも、この形で `p.provided(...)` を呼ぶ。ただし、Control Plane の検査は Pome の src の名前を見るので、root を受け取る関数も持つ Pome（生成した Pome、K3s 0.2.0）は、2 段の形で使っても、信用していなければ警告（`strict_pins` では拒否）になる。
 
