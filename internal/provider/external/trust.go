@@ -28,6 +28,10 @@ import (
 // A trusted Pome comes from Pome.lock with exactly that hash, never from a [replace] directory. A
 // Pome whose sources name a root capability is trusted, or it is refused (with strict_pins) or
 // warned about (without): Mamela's own Pome is one of them, since it says what the effects mean.
+// A Pome given only narrowed capabilities (Mamela.SomeNodes, which main opens with nodes.Nodes;
+// Mamela.Provided; a machine's effects) needs no line (ADR 0022): what it may declare is what main
+// gave it, which the declaration shows and the graph's check bounds. A line the operator keeps for
+// one is still checked.
 const (
 	trustMismatch = "MAM-PRV-0013" // a trusted Pome is not the one the operator pinned
 	trustMissing  = "MAM-PRV-0014" // a Pome that takes a root capability is not trusted
@@ -130,11 +134,11 @@ func (c Config) CheckTrust(deps []Dependency) (warnings []string, err error) {
 		pin, trusted := c.TrustedPomes[d.Source]
 		switch {
 		case trusted && d.Replaced():
-			problems = append(problems, fmt.Sprintf("%s: %s is trusted as %s, but the declaration replaces it with the directory %s (a trusted Pome comes from Pome.lock)",
-				trustMismatch, d.Source, pin, d.Dir))
+			problems = append(problems, fmt.Sprintf("%s: %s is trusted as %s, but the declaration replaces it with the directory %s (a trusted Pome comes from Pome.lock)%s",
+				trustMismatch, d.Source, pin, d.Dir, notNeeded(d)))
 		case trusted && d.Hash != pin:
-			problems = append(problems, fmt.Sprintf("%s: %s@%s is %s in Pome.lock, but the operator trusts %s",
-				trustMismatch, d.Source, d.Version, d.Hash, pin))
+			problems = append(problems, fmt.Sprintf("%s: %s@%s is %s in Pome.lock, but the operator trusts %s%s",
+				trustMismatch, d.Source, d.Version, d.Hash, pin, notNeeded(d)))
 		case trusted:
 		default:
 			root, err := TakesRoot(d.Dir)
@@ -162,8 +166,18 @@ func (c Config) CheckTrust(deps []Dependency) (warnings []string, err error) {
 	return warnings, nil
 }
 
+// notNeeded says, for a trusted Pome that takes no root capability, that its line may go (the line is
+// still checked while it is there): what such a Pome declares is bounded by what main gives it.
+func notNeeded(d Dependency) string {
+	if root, err := TakesRoot(d.Dir); err != nil || root {
+		return ""
+	}
+	return " (it takes no root capability, only what main gives it, such as Mamela.SomeNodes: its line in [trusted_pomes] is not needed, and may be removed instead; ADR 0022)"
+}
+
 // TrustLines are the lines of [trusted_pomes] for the declaration's Pomes that take a root
-// capability, with whether the configuration has each.
+// capability, and for those the configuration trusts though they take none (whose line is not
+// needed), with whether the configuration has each.
 func (c Config) TrustLines(deps []Dependency) ([]PinLine, error) {
 	var out []PinLine
 	for _, d := range deps {
@@ -176,6 +190,9 @@ func (c Config) TrustLines(deps []Dependency) ([]PinLine, error) {
 		}
 		want := d.Hash
 		what := fmt.Sprintf("%s@%s, which takes a root capability", d.Source, d.Version)
+		if !root {
+			what = fmt.Sprintf("%s@%s, which takes no root capability (only what main gives it): this line is not needed, remove it or keep it to pin the Pome anyway", d.Source, d.Version)
+		}
 		if d.Replaced() {
 			want, what = "", fmt.Sprintf("%s is a [replace] directory: take the published version (Pome.lock) to trust it", d.Source)
 		}

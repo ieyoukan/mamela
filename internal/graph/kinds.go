@@ -52,6 +52,10 @@ type Extension struct {
 	Warnings func(g *Graph) []Warning
 	// WarningCodes are the codes of those warnings: each is the extension's alone.
 	WarningCodes []Code
+	// Machine says its kinds are a machine's own, declared with nodes.Machine through an effect of
+	// the Mamela Pome for each (linux's NodeFile, NodeUser, ...): main never gives one to a role Pome
+	// (nodes.Nodes, nodes.Extend), and a grant of one is refused (MAM-GRAPH-0112).
+	Machine bool
 }
 
 // coreOrder is the canonical order of the core's kinds. The kinds of extensions fill the places
@@ -65,6 +69,7 @@ const providedOrder = 5
 
 var (
 	extKinds       = map[Kind]KindDef{}
+	machineKinds   = map[Kind]bool{} // the kinds of extensions that are a machine's own (Extension.Machine)
 	extensions     []Extension
 	warningOwners  = map[Code]string{}
 	extensionNames = map[string]bool{}
@@ -105,10 +110,18 @@ func Register(e Extension) {
 	}
 	for _, d := range e.Kinds {
 		extKinds[d.Kind] = d
+		if e.Machine {
+			machineKinds[d.Kind] = true
+		}
 	}
 	extensionNames[e.Name] = true
 	extensions = append(extensions, e)
 }
+
+// MachineKind reports whether a kind is a machine's own: the core's (packages, services, mamelet)
+// or an extension's that is declared with nodes.Machine (Extension.Machine). main never gives one to
+// a role Pome.
+func MachineKind(k Kind) bool { return CoreKind(k) || machineKinds[k] }
 
 // KindOf is the definition of a node extension's kind.
 func KindOf(k Kind) (KindDef, bool) {

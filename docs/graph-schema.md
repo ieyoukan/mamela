@@ -26,7 +26,7 @@ Emela の宣言を WASM で評価したとき、stdout に書かれる JSON 1 �
 
 ## 規則
 
-- 最上位は `schema`（値は `"mamela-graph/v1"` か `"mamela-graph/v2"`）と `resources`（配列）の 2 つ。
+- 最上位は `schema`（値は `"mamela-graph/v1"` か `"mamela-graph/v2"`）と `resources`（配列）の 2 つ。main がロールの Pome に `nodes.Nodes` で渡したものがあれば、`grants` も持つ（下の「ロールの Pome に渡したもの」）。
 - 各リソースは `kind`・`name`・`spec` の 3 つ。プロバイダーのリソースは、それに `provider` が加わり、`after`（下の「依存」）も持てる。
 - 書かれていないメンバー、重複したメンバー、`null`、小数・指数表記の数値、不正な UTF-8、文書の後に続くデータは、すべて拒否する（末尾の改行 1 つだけは許す）。省略できるメンバー（k3s の `server`、mamelet の `version`）も、`null` は書けない（書かずに省略する）。
 - **配布物の sha256 は、宣言が書かずに `mamela.sum` に任せられる**（`NodeArtifact` の `sha256`、`NodeAptRepo` の `keySha256`、`NodeK3s` の `sha256`）。評価が、検証の前に `mamela.sum` から埋めるので、正規形と digest には必ず入る（下の「配布物の sha256 と `mamela.sum`」）。
@@ -181,11 +181,12 @@ Mamela が入れていない既存の k3s クラスタ（upstream の install �
 | `spec.join` | string | メンバーが参加する URL（VIP）。`https://<host>:<port>`（小文字、パスなし）。unit の `--server` か config.yaml の `server` と照合するだけで、書かない |
 | `spec.version` | string | k3s のリリース（`v1.33.6+k3s1`） |
 | `spec.sha256` | string | そのリリースの linux/amd64 のバイナリの sha256。書かなければ `mamela.sum`（`NodeK3s` と同じ URL） |
+| `spec.order` | integer（省略可） | 版上げの順番の位置（1 から）。K3s Pome 0.3.0 が、`K3s.Existing` の `servers` の順、続けて `agents` の順に書く（ADR 0022）。ない（K3s 0.2）と名前の順。ないメンバーの正規形と digest は、前と同じ |
 
-- **クラスタの規則（MAM-GRAPH-0110、0106）:** 同じクラスタのメンバーは、join・version・sha256 が同じ。server が 1 台以上。`NodeK3s` と同じノードには宣言できない。server が 1〜2 台なら警告（MAM-GRAPH-0220）。
+- **クラスタの規則（MAM-GRAPH-0110、0106）:** 同じクラスタのメンバーは、join・version・sha256 が同じ。server が 1 台以上。`NodeK3s` と同じノードには宣言できない。server が 1〜2 台なら警告（MAM-GRAPH-0220）。`order` は、全メンバーが持つか、どれも持たないか。同じ位置は 2 つない。agent は server より前にない（位置が飛ぶのはよい）。
 - **CLI のリンク:** 宣言しない限り、Mamela は `kubectl`・`crictl`・`ctr` に触れない（下の `NodeK3sExistingLinks`）。
 - **観測:** mamelet（0.12.0 から、拡張 `k3s-existing`）が読み取りだけで報告する: バイナリの sha256 と `k3s --version`、unit（`k3s.service`、なければ `k3s-agent.service`）の名前・モード・`--server` の sha256（URL そのものは出さない）・`--cluster-init`・書いたもの（install スクリプト・mamelet・その他。判定はしない）、config.yaml の `server` の sha256 と `cluster-init` だけ、動いているか（バイナリより古いプロセスか）、server では Kubernetes ノードの一覧と etcd のメンバー（0.12.1 から。名前・healthy・learner。アドレスとホスト名は出さない。メンバー名は `<ノード名>-<16 進 8 桁>` として宣言の server と照合する）、agent では自分のノード。token ファイル、環境ファイルは開かない。plan は、これを注記（MAM-PLAN-0127）に示す。
-- **版上げ:** `k3s.upgrade-existing`（MAM-POL-0216）。条件と順番は ADR 0019 と MAM-PLAN-0124〜0126、0205〜0209。
+- **版上げ:** `k3s.upgrade-existing`（MAM-POL-0216）。条件と順番は ADR 0019 と MAM-PLAN-0124〜0126、0205〜0209。順番は server が先、agent があとで、それぞれ `order` の順（宣言した順。ADR 0022）。
 - **消さない:** 宣言から外しても、何も変えない（観測をやめるだけ）。
 - **k3s に触れる宣言を拒否する（MAM-GRAPH-0110）:** メンバーのノードで、`k3s`・`k3s-agent` の `NodeService`、それを `restart`・`reload` に挙げた `NodeFile`・`NodeArtifact`。
 
@@ -508,10 +509,30 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 - **信頼:** `mamela pin` が確かめるのは、取得したときのバイト列だけ（初めて見たものを信じる、TOFU）。守りの中心は、PR で版・URL・sha256 の差分を人が読むこと。署名鍵（`keyUrl`）を新しく固定したときは、`mamela pin` が鍵の指紋を配布元のものと照合するよう案内する。
 - **mamelacd:** `mamela.sum` は宣言の Pome のツリーにあるので、mamelacd が Control Plane に送るツリー（GitHub の tarball）にそのまま入る。版を変えたら、`mamela pin` を実行し、宣言と `mamela.sum` を同じコミットにする（[gitops.md](gitops.md)）。
 
+## ロールの Pome に渡したもの（`grants`）
+
+main が `nodes.Nodes(nodes, kinds)` でロールの Pome に渡した範囲（Mamela Pome 0.6.0、ADR 0022）。開いたときだけ書かれる。
+
+~~~json
+"grants": [{"kinds": ["NodeK3sExisting"], "nodes": ["s1", "w1"],
+            "resources": ["NodeK3sExisting s1/k3s", "NodeK3sExisting w1/k3s"]}]
+~~~
+
+| メンバー | 型 | 規則 |
+|---|---|---|
+| `kinds` | string の配列 | ノード拡張の kind。マシンの kind（`NodePackage`・`NodeService`・`NodeMamelet`、linux 拡張の `NodeFile` など）は MAM-GRAPH-0112、知らない kind は MAM-GRAPH-0005 |
+| `nodes` | string の配列 | 同じ Graph のマシン（違えば MAM-GRAPH-0103） |
+| `resources` | string の配列 | その grant を通して宣言したリソース（`"Kind name"`）。どれも Graph のマシンの上のもので、kind が `kinds` に、node が `nodes` にある（違えば MAM-GRAPH-0112） |
+
+- 3 つとも必須で、ほかのメンバーは書けない。
+- **正規形と digest に入らない**（評価の証拠。`contentFrom` と同じ）。同じリソースを `nodes.Extend` で開いた宣言と、Graph も digest も同じ。DB から読み直した Graph にはない。
+- `mamela eval` が、grant ごとに範囲と、通して宣言したリソースの数を示す。
+
 ## 正規化と digest
 
 - 正規形: リソースを kind の順（NodePackage → NodeService → NodeK3s → NodeK3sManifest → NodeMamelet とプロバイダーの kind を名前の順 → linux の kind。linux は NodeUser、NodeAptRepo、NodeArtifact、NodeFile、NodeAptUpgrades の順に 6〜10 を持つ）、次に名前の順に並べ、キーをソートし、空白なしで書いたもの。`after` は名前の順に並べて重複を除き、空なら書かない。
-- digest: 正規形の SHA-256（`sha256:<hex>`）。宣言の順番を入れ替えても digest は変わらない。
+- digest: 正規形の SHA-256（`sha256:<hex>`）。宣言の順番を入れ替えても digest は変わらない。順番に意味のあるもの（既存の k3s クラスタの版上げの順）は、宣言の順ではなく spec（`order`）で書く。
+- `grants` は正規形に入らない。
 - `pome/mamela` の出力は、リソースが kind 順に並んでいれば正規形と 1 バイトも違わない（テストで確認）。ただし `after` は宣言した順に書くので、名前の順でなければ、Go が並べ直してから digest を取る。
 
 ## 互換性
@@ -536,6 +557,7 @@ Mamela のバイナリにはまだ版のタグがなく、`mamela version` は b
 | `pome/mamela` | 0.4.2 | `NodeAptUpgrades`（`Mamela.apt_upgrades`、`Mamela.debian_security_upgrades`）。古いバイナリは MAM-GRAPH-0005 で断る。ノードの mamelet が linux を受け取る版（0.10.0 以降。この kind は、その 0.10.0 の linux の部分に足したもの）でなければ MAM-PLAN-0122 | この kind を足した PR 以降（マージのあとで、そのコミットを書く） |
 | `pome/mamela` | 0.4.2 | `NodeFile` の `spec.check`（`Mamela.Check` の `Nginx`）と `spec.reload`（`Mamela.File` と `Mamela.FileFrom` の `check`・`reload`）。`File` と `FileFrom` にメンバーが増えたので、`..Mamela.file_of(...)` を使わずにすべてのメンバーを書いていた宣言は直す（互換のない変更）。古いバイナリは `check`・`reload` を MAM-GRAPH-0003 で断る。検査を受け取るのは、この変更を含む mamelet（古い mamelet は、`check` のある書き込みを、知らないメンバーとして linux の部分ごと断り、何も書かない） | この変更の PR 以降 |
 | `pome/mamela` | 0.5.0 | 新しい kind・member はない。宣言の API を capability に置き換えた（ADR 0017。互換のない変更）: `Mamela.run`、`nodes.Machine`・`nodes.Extend`、`providers.Provider`、組み込みの種類ごとの effect。`Mamela.empty`・`Mamela.print` と、Graph に資源を足す関数（`Mamela.package(graph, ...)` など）はない（`Mamela.Graph` は、`Mamela.declare` が返し `Mamela.to_json` が書く opaque な値）。同じ宣言は同じ Graph の JSON・digest になる。`emela = "0.29.0"` で、ビルドに Emela 0.29.0 が要る。`Mamela.on_node(graph, ...)` を使う K3s の Pome 0.1.x とは一緒にビルドできない（K3s 0.2.0 を待つ） | Graph はこれまでのバイナリと同じに読めるが、ビルドに Emela 0.29.0 を固定したバイナリ（`toolchain.lock`。この変更の PR 以降）が要る。古いバイナリ（Emela 0.27）ではビルドが失敗する（MAM-EVAL-0101） |
+| `pome/mamela` | 0.6.0 | `nodes.Nodes(nodes, kinds)`（`use Mamela.SomeNodes`）と `Mamela.extend`。それを使う宣言の Graph に最上位の `grants`（ADR 0022）。0.5.0 の API はそのままで、使わない宣言の Graph は 0.5.0 と同じ。古いバイナリは `grants` を MAM-GRAPH-0003 で断る。あわせて、このバイナリから `NodeK3sExisting` の `spec.order`（K3s 0.3.0 が書く）を読む | この変更の PR 以降 |
 | `pome/k3s` | 0.1.0 | `NodeK3s`（`K3s.server`、`K3s.agent`）。`pome/mamela` 0.3.0 に依存 | PR #12（`d2c2d03`）以降 |
 | `pome/k3s` | 0.1.1 | `NodeK3sManifest`（`K3s.manifest`） | PR #18（`754c452`）以降 |
 | `pome/k3s` | 0.1.2 | `sha256` のない `NodeK3s`（`K3s.server_pinned`、`K3s.agent_pinned`。`mamela.sum` から）、`contentFrom` の `NodeK3sManifest`（`K3s.manifest_from`）。依存は `pome/mamela` 0.3.0 のまま | PR #53（`4ac3755`）以降（`K3s.manifest_from` の `contentFrom` は PR #52（`065d791`）以降）。古いバイナリは MAM-GRAPH-0004 / 0003 で断る |

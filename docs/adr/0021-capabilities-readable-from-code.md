@@ -2,7 +2,7 @@
 
 - 状態: Proposed（2026-12-12）
 - 日付: 2026-12-11
-- 対象: ADR 0002・0008（プロバイダーの契約とカタログ）、0006（本体は基盤を知らない）、0016（ノード拡張）、0017（capability で書く宣言。その「残る課題」の、名指しした guest の権限の場所）、0019（既存の k3s の順番）、0012・0014・0020（mamelacd、push での同期、通知）
+- 対象: ADR 0002・0008（プロバイダーの契約とカタログ）、0006（本体は基盤を知らない）、0016（ノード拡張）、0017（capability で書く宣言。その「残る課題」の、名指しした guest の権限の場所）、0019（既存の k3s の順番）、0022（宣言の順、`UpgradeOrder`）、0012・0014・0020（mamelacd、push での同期、通知）
 - 互換: プロバイダーの契約に**足すだけ**。足したものを書かないプロバイダーは、今までどおりすべての操作が挙がる。`mamela.caps` がない宣言は、今までどおり plan される（1 行の案内が増える）。
 
 ## 文脈
@@ -80,15 +80,15 @@ Proxmox の `ProxmoxExistingVM` では、次のように書く（mamela-proxmox 
 
 ノード拡張は、計画が守る順番を、宣言だけから文にして本体に登録できる（`caps.Register(caps.Extension{Constraints: ...})`）。plan は、それを使わない（順番を決めるのは今までどおり拡張の planner）。`mamela check`、`--diff`、`mamela.caps` がそれを出す。
 
-`k3s-existing` は次を言う。順番は planner が使うものを一つの関数（`upgradeOrder`、`restartOrder`）から読む。
+`k3s-existing` は次を言う。順番は、plan の関門が使う一つの関数 `UpgradeOrder`（ADR 0022: server、そのあと agent、それぞれ宣言の順。宣言に順がない K3s 0.2 では名前の順）から読み、宣言の順なら「in the declared order」、名前の順なら「in the order of their names」と言う。宣言の順を変えるコミットは、`mamela.caps` も変える。
 
-- `order k3s.upgrade-existing (cluster home): one member at a time: k3s-server-1, k3s-server-2, k3s-server-3, then k3s-worker-1; each after the one before runs the declared release, with every member Ready and, for a server, etcd healthy with exactly k3s-server-1, k3s-server-2, k3s-server-3 as members; never in a plan that restarts a member's machine`
+- `order k3s.upgrade-existing (cluster home): one member at a time: the servers k3s-server-1, k3s-server-2, k3s-server-3, then the agent k3s-worker-1, in the declared order; each after the one before runs the declared release, with every member Ready and, for a server, etcd healthy with exactly k3s-server-1, k3s-server-2, k3s-server-3 as members; never in a plan that restarts a member's machine`
 - `order k3s.links-existing (cluster home): on a member only once it runs its declared release: never in the plan of its upgrade`
-- `order machine restarts (cluster home): one machine at a time: k3s-worker-1, then k3s-server-1, k3s-server-2, k3s-server-3; only with every member Ready and, for a server, etcd healthy with exactly k3s-server-1, k3s-server-2, k3s-server-3 as members, and never while an upgrade of k3s in the cluster is under way or has failed`
+- `order machine restarts (cluster home): one machine at a time: the agent k3s-worker-1, then the servers k3s-server-1, k3s-server-2, k3s-server-3, each in the declared order; only with every member Ready and, for a server, etcd healthy with exactly k3s-server-1, k3s-server-2, k3s-server-3 as members, and never while an upgrade of k3s in the cluster is under way or has failed`
 
 版は順番の行に入れない（版上げは `action` の行の版と sha256 を変え、順番の行は変えない）。
 
-順番が planner と食い違わないことを、試験で確かめる（plan を繰り返して、上がる順を見る）。
+順番が planner と食い違わないことを、試験で確かめる（plan を繰り返して、上がる順と再起動の順を見る。名前の順と違う宣言の順と、順のない宣言の両方で）。
 
 ### 4. `mamela check --diff <base>`
 

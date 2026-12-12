@@ -39,8 +39,8 @@ func guests() spec.Manifest {
 		Observe: []spec.Need{{Capability: "Audit", Always: true, Target: spec.Target{Type: "acl", Ref: "/pool/{pool}"}}}}
 }
 
-// cluster is a k3s-like declaration: three named servers and a named agent of an existing cluster,
-// its CLI links on the first server, and a file. Names and addresses are examples.
+// cluster is a k3s-like declaration: three named servers and a named agent of an existing cluster
+// (in the order K3s.Existing lists them), their CLI links, and a file. Names and addresses are examples.
 func cluster(t *testing.T, extra ...string) *graph.Graph {
 	t.Helper()
 	var rs []string
@@ -51,8 +51,8 @@ func cluster(t *testing.T, extra ...string) *graph.Graph {
 		}
 		rs = append(rs,
 			fmt.Sprintf(`{"kind":"Guest","name":"%s","provider":"guests","spec":{"pool":"lab","vmid":%d,"named":true}}`, n, vmid),
-			fmt.Sprintf(`{"kind":"NodeK3sExisting","name":"%s/k3s","spec":{"cluster":"home","join":"https://192.0.2.10:6443","node":"%s","role":"%s","sha256":"%s","version":"v1.34.2+k3s1"}}`,
-				n, n, role, strings.Repeat("b", 64)))
+			fmt.Sprintf(`{"kind":"NodeK3sExisting","name":"%s/k3s","spec":{"cluster":"home","join":"https://192.0.2.10:6443","node":"%s","order":%d,"role":"%s","sha256":"%s","version":"v1.34.2+k3s1"}}`,
+				n, n, i+1, role, strings.Repeat("b", 64)))
 	}
 	for _, n := range []string{"k3s-server-1", "k3s-server-2", "k3s-server-3", "k3s-worker-1"} {
 		rs = append(rs, fmt.Sprintf(`{"kind":"NodeK3sExistingLinks","name":"%s/k3s-links","spec":{"cluster":"home","links":["crictl","kubectl"],"node":"%s"}}`, n, n))
@@ -81,7 +81,7 @@ func TestOfAK3sLikeDeclaration(t *testing.T) {
 		"permission Guest k3s-worker-1: delete: guests Allocate on /vms/211",
 		"action NodeK3sExisting k3s-server-1/k3s: k3s.upgrade-existing: k3s.upgrade-existing k3s v1.34.2+k3s1 of cluster home on node k3s-server-1; only if mamela:k3s.sha256 = " + strings.Repeat("b", 64),
 		"action NodeK3sExistingLinks k3s-server-1/k3s-links: k3s.links-existing: k3s.links-existing the CLI links of k3s (crictl, kubectl) of cluster home on node k3s-server-1",
-		"order k3s.upgrade-existing (cluster home): one member at a time: k3s-server-1, k3s-server-2, k3s-server-3, then k3s-worker-1; " +
+		"order k3s.upgrade-existing (cluster home): one member at a time: the servers k3s-server-1, k3s-server-2, k3s-server-3, then the agent k3s-worker-1, in the declared order; " +
 			"each after the one before runs the declared release, with every member Ready and, for a server, etcd healthy with exactly k3s-server-1, k3s-server-2, k3s-server-3 as members; " +
 			"never in a plan that restarts a member's machine",
 	} {

@@ -15,7 +15,7 @@ import (
 
 // The plan notes of existing clusters (docs/reason-codes.md).
 const (
-	codeExistingOrder      = "MAM-PLAN-0124" // waits for its turn: servers one at a time, then agents
+	codeExistingOrder      = "MAM-PLAN-0124" // waits for its turn: servers one at a time, then agents, in the declared order (UpgradeOrder)
 	codeExistingHealth     = "MAM-PLAN-0125" // waits for the cluster to be healthy (Ready, etcd), or for an upgrade under way
 	codeExistingAwait      = "MAM-PLAN-0126" // waits for mamelet to report the member
 	codeExistingFacts      = "MAM-PLAN-0127" // information: what the member runs
@@ -303,7 +303,8 @@ func mismatch(c cluster, m member) (string, string) {
 }
 
 // existingChange plans a member of an existing cluster: in sync when it runs the declared release,
-// otherwise its upgrade, once the gates allow it (servers one at a time, then agents; every member
+// otherwise its upgrade, once the gates allow it (servers one at a time, then agents, in the declared
+// order: UpgradeOrder; every member
 // Ready; a server only with etcd healthy at full membership; one minor release at a time; nothing
 // failed before), or why not.
 func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
@@ -440,8 +441,10 @@ func existingChange(k *plan.Kit, r graph.Resource) plan.Change {
 	servers := len(cl.servers())
 	serverList := strings.Join(serverNames(k.Resources(), want.Cluster), ", ")
 	unit := o.Unit.Name
+	order, declared := UpgradeOrder(k.Resources(), want.Cluster)
 	c.Diffs = []plan.Diff{
 		diff("version", running, want.Version),
+		diff("order", "", fmt.Sprintf("one member at a time: %s", orderText(order, declared))),
 		diff("sha256", o.Binary.SHA256, want.SHA256),
 		diff("from", "", noderev.K3sReleases+"/"+noderev.K3sTag(want.Version)+"/k3s (k3s-arm64 on arm64)"),
 		diff("replaces", "", o.Binary.SHA256),
@@ -513,21 +516,39 @@ func unitOr(name string) string {
 	return name
 }
 
-// turn says what a member's upgrade waits for in the order of the cluster's (nil: it is its turn):
-// the servers first, one at a time in the order of their names, then the agents, one at a time.
-func (c cluster) turn(me member) *plan.Note {
+// member is the declared member on node (with what its mamelet reported).
+func (c cluster) member(node string) member {
 	for _, m := range c.members {
-		if m.spec.Node == me.spec.Node || c.current(m) {
+		if m.spec.Node == node {
+			return m
+		}
+	}
+	return member{}
+}
+
+// turn says what a member's upgrade waits for in the cluster's order (nil: it is its turn): every
+// member before it in UpgradeOrder (the servers first, one at a time, then the agents, each in the
+// declared order) runs the declared release.
+func (c cluster) turn(me member) *plan.Note {
+	order, declared := UpgradeOrder(c.k.Resources(), c.name)
+	hint := "apply the plan that upgrades it, then plan again"
+	if !declared {
+		hint += "; " + orderHint
+	}
+	for _, r := range order {
+		m := c.member(ExistingOf(r).Node)
+		if m.spec.Node == me.spec.Node {
+			return nil
+		}
+		if c.current(m) {
 			continue
 		}
-		switch {
-		case m.spec.Role == RoleServer && me.spec.Role == RoleAgent:
-			return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for the server %s to run %s before the agent %s is upgraded (servers first, one at a time)", m.spec.Node, me.spec.Version, me.spec.Node),
-				Hint: "the servers' upgrades come in this or earlier plans; apply them, then plan again"}
-		case m.spec.Role == me.spec.Role && m.spec.Node < me.spec.Node:
-			return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for %s to run %s before %s is upgraded (one node at a time, in the order of their names)", m.spec.Node, me.spec.Version, me.spec.Node),
-				Hint: "apply the plan that upgrades it, then plan again"}
+		if m.spec.Role == RoleServer && me.spec.Role == RoleAgent {
+			return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for the server %s to run %s before the agent %s is upgraded (the servers first, one at a time: %s)", m.spec.Node, me.spec.Version, me.spec.Node, orderText(order, declared)),
+				Hint: "the servers' upgrades come in this or earlier plans; " + hint}
 		}
+		return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for %s to run %s before %s is upgraded (one member at a time: %s)", m.spec.Node, me.spec.Version, me.spec.Node, orderText(order, declared)),
+			Hint: hint}
 	}
 	return nil
 }
@@ -594,8 +615,8 @@ func suffix(s string) string {
 }
 
 // existingRestartGate says what the restart of a machine that is a member of an existing cluster
-// waits for: the machines of a cluster restart one at a time (the agents first, then the servers, in
-// the order of their names), only while every member is Ready (and, for a server, etcd healthy at
+// waits for: the machines of a cluster restart one at a time (the agents first, then the servers,
+// each in the order of UpgradeOrder: the declared order), only while every member is Ready (and, for a server, etcd healthy at
 // full membership), and never while an upgrade of k3s in the cluster is under way or has failed. A
 // plan that restarts two servers of three takes etcd's quorum away. The other way round, an upgrade
 // of k3s waits while the plan restarts any member's machine (existingChange): the two never come in
@@ -611,6 +632,11 @@ func existingRestartGate(k *plan.Kit, machine graph.Resource) *plan.Note {
 		return nil
 	}
 	cl := clusterOf(k, mine.Cluster)
+	order, declared := UpgradeOrder(k.Resources(), mine.Cluster)
+	place := map[string]int{} // a member's place in the cluster's order
+	for i, r := range order {
+		place[ExistingOf(r).Node] = i
+	}
 	for _, m := range cl.members {
 		if m.seen && m.obs.Record != nil {
 			return &plan.Note{Code: codeExistingHealth, Message: fmt.Sprintf("waits for the k3s upgrade of %s (%s) to end before machine %s of cluster %s is restarted", m.spec.Node, m.obs.Record.State, machine.Name, mine.Cluster),
@@ -618,9 +644,9 @@ func existingRestartGate(k *plan.Kit, machine graph.Resource) *plan.Note {
 		}
 	}
 	for _, m := range cl.members {
-		before := m.spec.Role != mine.Role && m.spec.Role == RoleAgent || m.spec.Role == mine.Role && m.spec.Node < mine.Node
+		before := m.spec.Role != mine.Role && m.spec.Role == RoleAgent || m.spec.Role == mine.Role && place[m.spec.Node] < place[mine.Node]
 		if m.spec.Node != mine.Node && before && k.MachineRestarts(m.spec.Node) {
-			return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for machine %s to be restarted before %s (the machines of cluster %s restart one at a time)", m.spec.Node, machine.Name, mine.Cluster),
+			return &plan.Note{Code: codeExistingOrder, Message: fmt.Sprintf("waits for machine %s to be restarted before %s (the machines of cluster %s restart one at a time: the agents, then the servers, each %s)", m.spec.Node, machine.Name, mine.Cluster, orderHow(declared)),
 				Hint: "apply the plan that restarts it, then plan again"}
 		}
 	}

@@ -6,8 +6,10 @@
 ## capabilities, which declare nothing themselves, and prints the graph once the body ends:
 ##
 ## - `nodes: use Mamela.AnyNode` opens a machine, `with m = nodes.Machine(node) { ... }`, which
-##   declares only on that node, and an extension for a role Pome, `nodes.Extend(node, kinds)`, which
-##   declares only those kinds on that node.
+##   declares only on that node; for a role Pome, some nodes and kinds,
+##   `with k3s = nodes.Nodes([s1, s2], ["NodeK3sExisting"]) { ... }`, which declare only those kinds
+##   on those nodes (0.6.0, ADR 0022); and an extension, `nodes.Extend(node, kinds)`, which declares
+##   only those kinds on that node.
 ## - `providers: use Mamela.AnyProvider` opens one provider, `with p = providers.Provider("aws")`,
 ##   for its Pome to declare that provider's resources and no other's.
 ##
@@ -74,8 +76,9 @@ pub type Node(name: String)
 pub opaque type Service(node: String, name: String)
 
 ## The root capability for resources on nodes. It declares nothing itself: it opens a machine
-## (`with m = nodes.Machine(node) { ... }`) or an extension for a role Pome (`nodes.Extend`), and
-## only as a named item. Keep it in `main`; give recipes and Pomes what it opens.
+## (`with m = nodes.Machine(node) { ... }`), some nodes and kinds for a role Pome (`nodes.Nodes`) or
+## an extension (`nodes.Extend`), and only as a named item. Keep it in `main`; give recipes and Pomes
+## what it opens.
 pub effect AnyNode {
   ## Opens what a declaration may declare on `node`: one effect for each built-in kind, `Packages`,
   ## `Services`, `Files`, `Artifacts`, `Users`, `AptRepos`, `AptUpgrades` and `Mamelet`, whose
@@ -84,9 +87,34 @@ pub effect AnyNode {
     node: Node,
   ): Packages + Services + Files + Artifacts + Users + AptRepos + AptUpgrades + Mamelet
 
-  ## Opens, for a role Pome (`K3s.machine`), the kinds named in `kinds` on `node` and no other: not a
-  ## kind that `Machine` declares, and only on `node` (the extension writes the node itself).
+  ## Opens, for a role Pome, the kinds named in `kinds` on the nodes of `nodes`, and nothing else:
+  ## `with k3s = nodes.Nodes([s1, s2, w1], ["NodeK3sExisting"]) { K3s.existing(k3s, ...) }`. What
+  ## `main` writes here bounds everything the Pome declares through it, so reading `main` shows it.
+  ## Declaring on another node or another kind through it is a defect, and so is giving a kind that
+  ## `Machine` declares. The graph records what `main` gave and what was declared through it, and
+  ## Mamela checks every such resource against it again (MAM-GRAPH-0112). A Pome given only this (no
+  ## root capability) needs no `[trusted_pomes]` entry (ADR 0018, 0022).
+  handler Nodes(nodes: List[Node], kinds: List[String]): SomeNodes
+
+  ## Opens, for a role Pome (`K3s.machine_on`), the kinds named in `kinds` on `node` and no other: not
+  ## a kind that `Machine` declares, and only on `node` (the extension writes the node itself).
   handler Extend(node: Node, kinds: List[String]): Extension
+}
+
+## Some nodes and the kinds a role Pome may declare on them, as `nodes.Nodes(nodes, kinds)` opens
+## them: what `main` gives a role Pome (K3s) to declare those kinds on those nodes, and nothing else.
+## The Pome declares through it, or opens an `Extension` on one of the nodes with `Mamela.extend`.
+pub effect SomeNodes {
+  ## The nodes `main` gave, in the order it wrote them.
+  fn nodes() -> List[Node]
+
+  ## The kinds `main` gave.
+  fn kinds() -> List[String]
+
+  ## Declares the resource `name` of `kind` on `node`, with the fields of `spec` (and `node`, which
+  ## Mamela writes). A node or a kind that `main` did not give is a defect, and Mamela accepts only
+  ## the built-in kinds it knows.
+  fn on_node(node: Node, kind: String, name: String, spec: List[(String, Dynamic)]) -> ()
 }
 
 ## The root capability for resources of providers. It declares nothing itself: it opens one
@@ -132,12 +160,57 @@ const MACHINE_KINDS = [
 ]
 
 ## What the declaration's body has declared so far. Not public, so that no other module names it.
-type Collected(on_nodes: List[Dynamic], by_providers: List[Dynamic])
+type Collected(on_nodes: List[Dynamic], by_providers: List[Dynamic], grants: List[Granted])
+
+## What `main` gave a role Pome with `nodes.Nodes`, and the resources (`"Kind name"`) declared
+## through it, in the order they were declared.
+type Granted(nodes: List[String], kinds: List[String], resources: List[String])
 
 fn collect_on_node(node: Node, kind: String, name: String, spec: List[(String, Dynamic)]) {
   collected <- State[Collected]
   r = resource(kind, name, List.append([("node", Text(node.name))], spec))
   collected.update(|c| Collected(on_nodes: List.append(c.on_nodes, [r]), ..c))
+}
+
+## Opens the grant of `nodes` and `kinds`, and gives back its place among the grants.
+fn open_grant(nodes: List[Node], kinds: List[String]) -> Int {
+  collected <- State[Collected]
+  at = List.length(collected.get().grants)
+  g = Granted(nodes: nodes.map(|n: Node| n.name), kinds:, resources: [])
+  collected.update(|c| Collected(grants: List.append(c.grants, [g]), ..c))
+  at
+}
+
+## Records that the resource `id` was declared through the grant at `at`.
+fn collect_granted(at: Int, id: String) {
+  collected <- State[Collected]
+  collected.update(|c| {
+    grants = List.enumerate(c.grants).map(|e: (Int, Granted)| {
+      e match {
+        (i, g) -> if i == at { Granted(resources: List.append(g.resources, [id]), ..g) } else { g }
+      }
+    })
+    Collected(grants:, ..c)
+  })
+}
+
+## Refuses a spec that names a node of its own: an extension declares only on its node, which Mamela
+## writes.
+fn no_node_in(spec: List[(String, Dynamic)], what: String, kind: String, name: String) {
+  if spec.any(|f: (String, Dynamic)| f match { (key, _) -> key == "node" }) {
+    panic(
+      "#{what} declares #{kind} #{name} with a node of its own in its spec: it declares only on its node, which Mamela writes (take \"node\" out of the spec)",
+    )
+  }
+}
+
+## Refuses a kind that a machine declares with its own effect.
+fn not_a_machine_kind(kind: String, what: String) {
+  if MACHINE_KINDS.any(|k: String| k == kind) {
+    panic(
+      "#{what} declares #{kind}, a kind a machine declares with its own effect: declare it with nodes.Machine (m.package, m.file, m.user, ...), not an extension",
+    )
+  }
 }
 
 fn collect_provided(
@@ -273,6 +346,46 @@ handler NodeSink: AnyNode {
     }
   }
 
+  handler Nodes(nodes: List[Node], kinds: List[String], grant: Int): SomeNodes {
+    init(nodes: List[Node], kinds: List[String]) {
+      kinds.each(|k: String| {
+        if MACHINE_KINDS.any(|m: String| m == k) {
+          panic(
+            "main gives a role Pome the kind #{k} (nodes.Nodes), a kind a machine declares with its own effect: declare it with nodes.Machine (m.package, m.file, m.user, ...), and give a role Pome only its own kinds",
+          )
+        }
+      })
+      grant = open_grant(nodes, kinds)
+      Self(nodes:, kinds:, grant:)
+    }
+
+    fn nodes() {
+      self.nodes
+    }
+
+    fn kinds() {
+      self.kinds
+    }
+
+    fn on_node(node, kind, name, spec) {
+      what = "the role Pome given #{List.join(self.kinds, ", ")} on #{names_of(self.nodes)}"
+      no_node_in(spec, what, kind, name)
+      not_a_machine_kind(kind, what)
+      if !self.kinds.any(|k: String| k == kind) {
+        panic(
+          "the kind #{kind} (#{name}) is not one that main gave (nodes.Nodes(..., [#{List.join(self.kinds, ", ")}])): main writes every kind a role Pome may declare",
+        )
+      }
+      if !self.nodes.any(|n: Node| n.name == node.name) {
+        panic(
+          "node #{node.name} (#{kind} #{name}) is not one of the nodes main gave (nodes.Nodes([#{names_of(self.nodes)}], ...)): main writes every node a role Pome may declare on",
+        )
+      }
+      collect_on_node(node, kind, name, spec)
+      collect_granted(self.grant, "#{kind} #{name}")
+    }
+  }
+
   handler Extend(node: Node, kinds: List[String]): Extension {
     init(node: Node, kinds: List[String]) {
       Self(node:, kinds:)
@@ -283,16 +396,9 @@ handler NodeSink: AnyNode {
     }
 
     fn on_node(kind, name, spec) {
-      if spec.any(|f: (String, Dynamic)| f match { (key, _) -> key == "node" }) {
-        panic(
-          "the extension on node #{self.node.name} declares #{kind} #{name} with a node of its own in its spec: an extension declares only on its node, which Mamela writes (take \"node\" out of the spec)",
-        )
-      }
-      if MACHINE_KINDS.any(|k: String| k == kind) {
-        panic(
-          "the extension on node #{self.node.name} declares #{kind}, a kind a machine declares with its own effect: declare it with nodes.Machine (m.package, m.file, m.user, ...), not an extension",
-        )
-      }
+      what = "the extension on node #{self.node.name}"
+      no_node_in(spec, what, kind, name)
+      not_a_machine_kind(kind, what)
       if !self.kinds.any(|k: String| k == kind) {
         panic(
           "the kind #{kind} is not one that main gave the extension on node #{self.node.name} (#{List.join(self.kinds, ", ")})",
@@ -300,6 +406,62 @@ handler NodeSink: AnyNode {
       }
       collect_on_node(self.node, kind, name, spec)
     }
+  }
+}
+
+## The names of `nodes`, for a person.
+fn names_of(nodes: List[Node]) -> String {
+  List.join(nodes.map(|n: Node| n.name), ", ")
+}
+
+## An extension on `node` for `kinds`, opened through some nodes and kinds that `main` gave
+## (`Mamela.extend`): it declares through them.
+handler Within(some: use SomeNodes, node: Node, kinds: List[String]): Extension {
+  init(some: use SomeNodes, node: Node, kinds: List[String]) {
+    given = some.nodes()
+    if !given.any(|n: Node| n.name == node.name) {
+      panic(
+        "a role Pome opens an extension on node #{node.name}, which is not one of the nodes main gave it (nodes.Nodes([#{names_of(given)}], ...)): main writes every node a role Pome may declare on",
+      )
+    }
+    allowed = some.kinds()
+    kinds.each(|k: String| {
+      if !allowed.any(|a: String| a == k) {
+        panic(
+          "a role Pome opens an extension on node #{node.name} for the kind #{k}, which is not one that main gave it (nodes.Nodes(..., [#{List.join(allowed, ", ")}])): main writes every kind a role Pome may declare",
+        )
+      }
+    })
+    Self(some:, node:, kinds:)
+  }
+
+  fn node() {
+    self.node
+  }
+
+  fn on_node(kind, name, spec) {
+    if !self.kinds.any(|k: String| k == kind) {
+      panic(
+        "the kind #{kind} is not one of those the extension on node #{self.node.name} was opened for (#{List.join(self.kinds, ", ")})",
+      )
+    }
+    self.some.on_node(self.node, kind, name, spec)
+  }
+}
+
+## Runs `body` with an extension on `node` for `kinds`, through `some`, which `main` opened with
+## `nodes.Nodes`: what a role Pome given some nodes opens for each node it declares on (`K3s.existing`
+## opens `["NodeK3sExisting"]` on each member of the cluster), as `main` opens one with
+## `nodes.Extend(node, kinds)`. `node` is one of the nodes of `some`, and `kinds` some of its kinds;
+## otherwise it is a defect. What the extension declares is checked against `some` again.
+pub fn extend[A](
+  some: use SomeNodes,
+  node: Node,
+  kinds: List[String],
+  body: fn(use Extension) -> A,
+) -> A {
+  with ext = Within(some, node, kinds) {
+    body(ext)
   }
 }
 
@@ -316,7 +478,7 @@ handler ProviderSink: AnyProvider {
 }
 
 ## The desired state that a declaration's body declared.
-pub opaque type Graph(on_nodes: List[Dynamic], by_providers: List[Dynamic])
+pub opaque type Graph(on_nodes: List[Dynamic], by_providers: List[Dynamic], grants: List[Granted])
 
 ## Runs `body` with the two root capabilities, and returns what it declared (what `body` gives back is
 ## dropped). `body` uses no effect but the capabilities it is given (`uses {}`), so that nothing made
@@ -324,12 +486,12 @@ pub opaque type Graph(on_nodes: List[Dynamic], by_providers: List[Dynamic])
 ## caller: a declaration's values come only from its own body. Resources keep the order in which they were declared, which carries no meaning: Mamela
 ## orders the work by dependencies.
 pub fn declare[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) -> Graph {
-  (_, c) = State.run(Collected(on_nodes: [], by_providers: []), || {
+  (_, c) = State.run(Collected(on_nodes: [], by_providers: [], grants: []), || {
     with nodes = NodeSink, providers = ProviderSink {
       body(nodes, providers)
     }
   })
-  Graph(on_nodes: c.on_nodes, by_providers: c.by_providers)
+  Graph(on_nodes: c.on_nodes, by_providers: c.by_providers, grants: c.grants)
 }
 
 ## Runs `body` with the two root capabilities (`declare`), and writes what it declared as one line
@@ -345,11 +507,32 @@ pub fn run[A](body: fn(use AnyNode, use AnyProvider) -> A uses {}) {
 }
 
 ## The `mamela-graph/v1` (or v2) JSON text of `graph`, written by `x/json`: no whitespace, and object
-## keys in sorted order (the order of `Map`).
+## keys in sorted order (the order of `Map`). What `main` gave role Pomes with `nodes.Nodes`, if
+## anything, is its `grants` (0.6.0): each one's nodes and kinds, and the resources declared through
+## it, for Mamela to check them against it again. A graph without them is written as before.
 pub fn to_json(graph: Graph) -> String {
   schema = if List.is_empty(graph.by_providers) { SCHEMA } else { SCHEMA_V2 }
   resources = List.append(graph.on_nodes, graph.by_providers)
-  Json.to_string(Dynamic.object([("schema", Text(schema)), ("resources", Items(resources))]))
+  grants = if List.is_empty(graph.grants) {
+    []
+  } else {
+    [("grants", Items(graph.grants.map(grant_json)))]
+  }
+  Json.to_string(
+    Dynamic.object(
+      List.append([("schema", Text(schema)), ("resources", Items(resources))], grants),
+    ),
+  )
+}
+
+fn grant_json(g: Granted) -> Dynamic {
+  Dynamic.object(
+    [
+      ("nodes", Items(g.nodes.map(Text))),
+      ("kinds", Items(g.kinds.map(Text))),
+      ("resources", Items(g.resources.map(Text))),
+    ],
+  )
 }
 
 ## Packages of a node (`NodePackage`). Each install is simulated first; the plan shows the exact

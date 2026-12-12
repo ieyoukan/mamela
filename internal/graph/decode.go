@@ -25,6 +25,13 @@ const (
 type wireGraph struct {
 	Schema    *string         `json:"schema"`
 	Resources *[]wireResource `json:"resources"`
+	Grants    *[]wireGrant    `json:"grants"` // optional (the Mamela Pome 0.6.0's nodes.Nodes)
+}
+
+type wireGrant struct {
+	Nodes     *[]string `json:"nodes"`
+	Kinds     *[]string `json:"kinds"`
+	Resources *[]string `json:"resources"`
 }
 
 type wireResource struct {
@@ -126,6 +133,28 @@ func DecodeWith(data []byte, files Files) (*Graph, error) {
 			first[r.ID()] = len(g.Resources)
 		}
 		g.Resources = append(g.Resources, *r)
+	}
+	if w.Grants != nil {
+		for i, wg := range *w.Grants {
+			at := fmt.Sprintf("/grants/%d", i)
+			for _, m := range []struct {
+				v    *[]string
+				name string
+			}{{wg.Nodes, "nodes"}, {wg.Kinds, "kinds"}, {wg.Resources, "resources"}} {
+				if m.v == nil {
+					problems = append(problems, Problem{Code: CodeMissingField, Path: at + "/" + m.name,
+						Message: fmt.Sprintf("the grant has no %q member", m.name)})
+				}
+			}
+			if wg.Nodes == nil || wg.Kinds == nil || wg.Resources == nil {
+				continue
+			}
+			gr := Grant{Nodes: *wg.Nodes, Resources: *wg.Resources}
+			for _, k := range *wg.Kinds {
+				gr.Kinds = append(gr.Kinds, Kind(k))
+			}
+			g.Grants = append(g.Grants, gr)
+		}
 	}
 	if err := newError(problems); err != nil {
 		return nil, err

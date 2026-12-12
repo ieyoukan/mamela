@@ -218,6 +218,13 @@ func printSummary(w io.Writer, dir string, res *evaluate.Result, twice bool) {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", r.Kind, r.Name, describe(r))
 	}
 	tw.Flush()
+	// What main gave role Pomes, and what each declared through it (checked when the graph was).
+	if gs := res.Graph.Grants; len(gs) > 0 {
+		fmt.Fprintf(w, "\ngiven to role Pomes (nodes.Nodes: they declare only these kinds on these nodes):\n")
+		for _, g := range gs {
+			fmt.Fprintf(w, "  %s: %d resource%s declared through it\n", g, len(g.Resources), plural(len(g.Resources)))
+		}
+	}
 	// What is valid but probably not meant: shown while writing, not only in the plan.
 	if ws := res.Graph.Warnings(); len(ws) > 0 {
 		fmt.Fprintf(w, "\nwarnings (the plan shows them with their resources):\n")

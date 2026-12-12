@@ -249,6 +249,10 @@ func TestEvaluateRejects(t *testing.T) {
 		{dir: "capability-nested-declare", code: CodeBuildFailed, detail: "E4301"},
 		{dir: "extension-node", code: CodeProgramDefect, detail: "declares only on its node"},
 		{dir: "extension-machine-kind", code: CodeProgramDefect, detail: "a kind a machine declares with its own effect"},
+		// What main gave a role Pome with nodes.Nodes bounds it (ADR 0022): another kind, or another
+		// node, is a defect.
+		{dir: "grant-kind", code: CodeProgramDefect, detail: "the kind NodeK3s (k3s-1/k3s) is not one that main gave (nodes.Nodes(..., [NodeK3sExisting]))"},
+		{dir: "grant-node", code: CodeProgramDefect, detail: "a role Pome opens an extension on node db-1, which is not one of the nodes main gave it (nodes.Nodes([k3s-1], ...))"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dir, func(t *testing.T) {
@@ -286,6 +290,30 @@ func TestEvaluateRejects(t *testing.T) {
 				t.Errorf("took %s; limits did not stop it promptly", elapsed)
 			}
 		})
+	}
+}
+
+// A role Pome given its kinds on some nodes (nodes.Nodes, ADR 0022) declares the same graph as
+// extensions main opens itself: the grant is recorded and checked, and is not part of the digest, so
+// moving a declaration to nodes.Nodes keeps its digest.
+func TestGrantedIsTheSameGraph(t *testing.T) {
+	t.Parallel()
+	e := testEvaluator(t)
+	granted, err := e.Evaluate(context.Background(), filepath.Join("testdata", "grant-nodes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := e.Evaluate(context.Background(), filepath.Join("testdata", "grant-extend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if granted.Digest != opened.Digest {
+		t.Errorf("the grant changes the digest: %s and %s", granted.Digest, opened.Digest)
+	}
+	gs := granted.Graph.Grants
+	if len(gs) != 1 || gs[0].String() != "NodeK3s on k3s-1, k3s-2" ||
+		strings.Join(gs[0].Resources, ",") != "NodeK3s k3s-1/k3s,NodeK3s k3s-2/k3s" || len(opened.Graph.Grants) != 0 {
+		t.Errorf("grants: %+v and %+v", gs, opened.Graph.Grants)
 	}
 }
 

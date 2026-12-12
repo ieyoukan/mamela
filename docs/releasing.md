@@ -12,7 +12,7 @@
 - **タグは `pome/<名前>/vX.Y.Z`、注釈付き、マージコミットに付ける。** そのタグの `Pome.toml` の `version` は X.Y.Z と同じでなければならない。軽量タグ、版と食い違うタグ、`vMAJOR.MINOR.PATCH` でないタグは検査が落ちる。
 - **examples の `[dependencies]` は、`[replace]` が指す checkout の `version` と同じにする。** examples は checkout の Pome をビルドするので、公開版にない API を使っても CI は通ってしまう。要求する版を checkout の版に結ぶと、API を足した版を出すとき、同じ PR で examples の要求も上がる。`internal/evaluate/testdata/` の壊れた Pome は対象外。
 - **公開する Pome が、このリポジトリの別の Pome に依存するときは、公開済みの版を書く**（`[replace]` なし）。その版のタグがなければ検査が落ちる。`Pome.lock` に残る commit とタグの commit が違うとき（取得したあとにタグを動かしたとき）も落ちる。
-- **版の付け方（0.x のあいだ）:** 互換のない変更（API の削除・変更、Graph の形の変更）は minor、追加と修正は patch。0.3.0 から 0.3.1（`Mamela.mamelet` の追加）、K3s の 0.1.0 から 0.1.1（`K3s.manifest` の追加）は patch の例。0.4.2 から 0.5.0（宣言の API を `Graph |>` から capability に置き換えた。ADR 0017）は minor の例。
+- **版の付け方（0.x のあいだ）:** 互換のない変更（API の削除・変更、Graph の形の変更）は minor、追加と修正は patch。0.3.0 から 0.3.1（`Mamela.mamelet` の追加）、K3s の 0.1.0 から 0.1.1（`K3s.manifest` の追加）は patch の例。0.4.2 から 0.5.0（宣言の API を `Graph |>` から capability に置き換えた。ADR 0017）、0.5.0 から 0.6.0（`nodes.Nodes` を足し、それを使う宣言の Graph に `grants` が加わる。API の追加だが Graph の形の変更。ADR 0022）は minor の例。
 
 ## 手順（Mamela Pome を 0.5.0 にする場合）
 
@@ -40,6 +40,7 @@
 
 - **上げるとき:** (a) K3s が Mamela の Pome の新しい API を使うようになった、(b) Mamela の Pome が互換のない変更（minor）をして、K3s がそれに合わせた。
 - **K3s 0.2.0 は (b):** Mamela 0.5.0 の capability の API（`nodes.Extend` が開く `Mamela.Extension`）で書き直し、`v0.5.0` を要求する（ADR 0017 の 4、9、ADR 0018）。K3s 0.1.x は 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、`v0.5.0` を要求する宣言とは一緒にビルドできない（Emela は 0.5.0 を選ぶ）。k3s を使う宣言は、Mamela 0.5.0 と K3s 0.2.0 を一緒に上げる。
+- **K3s 0.3.0 は (a):** Mamela 0.6.0 の `nodes.Nodes`（`use Mamela.SomeNodes`）を受け取る形に書き直し（`K3s.machine`、`K3s.existing`、`K3s.existing_links`。root を受け取らない）、`v0.6.0` を要求する（ADR 0022）。Mamela 0.6.0 を公開（タグの push）してから K3s 0.3.0 の PR を仕上げる（その PR は、それまで draft で、ローカルの `[replace]` で試す。`[replace]` は commit しない）。
 - **上げないとき:** 上のどちらでもないとき。上げると、K3s を使う宣言はすべて新しい Mamela の Pome を引き込む。それが新しい kind を出すなら、古い Mamela のバイナリでは MAM-GRAPH-0005 になる（下の「バイナリとの互換」）。
 - **順序:** Mamela の Pome を公開（タグの push まで）してから、k3s の PR を出す。同じ PR では出せない（k3s の依存は、タグのある版でなければならない）。k3s の PR で次を行う。
   1. `pome/k3s/Pome.toml` の依存を、公開した版に上げる。
@@ -56,7 +57,7 @@
 1. **バイナリ:** 新しい Pome が新しい kind や field を出すなら、先に Control Plane の `mamela`（と `mamelacd`）を、それを受け付ける版にする（下の「バイナリとの互換」）。Pome の `emela` が上がったときも同じである。Mamela Pome 0.5.0 は `emela = "0.29.0"` でビルドに Emela 0.29.0 が要るので、先に Control Plane の `mamela` を Emela 0.29.0 を固定した版（`toolchain.lock`）にし、`/etc/mamela/api.env` の `MAMELA_TOOLCHAIN_DIR` が指すツールチェーンも同じ版にする（Mamela の checkout なら `scripts/install-toolchain.sh`。`mamela toolchain` で、選ばれたものと照合の結果を確かめる。固定と違う emela は MAM-EVAL-0001 で動かさない）。新しい `mamela` は、まだ上げていない 0.4.x の宣言もそのまま評価する（Emela の版の警告が出るだけ）。
 2. **Pome キャッシュ:** Control Plane のホストで、運用の `EMELA_POME_CACHE`（`/etc/mamela/api.env` で指しているもの。`mamela toolchain` で確かめられる）に対して、新しい `Pome.toml` と `Pome.lock` のある宣言のディレクトリから `emela pome install` を実行する。ネットワークを使い、proxy と sumdb を通って取る。使う emela は固定版（`toolchain.lock`）で、`mamela api` を動かすユーザーが読めるようにする。
    - **CPU の要件:** Emela 0.29.0 の `emela pome install` は、取得の暗号処理（ring）が AVX を使う。Proxmox の VM の既定の CPU 型（`kvm64`）では `SIGILL` で落ちる（`emela pome verify` と `emela build` は動く。評価だけなら落ちない）。Control Plane の VM の CPU 型を `x86-64-v3`（または `host`）にする。すぐ変えられないときは、同じキャッシュに、AVX の要らない手元の別のマシンで `emela pome install` を実行してから写すか、前の版の emela（0.27.0）で `emela pome install` だけを実行する（取り込む中身は版によらず `Pome.lock` の hash で照合される）。
-3. **信用する Pome:** 版を上げた Pome が root の capability を受け取るもの（Mamela の Pome、K3s の Pome、provider の Pome）なら、運用者が新しい版の src を読み、新しい `Pome.lock` のある宣言のディレクトリで `mamela provider pin <宣言のディレクトリ>` を実行して、出た行で Control Plane の `mamela.providers.toml` の `[trusted_pomes]` を書き直す（ADR 0018）。書き直す前に宣言を進めると、plan は MAM-PRV-0013（固定と違う）で止まる。 provider の Pome を上げたときは、同じ出力の `program_sha256`・`catalog_sha256` も書き直す（ADR 0015。`strict_pins = true` なら、古い固定のままでは provider が動かない）。固定は版ごとなので、書き直すと古い版の宣言は止まる。宣言を上げる直前に書き直す。
+3. **信用する Pome:** 版を上げた Pome が root の capability を受け取るもの（Mamela の Pome、K3s 0.2.x の Pome、provider の Pome）なら、運用者が新しい版の src を読み、新しい `Pome.lock` のある宣言のディレクトリで `mamela provider pin <宣言のディレクトリ>` を実行して、出た行で Control Plane の `mamela.providers.toml` の `[trusted_pomes]` を書き直す（ADR 0018）。書き直す前に宣言を進めると、plan は MAM-PRV-0013（固定と違う）で止まる。 provider の Pome を上げたときは、同じ出力の `program_sha256`・`catalog_sha256` も書き直す（ADR 0015。`strict_pins = true` なら、古い固定のままでは provider が動かない）。固定は版ごとなので、書き直すと古い版の宣言は止まる。宣言を上げる直前に書き直す。K3s 0.3.0 からは root を受け取らない（main が `nodes.Nodes` で渡す範囲だけを宣言する。ADR 0022）ので、K3s の行は要らない。残した行は照合され、違えば MAM-PRV-0013 で止まる（メッセージと `mamela provider pin` が「要らない」と言う）。K3s 0.3.0 に上げるときは、その行を消す。
 4. **宣言のリポジトリ:** 新しい版に `[dependencies]` を上げ、`emela pome install` で `Pome.lock` を更新して、まとめて PR にする。mamelacd が plan をコメントする（キャッシュにあるので成功する）。plan を読んで承認し、マージする。
    `sync = "push"` で main に直接 push するときは、push がその時点の plan **全体**の承認になる。前から承認待ちの変更（ずれを戻す変更、`NodeAptUpgrades` の更新など）があれば、それも一緒に適用される。版上げの push の前に `mamelacd status` で承認待ちがないかを見て、あれば先に片付ける（または、それも適用してよいと決めてから push する）。
 
