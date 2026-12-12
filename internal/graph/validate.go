@@ -159,6 +159,7 @@ func Validate(g *Graph) error {
 			"remove one of the dependencies on that way")
 	}
 	checkUnits(g, add)
+	problems = append(problems, checkGrants(g, nodes)...)
 	for _, e := range extensions {
 		if e.Check != nil {
 			e.Check(g, v)
@@ -322,4 +323,67 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	host := uint32(1)<<(32-p.Bits()) - 1
 	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3]) | host
 	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+}
+
+// checkGrants checks what main gave role Pomes (nodes.Nodes, ADR 0022) against the graph: each
+// grant gives kinds of node extensions that are not a machine's own (MAM-GRAPH-0112; a kind this
+// Mamela does not know is MAM-GRAPH-0005) on nodes the graph declares (MAM-GRAPH-0103), and each
+// resource declared through it is in the graph, of one of its kinds and on one of its nodes
+// (MAM-GRAPH-0112). The Mamela Pome checks the same when the declaration runs; this checks what it
+// recorded, so that what the graph has is bounded by what main wrote whatever the Pome did.
+func checkGrants(g *Graph, nodes map[string]bool) []Problem {
+	var problems []Problem
+	onNodes := map[string]Resource{}
+	for _, r := range g.Resources {
+		if r.Provided == nil {
+			onNodes[r.ID()] = r
+		}
+	}
+	for i, gr := range g.Grants {
+		at := fmt.Sprintf("/grants/%d", i)
+		gave := gr.String()
+		kinds := map[Kind]bool{}
+		for _, k := range gr.Kinds {
+			kinds[k] = true
+			_, ext := extKinds[k]
+			switch {
+			case MachineKind(k):
+				problems = append(problems, Problem{Code: CodeOutsideGrant, Path: at + "/kinds",
+					Message: fmt.Sprintf("main gives a role Pome %s (nodes.Nodes), a kind a machine declares with its own effect", k),
+					Hint:    "declare it with nodes.Machine (m.package, m.file, m.user, ...), and give a role Pome only its own kinds"})
+			case !ext:
+				problems = append(problems, Problem{Code: CodeUnknownKind, Path: at + "/kinds",
+					Message: fmt.Sprintf("main gives a role Pome the kind %q (nodes.Nodes), which is not a kind of a node extension this Mamela knows", k),
+					Hint:    "check the spelling (a role Pome's own kinds, such as \"NodeK3sExisting\"), or update Mamela if the Pome is newer"})
+			}
+		}
+		given := map[string]bool{}
+		for _, n := range gr.Nodes {
+			given[n] = true
+			if !nodes[n] {
+				problems = append(problems, Problem{Code: CodeDanglingNode, Path: at + "/nodes",
+					Message: fmt.Sprintf("main gives a role Pome node %q (nodes.Nodes), which is not declared in this graph (as a provider's machine)", n),
+					Hint:    "declare the machine in the same graph, or fix the node name"})
+			}
+		}
+		for _, id := range gr.Resources {
+			where := at + " (" + id + ")"
+			r, ok := onNodes[id]
+			switch {
+			case !ok:
+				problems = append(problems, Problem{Code: CodeOutsideGrant, Path: where,
+					Message: fmt.Sprintf("%s is recorded as declared through what main gave (%s), but the graph has no such resource on a node", id, gave),
+					Hint:    "the Mamela Pome records what is declared through nodes.Nodes: use a published Mamela Pome (0.6.0 or later), and do not edit its output"})
+			case !kinds[r.Kind]:
+				problems = append(problems, Problem{Code: CodeOutsideGrant, Path: where,
+					Message: fmt.Sprintf("%s was declared through what main gave (%s), and its kind is not one of those", id, gave),
+					Hint:    "main writes every kind a role Pome may declare: give the kind in nodes.Nodes, or find out why the Pome declares it"})
+			case !given[r.Node()]:
+				problems = append(problems, Problem{Code: CodeOutsideGrant, Path: where,
+					Message: fmt.Sprintf("%s was declared through what main gave (%s), on node %s, which is not one of those", id, gave, r.Node()),
+					Hint:    "main writes every node a role Pome may declare on: give the node in nodes.Nodes, or find out why the Pome declares there"})
+			}
+		}
+	}
+	return problems
 }

@@ -1,6 +1,8 @@
 import Lib
 import Dynamic
 import Dynamic.Number
+import Std.Exit
+import Std.Cause
 
 ## A machine of a provider's kind, as a provider's Pome declares one.
 fn machine(p: use Lib.Provided, name: String, network: Lib.Network) -> Lib.Node {
@@ -625,4 +627,168 @@ fn a_recipe_declares_on_the_machine_it_is_given() {
   assert json.contains("\"name\":\"a/nginx\"")
   assert json.contains("\"name\":\"b/nginx\"")
   assert !json.contains("\"name\":\"b/file")
+}
+
+## The members of an example cluster, as a provider's Pome would give them.
+fn n(name: String) -> Lib.Node {
+  Lib.Node(name:)
+}
+
+@test
+fn some_nodes_declare_their_kinds_on_their_nodes_and_the_graph_records_them() {
+  g = Lib.declare(|nodes, _providers| {
+    with k3s = nodes.Nodes([n("s1"), n("w1")], ["NodeK3sExisting", "NodeK3sExistingLinks"]) {
+      k3s.on_node(n("w1"), "NodeK3sExisting", "w1/k3s", [("role", Dynamic.Text("agent"))])
+      Lib.extend(
+        k3s,
+        n("s1"),
+        ["NodeK3sExisting"],
+        |ext| ext.on_node(
+          "NodeK3sExisting",
+          "#{ext.node().name}/k3s",
+          [("role", Dynamic.Text("server"))],
+        ),
+      )
+    }
+  })
+  json = Lib.to_json(g)
+  assert json.contains(
+    "{\"kind\":\"NodeK3sExisting\",\"name\":\"w1/k3s\",\"spec\":{\"node\":\"w1\",\"role\":\"agent\"}}",
+  )
+  assert json.contains(
+    "{\"kind\":\"NodeK3sExisting\",\"name\":\"s1/k3s\",\"spec\":{\"node\":\"s1\",\"role\":\"server\"}}",
+  )
+  assert json.contains(
+    "\"grants\":[{\"kinds\":[\"NodeK3sExisting\",\"NodeK3sExistingLinks\"],\"nodes\":[\"s1\",\"w1\"],\"resources\":[\"NodeK3sExisting w1/k3s\",\"NodeK3sExisting s1/k3s\"]}]",
+  )
+}
+
+@test
+fn each_grant_records_only_what_was_declared_through_it() {
+  g = Lib.declare(|nodes, _providers| {
+    with a = nodes.Nodes([n("a")], ["NodeK3s"]) {
+      a.on_node(n("a"), "NodeK3s", "a/k3s", [])
+    }
+    with b = nodes.Nodes([n("b")], ["NodeK3s"]) {
+      ()
+    }
+    with ext = nodes.Extend(n("c"), ["NodeK3s"]) {
+      ext.on_node("NodeK3s", "c/k3s", [])
+    }
+  })
+  json = Lib.to_json(g)
+  assert json.contains(
+    "\"grants\":[{\"kinds\":[\"NodeK3s\"],\"nodes\":[\"a\"],\"resources\":[\"NodeK3s a/k3s\"]},{\"kinds\":[\"NodeK3s\"],\"nodes\":[\"b\"],\"resources\":[]}]",
+  )
+  assert json.contains("\"name\":\"c/k3s\"")
+}
+
+@test
+fn a_graph_without_grants_is_written_as_before() {
+  g = Lib.declare(|nodes, _providers| {
+    with ext = nodes.Extend(n("c"), ["NodeK3s"]) {
+      ext.on_node("NodeK3s", "c/k3s", [])
+    }
+  })
+  assert Lib.to_json(g)
+    == "{\"resources\":[{\"kind\":\"NodeK3s\",\"name\":\"c/k3s\",\"spec\":{\"node\":\"c\"}}],\"schema\":\"mamela-graph/v1\"}"
+}
+
+## The defect that running `declaration` is, as a person reads it ("" when it is not one).
+fn defect_of(declaration: fn() -> Lib.Graph uses {}) -> String {
+  Exit.attempt(declaration) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+}
+
+@test
+fn a_kind_main_did_not_give_is_a_defect() {
+  d = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3sExisting"]) {
+        k3s.on_node(n("s1"), "NodeK3sManifest", "s1/manifest/x", [])
+      }
+    }),
+  )
+  assert d.contains("the kind NodeK3sManifest (s1/manifest/x) is not one that main gave")
+}
+
+@test
+fn a_node_main_did_not_give_is_a_defect() {
+  d = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3sExisting"]) {
+        k3s.on_node(n("s2"), "NodeK3sExisting", "s2/k3s", [])
+      }
+    }),
+  )
+  assert d.contains(
+    "node s2 (NodeK3sExisting s2/k3s) is not one of the nodes main gave (nodes.Nodes([s1], ...))",
+  )
+}
+
+@test
+fn a_machine_kind_is_never_given_to_a_role_pome() {
+  d = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3s", "NodeFile"]) {
+        ()
+      }
+    }),
+  )
+  assert d.contains(
+    "main gives a role Pome the kind NodeFile (nodes.Nodes), a kind a machine declares",
+  )
+}
+
+@test
+fn a_grant_writes_the_node_itself() {
+  d = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1"), n("s2")], ["NodeK3s"]) {
+        k3s.on_node(n("s1"), "NodeK3s", "s1/k3s", [("node", Dynamic.Text("s2"))])
+      }
+    }),
+  )
+  assert d.contains("with a node of its own in its spec")
+}
+
+@test
+fn an_extension_opened_through_a_grant_stays_within_it() {
+  other_node = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3s"]) {
+        Lib.extend(k3s, n("s2"), ["NodeK3s"], |ext| ext.on_node("NodeK3s", "s2/k3s", []))
+      }
+    }),
+  )
+  assert other_node.contains(
+    "a role Pome opens an extension on node s2, which is not one of the nodes main gave it (nodes.Nodes([s1], ...))",
+  )
+  other_kind = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3s"]) {
+        Lib.extend(k3s, n("s1"), ["NodeK3s", "NodeK3sManifest"], |ext| ())
+      }
+    }),
+  )
+  assert other_kind.contains(
+    "a role Pome opens an extension on node s1 for the kind NodeK3sManifest, which is not one that main gave it",
+  )
+  narrower = defect_of(
+    || Lib.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3s", "NodeK3sManifest"]) {
+        Lib.extend(
+          k3s,
+          n("s1"),
+          ["NodeK3s"],
+          |ext| ext.on_node("NodeK3sManifest", "s1/manifest/x", []),
+        )
+      }
+    }),
+  )
+  assert narrower.contains(
+    "the kind NodeK3sManifest is not one of those the extension on node s1 was opened for (NodeK3s)",
+  )
 }

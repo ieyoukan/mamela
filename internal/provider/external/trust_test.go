@@ -153,3 +153,62 @@ func TestTrustedPomesAreHashes(t *testing.T) {
 		t.Fatalf("a hash: %+v, %v", c, err)
 	}
 }
+
+// A role Pome given only what main opens for it (Mamela.SomeNodes, ADR 0022) takes no root
+// capability: it needs no line in [trusted_pomes]. A line the operator kept for it (from a version
+// that took one) is still checked, and says it may go.
+func TestNarrowedPomeNeedsNoTrust(t *testing.T) {
+	decl, cache := trustTree(t)
+	narrow := filepath.Join(cache, "example.invalid", "narrow@v0.3.0", "src", "lib.emel")
+	if err := os.MkdirAll(filepath.Dir(narrow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(narrow, []byte("## Given what main opens, never Mamela.AnyNode.\npub fn existing(k3s: use Mamela.SomeNodes, p: use Mamela.Provided) {}\n"), 0o644)
+	lock, _ := os.ReadFile(filepath.Join(decl, "Pome.lock"))
+	os.WriteFile(filepath.Join(decl, "Pome.lock"), append(lock, []byte("\n[[pome]]\npath = \"example.invalid/narrow\"\nversion = \"v0.3.0\"\nhash = \"h1:narrow\"\n")...), 0o644)
+	all, err := Dependencies(decl, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deps []Dependency // the narrowed Pome, then the provider's
+	for _, src := range []string{"example.invalid/narrow", "example.invalid/prov"} {
+		for _, d := range all {
+			if d.Source == src {
+				deps = append(deps, d)
+			}
+		}
+	}
+	if len(deps) != 2 {
+		t.Fatalf("deps: %+v", deps)
+	}
+	root, err := TakesRoot(deps[0].Dir)
+	if deps[0].Source != "example.invalid/narrow" || err != nil || root {
+		t.Fatalf("%s takes a root: %v, %v", deps[0].Source, root, err)
+	}
+
+	// Strict, with only the provider trusted: the narrowed Pome passes without a line.
+	c := Config{StrictPins: true, TrustedPomes: map[string]string{"example.invalid/prov": "h1:prov"}}
+	if ws, err := c.CheckTrust(deps); err != nil || len(ws) != 0 {
+		t.Fatalf("strict: %v, %v", ws, err)
+	}
+	lines, err := c.TrustLines(deps)
+	if err != nil || len(lines) != 1 || lines[0].Key != `"example.invalid/prov"` {
+		t.Fatalf("lines: %+v, %v", lines, err)
+	}
+
+	// A line kept from before, for another version: refused, saying the line may go.
+	c.TrustedPomes["example.invalid/narrow"] = "h1:k3s-0.2"
+	if _, err := c.CheckTrust(deps); err == nil || !strings.Contains(err.Error(), "MAM-PRV-0013: example.invalid/narrow@v0.3.0 is h1:narrow in Pome.lock, but the operator trusts h1:k3s-0.2") ||
+		!strings.Contains(err.Error(), "its line in [trusted_pomes] is not needed") {
+		t.Fatalf("a line kept: %v", err)
+	}
+	lines, err = c.TrustLines(deps)
+	if err != nil || len(lines) != 2 || lines[0].Key != `"example.invalid/narrow"` || lines[0].State() != "differs" ||
+		!strings.Contains(lines[0].What, "takes no root capability") || !strings.Contains(lines[0].What, "this line is not needed") {
+		t.Fatalf("lines: %+v, %v", lines, err)
+	}
+	// The provider's line, which is needed, says nothing of the kind.
+	if strings.Contains(lines[1].What, "not needed") {
+		t.Errorf("%+v", lines[1])
+	}
+}

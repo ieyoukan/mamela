@@ -1,10 +1,12 @@
 package k3sexisting
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ieyoukan/mamela/internal/ext/k3s"
@@ -41,6 +43,11 @@ type ExistingSpec struct {
 	Join    string
 	Version string
 	SHA256  string
+	// Order is the member's place in the order its cluster is upgraded, one member at a time, as the
+	// declaration lists them (1 first): the servers of K3s.Existing in their order, then its agents in
+	// theirs (K3s 0.3.0 writes it). 0: not declared (K3s 0.2), and the members go by the names of
+	// their nodes. UpgradeOrder is where the plan reads it.
+	Order int
 }
 
 // ExistingOf is the existing-cluster member a resource declares (nil for a resource of another kind).
@@ -51,22 +58,32 @@ func ExistingOf(r graph.Resource) *ExistingSpec { s, _ := r.Ext.(*ExistingSpec);
 const CodeFewServers graph.Code = "MAM-GRAPH-0220"
 
 type wireNodeK3sExisting struct {
-	Node    *string `json:"node"`
-	Cluster *string `json:"cluster"`
-	Role    *string `json:"role"`
-	Join    *string `json:"join"`
-	Version *string `json:"version"`
-	SHA256  *string `json:"sha256"`
+	Node    *string        `json:"node"`
+	Cluster *string        `json:"cluster"`
+	Role    *string        `json:"role"`
+	Join    *string        `json:"join"`
+	Version *string        `json:"version"`
+	SHA256  *string        `json:"sha256"`
+	Order   jsontext.Value `json:"order"` // optional (K3s 0.3.0)
 }
 
+// canonNodeK3sExisting: a member without an order (K3s 0.2) has the canonical form, and the digest,
+// it had before the order was added.
 type canonNodeK3sExisting struct {
 	Cluster string `json:"cluster"`
 	Join    string `json:"join"`
 	Node    string `json:"node"`
+	Order   int    `json:"order,omitzero"`
 	Role    string `json:"role"`
 	SHA256  string `json:"sha256"`
 	Version string `json:"version"`
 }
+
+// MaxOrder bounds a member's place in its cluster's order.
+const MaxOrder = 9999
+
+// orderRe is a member's place as a declaration writes it: digits only (no sign, fraction or exponent).
+var orderRe = regexp.MustCompile(`^[0-9]{1,4}$`)
 
 // clusterRe is a cluster's name; joinRe a join URL: https, a host name or an IPv4 address, a port,
 // nothing else.
@@ -88,7 +105,7 @@ func init() {
 			Validate: validateExisting,
 			Canonical: func(spec any) any {
 				s := spec.(*ExistingSpec)
-				return canonNodeK3sExisting{Cluster: s.Cluster, Join: s.Join, Node: s.Node, Role: string(s.Role), SHA256: s.SHA256, Version: s.Version}
+				return canonNodeK3sExisting{Cluster: s.Cluster, Join: s.Join, Node: s.Node, Order: s.Order, Role: string(s.Role), SHA256: s.SHA256, Version: s.Version}
 			},
 			Node: func(spec any) string { return spec.(*ExistingSpec).Node },
 			Fields: func(spec any) map[string]string {
@@ -101,8 +118,12 @@ func init() {
 				if s.SHA256 != "" {
 					sum = "sha256 " + s.SHA256[:min(12, len(s.SHA256))] + "…"
 				}
-				return fmt.Sprintf("existing k3s %s of cluster %s (joined at %s) on %s, upgraded to %s (%s); its token, config and unit are not Mamela's",
-					s.Role, s.Cluster, s.Join, s.Node, s.Version, sum)
+				order := "in the order of the names of its members"
+				if s.Order > 0 {
+					order = fmt.Sprintf("number %d in the declared order", s.Order)
+				}
+				return fmt.Sprintf("existing k3s %s of cluster %s (joined at %s) on %s, upgraded to %s (%s), %s; its token, config and unit are not Mamela's",
+					s.Role, s.Cluster, s.Join, s.Node, s.Version, sum, order)
 			},
 		}, linksKind},
 		Check:        checkExisting,
@@ -127,6 +148,19 @@ func decodeExisting(d *graph.SpecDecoder) any {
 		return nil
 	}
 	k := &ExistingSpec{Node: *s.Node, Cluster: *s.Cluster, Role: Role(*s.Role), Join: *s.Join, Version: *s.Version}
+	if s.Order != nil {
+		n, err := strconv.Atoi(string(s.Order))
+		switch {
+		case !orderRe.MatchString(string(s.Order)) || err != nil:
+			d.Invalid(graph.CodeWrongType, "order", fmt.Sprintf("order %s is not a positive integer", short(string(s.Order))),
+				"leave the member out (the members go by name), or write the member's place in the cluster's order, 1 first (K3s 0.3.0 writes it)")
+			return nil
+		case n < 1:
+			d.Invalid(graph.CodeInvalidValue, "order", "order 0: the first member is 1", "write the member's place in the cluster's order, 1 first")
+			return nil
+		}
+		k.Order = n
+	}
 	if s.SHA256 != nil {
 		k.SHA256 = *s.SHA256
 	} else {
@@ -198,6 +232,7 @@ func checkExisting(g *graph.Graph, v *graph.Validator) {
 			v.Problem(members[0], graph.CodeInvalidValue, "spec.role", fmt.Sprintf("cluster %s has no server: its etcd members are its servers", name),
 				"declare every server of the cluster (K3s.Existing(servers: [...]))")
 		}
+		checkOrder(v, name, members)
 	}
 	// A declared start, stop, restart or reload of k3s on a member restarts it outside the cluster's
 	// gates (one member at a time, only while the cluster is healthy): a file of several members
@@ -235,6 +270,112 @@ func checkExisting(g *graph.Graph, v *graph.Validator) {
 		}
 	}
 }
+
+// checkOrder refuses an order that does not say one: some members of a cluster with a place in its
+// order and some without, two members in one place, or an agent before a server (the servers are
+// upgraded first, whatever the order says).
+func checkOrder(v *graph.Validator, name string, members []graph.Resource) {
+	places := map[int]string{}
+	with, lastServer, firstAgent := 0, 0, 0
+	var without graph.Resource
+	for _, r := range members {
+		s := ExistingOf(r)
+		if s.Order == 0 {
+			without = r
+			continue
+		}
+		with++
+		if other, dup := places[s.Order]; dup {
+			v.Problem(r, graph.CodeConflict, "spec.order", fmt.Sprintf("%s and %s are both number %d in the order of cluster %s", s.Node, other, s.Order, name),
+				"a cluster is upgraded one member at a time, in the order K3s.Existing lists them: declare it once (K3s.existing)")
+		}
+		places[s.Order] = s.Node
+		switch {
+		case s.Role == RoleServer:
+			lastServer = max(lastServer, s.Order)
+		case firstAgent == 0 || s.Order < firstAgent:
+			firstAgent = s.Order
+		}
+	}
+	if with > 0 && with < len(members) {
+		v.Problem(without, graph.CodeConflict, "spec.order", fmt.Sprintf("%s has no place in the order of cluster %s, and other members have one", ExistingOf(without).Node, name),
+			"a cluster's members are upgraded in the order K3s.Existing lists them, which each member says: declare the cluster once (K3s.existing), with one K3s Pome")
+	}
+	if firstAgent > 0 && lastServer > firstAgent {
+		for _, r := range members {
+			if s := ExistingOf(r); s.Role == RoleAgent && s.Order == firstAgent {
+				v.Problem(r, graph.CodeInvalidValue, "spec.order", fmt.Sprintf("the agent %s is number %d in the order of cluster %s, before a server (number %d): the servers are upgraded first", s.Node, s.Order, name, lastServer),
+					"give the servers the first places and the agents the next ones, as K3s.existing does (the servers of K3s.Existing, then its agents)")
+			}
+		}
+	}
+}
+
+// UpgradeOrder are the members of the existing cluster in the order Mamela upgrades them, one member
+// at a time: the servers, then the agents, each in the order the declaration lists them in
+// K3s.Existing (spec.order, which K3s 0.3.0 writes; ADR 0022). declared is false for a cluster
+// declared without an order (K3s 0.2): its servers, then its agents, by the names of their nodes.
+// This is the one place the order is decided: the plan's gates (an upgrade's turn, and the order the
+// members' machines restart in) and what reads the order for a person take it from here.
+func UpgradeOrder(rs []graph.Resource, cluster string) (members []graph.Resource, declared bool) {
+	members = sameCluster(rs, cluster) // by name
+	declared = len(members) > 0
+	for _, r := range members {
+		if ExistingOf(r).Order == 0 {
+			declared = false
+		}
+	}
+	slices.SortStableFunc(members, func(a, b graph.Resource) int {
+		x, y := ExistingOf(a), ExistingOf(b)
+		if (x.Role == RoleServer) != (y.Role == RoleServer) {
+			if x.Role == RoleServer {
+				return -1
+			}
+			return 1
+		}
+		if declared {
+			return x.Order - y.Order
+		}
+		return strings.Compare(x.Node, y.Node)
+	})
+	return members, declared
+}
+
+// orderText is a cluster's upgrade order for a person: "k3s-1, k3s-2, then the agent k3s-4, in the
+// declared order".
+func orderText(members []graph.Resource, declared bool) string {
+	var servers, agents []string
+	for _, r := range members {
+		if s := ExistingOf(r); s.Role == RoleServer {
+			servers = append(servers, s.Node)
+		} else {
+			agents = append(agents, s.Node)
+		}
+	}
+	text := "the servers " + strings.Join(servers, ", ")
+	if len(servers) == 1 {
+		text = "the server " + servers[0]
+	}
+	switch len(agents) {
+	case 0:
+	case 1:
+		text += ", then the agent " + agents[0]
+	default:
+		text += ", then the agents " + strings.Join(agents, ", ")
+	}
+	return text + ", " + orderHow(declared)
+}
+
+// orderHow says where the order comes from.
+func orderHow(declared bool) string {
+	if declared {
+		return "in the declared order"
+	}
+	return "in the order of their names"
+}
+
+// orderHint is what to do about an order that comes from the names.
+const orderHint = "declare the cluster with K3s 0.3.0 (K3s.existing) to upgrade its servers and agents in the order K3s.Existing lists them"
 
 // existingWarnings: a cluster whose servers cannot lose one (one server: the API is down while it
 // restarts; two: etcd loses its quorum).

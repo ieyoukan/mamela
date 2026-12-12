@@ -1,0 +1,17 @@
+# main gives a role Pome NodeK3sExisting on k3s-1 (nodes.Nodes); the role declares NodeK3s, a k3s
+# that Mamela installs, through it: a defect, since main did not give that kind.
+import Mamela
+import Mamela.{Node}
+import Dynamic.{Text}
+
+fn role(k3s: use Mamela.SomeNodes) {
+  k3s.on_node(Node(name: "k3s-1"), "NodeK3s", "k3s-1/k3s", [("role", Text("server"))])
+}
+
+fn main() {
+  Mamela.run(|nodes, _providers| {
+    with k3s = nodes.Nodes([Node(name: "k3s-1")], ["NodeK3sExisting"]) {
+      role(k3s)
+    }
+  })
+}

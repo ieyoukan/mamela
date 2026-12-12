@@ -1,0 +1,47 @@
+# Two machines, and a k3s server on one and an agent on the other, declared by a role given the kind on
+# both (nodes.Nodes): the graph records the grant. grant-extend declares the same resources through
+# extensions main opens itself, and has the same graph.
+import Mamela
+import Mamela.{Node}
+import Dynamic.{Dynamic, Text}
+
+fn machine(p: use Mamela.Provided, name: String) -> Node {
+  p.provided("TestVM", name, [], [])
+  Node(name:)
+}
+
+fn member(ext: use Mamela.Extension, role: List[(String, Dynamic)]) {
+  ext.on_node(
+    "NodeK3s",
+    "#{ext.node().name}/k3s",
+    List.append(
+      role,
+      [
+        ("version", Text("v1.33.6+k3s1")),
+        ("sha256", Text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+      ],
+    ),
+  )
+}
+
+fn role(k3s: use Mamela.SomeNodes, server: Node, agent: Node) {
+  Mamela.extend(k3s, server, ["NodeK3s"], |ext| member(ext, [("role", Text("server"))]))
+  Mamela.extend(
+    k3s,
+    agent,
+    ["NodeK3s"],
+    |ext| member(ext, [("role", Text("agent")), ("server", Text("k3s-1"))]),
+  )
+}
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("test") {
+      s = machine(p, "k3s-1")
+      a = machine(p, "k3s-2")
+      with k3s = nodes.Nodes([s, a], ["NodeK3s"]) {
+        role(k3s, s, a)
+      }
+    }
+  })
+}
