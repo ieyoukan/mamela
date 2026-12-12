@@ -161,6 +161,20 @@ func main() { sdk.Serve(myprovider.Provider{}) }
 - **`Scripts`:** 書くスクリプトの名前と説明（下の「スクリプト」）。
 - **削除:** diff は、宣言から消したリソースを削除しない。削除する種類は、削除の明示操作に `removes` を付ける（kit の `RemoveOp`。一つの種類に一つ）。Mamela は、その宣言が作った物が宣言から消えたとき、その操作の `prepare` を呼んで削除を plan に載せる。承認はホストで行う（ADR 0013）。付けない種類の物は、宣言から消えても残る。
 
+#### 宣言から至る操作と、権限の場所（ADR 0021、任意）
+
+`mamela check`、`mamela check --diff`、`mamela.caps` は、資源ごとに、至りうる操作と使う権限を挙げる。宣言の spec によって狭まるなら、それをマニフェストにデータで書く（種類が `Spec` でフィールドを宣言していること）。
+
+- **`Operation.When`:** その操作に至るのは、spec がこの条件のどれかを満たすときだけ（`{"field": "power", "oneOf": ["running"]}`、`{"field": "diskGib"}` は「書いてある」）。
+- **`Need.When`:** その権限を使うのは、spec が条件のどれかを満たすときだけ（`VM.Config.CPU` は `cores` を管理するときだけ）。
+- **`Target.Cases`:** spec が `When` を満たす資源では、権限の場所が `Ref` の代わりにその `Ref`（最初に満たしたもの）。`Ref` は最も広い場所のまま書く（`/pool/{pool}`。名指しの guest は `/vms/{vmid}`）。
+
+値は、文字列ならその中身、ほかは JSON の文字列（`true`、`201`）、書いていないメンバーは `null`。Mamela が判断できない（spec を読めない、宣言していないフィールド）ときは、条件はないものとして扱い、今までどおり広く挙げる。`Manifest.Check` は、宣言していないフィールド、unsupported の操作の `When`、`Ref` のない case を断る。
+
+**host が守る:** diff が、資源の spec で至りえない操作を返したら、diff ごと断る（MAM-PRV-0003）。`mamela act` で頼まれても、宣言にある資源なら何もしない（MAM-PRV-0005）。`When` は「至りうる」を狭める約束であり、外れれば契約違反になる。
+
+**古い Mamela:** host は `describe` で `when: true` を送る。SDK（`provider/sdk`）は、そのときだけ `When`・`Cases` を含めたマニフェストを返す（古い Mamela は知らない member を拒むため）。SDK を使えば何もしなくてよい。
+
 ### Observe: 読む
 
 - **使える要求:** `ObserveCalls` の読み取りだけを使う。

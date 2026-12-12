@@ -119,6 +119,12 @@ type Operation struct {
 	// resource; the plan needs an approval made on the Control Plane's host (ADR 0013). Without it,
 	// the kind's objects are never deleted by removing them from a declaration.
 	Removes bool `json:"removes,omitempty"`
+	// When: a resource can lead to the operation only when its spec passes one of these tests (ADR
+	// 0021): "start-vm" only for a VM declared running. Empty: any resource of the kind can. Mamela
+	// lists the operation only for such resources, and refuses a diff (or an explicit operation on
+	// a declared resource) that has it for another. A test Mamela cannot decide (the kind declares
+	// no spec, the spec does not read, a field it does not declare) counts as passed.
+	When []SpecTest `json:"when,omitempty"`
 }
 
 // Call is one API call: a method and a path template whose "{name}" segments are IDs ("/items/{item}"),
@@ -291,6 +297,11 @@ type Need struct {
 	// Note explains the need to people. Nothing checks it.
 	Note    string   `json:"note,omitempty"`
 	Reasons []string `json:"reasons,omitempty"`
+	// When: the operation uses the capability only for a resource whose spec passes one of these
+	// tests (ADR 0021): "VM.Config.CPU" only when the declaration manages the cores. Empty: always.
+	// Like the need itself, it is what the provider's author states (the API's own permissions and
+	// the guard hold it); a test Mamela cannot decide counts as passed.
+	When []SpecTest `json:"when,omitempty"`
 }
 
 // Grant is how long a capability is given.
@@ -362,6 +373,164 @@ func (c Condition) Holds(facts map[string][]string) bool {
 type Target struct {
 	Type string `json:"type"`
 	Ref  string `json:"ref"`
+	// Cases are narrower places for some resources (ADR 0021): for a resource whose spec passes a
+	// case's When (the first that does), the capability is held at the case's Ref instead ("/vms/{vmid}"
+	// for a guest named outside the site's pool). Ref stays the widest place: a resource that passes
+	// none, or whose spec Mamela cannot test, needs the capability at Ref. Code that reads Ref
+	// alone (grants, a guard's check of a token) keeps working.
+	Cases []TargetCase `json:"cases,omitempty"`
+}
+
+// TargetCase is a place of a capability for the resources whose spec passes one of When.
+type TargetCase struct {
+	When []SpecTest `json:"when"`
+	Ref  string     `json:"ref"`
+}
+
+// SpecTest tests one top-level member of a resource's spec (ADR 0021). Without OneOf it passes when
+// the member is there and not null ("cores" is managed); with OneOf, when the member's value is one
+// of them: a string's text, any other value as its JSON ("true", "4"); a member that is not there is
+// "null".
+type SpecTest struct {
+	Field string   `json:"field"`
+	OneOf []string `json:"oneOf,omitempty"`
+}
+
+// SpecMembers are the top-level members of a resource's spec, to test; nil when the spec is not a
+// JSON object (then no test can be decided).
+func SpecMembers(spec jsontext.Value) map[string]jsontext.Value {
+	if len(spec) == 0 {
+		return map[string]jsontext.Value{}
+	}
+	var m map[string]jsontext.Value
+	if json.Unmarshal(spec, &m) != nil || m == nil {
+		return nil
+	}
+	return m
+}
+
+// specText is a member's value as a test compares it: a string's text, any other value as JSON.
+func specText(v jsontext.Value, ok bool) string {
+	if !ok {
+		return "null"
+	}
+	if v.Kind() == '"' {
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			return s
+		}
+	}
+	c := slices.Clone(v)
+	if (*jsontext.Value)(&c).Compact() != nil {
+		return string(v)
+	}
+	return string(c)
+}
+
+// Passes reports whether the test passes for the members of a spec.
+func (t SpecTest) Passes(members map[string]jsontext.Value) bool {
+	v, ok := members[t.Field]
+	text := specText(v, ok)
+	if len(t.OneOf) == 0 {
+		return text != "null"
+	}
+	return slices.Contains(t.OneOf, text)
+}
+
+// decided reports whether a test can be decided for a kind: it declares its spec, with the field.
+func (k Kind) decided(t SpecTest) bool {
+	return slices.ContainsFunc(k.Spec, func(f Field) bool { return f.Name == t.Field })
+}
+
+// passes reports whether a spec (its members, nil: unreadable) passes one of tests, for this kind.
+// No tests, an unreadable spec, or a test the kind cannot decide: it passes (what Mamela cannot
+// tell is not narrowed).
+func (k Kind) passes(tests []SpecTest, members map[string]jsontext.Value) bool {
+	if len(tests) == 0 || members == nil {
+		return true
+	}
+	for _, t := range tests {
+		if !k.decided(t) || t.Passes(members) {
+			return true
+		}
+	}
+	return false
+}
+
+// Reaches reports whether a resource of the kind with this spec can lead to the operation (its
+// When; ADR 0021).
+func (k Kind) Reaches(o Operation, spec jsontext.Value) bool {
+	return k.passes(o.When, SpecMembers(spec))
+}
+
+// Uses reports whether the operation uses the need for a resource of the kind with this spec.
+func (k Kind) Uses(n Need, spec jsontext.Value) bool {
+	return k.passes(n.When, SpecMembers(spec))
+}
+
+// TargetRef is where a resource of the kind with this spec holds the capability: the first case it
+// passes, else Ref. A case Mamela cannot decide is not taken.
+func (k Kind) TargetRef(t Target, spec jsontext.Value) string {
+	members := SpecMembers(spec)
+	if members == nil {
+		return t.Ref
+	}
+	for _, c := range t.Cases {
+		if len(c.When) == 0 || slices.ContainsFunc(c.When, func(x SpecTest) bool { return !k.decided(x) }) {
+			continue
+		}
+		if slices.ContainsFunc(c.When, func(x SpecTest) bool { return x.Passes(members) }) {
+			return c.Ref
+		}
+	}
+	return t.Ref
+}
+
+// KindOf returns the declaration of a kind.
+func (m Manifest) KindOf(kind ResourceKind) (Kind, bool) {
+	for _, k := range m.Kinds {
+		if k.Kind == kind {
+			return k, true
+		}
+	}
+	return Kind{}, false
+}
+
+// WithoutWhen is the manifest without what ADR 0021 added (When, Cases), for a host that does not
+// read them (protocol.DescribeParams.When): it lists every operation, as before.
+func (m Manifest) WithoutWhen() Manifest {
+	out := m
+	out.Kinds = slices.Clone(m.Kinds)
+	for i, k := range out.Kinds {
+		ops := slices.Clone(k.Operations)
+		for j, o := range ops {
+			o.When = nil
+			needs := slices.Clone(o.Needs)
+			for x := range needs {
+				needs[x].When, needs[x].Target.Cases = nil, nil
+			}
+			o.Needs = needs
+			ops[j] = o
+		}
+		out.Kinds[i].Operations = ops
+	}
+	return out
+}
+
+// checkWhen: a kind's tests name fields of its spec, and a case has tests and a place.
+func (k Kind) checkWhen(tests []SpecTest, what string) error {
+	if len(tests) == 0 {
+		return nil
+	}
+	if len(k.Spec) == 0 {
+		return fmt.Errorf("%s: when needs the kind to declare its spec (the fields it tests)", what)
+	}
+	for _, t := range tests {
+		if !k.decided(t) {
+			return fmt.Errorf("%s: when tests %q, which is not a field of the spec", what, t.Field)
+		}
+	}
+	return nil
 }
 
 // Check verifies a manifest's own consistency.
@@ -403,6 +572,11 @@ func (m Manifest) Check() error {
 	if len(m.ObserveCalls) > 0 && !m.HasAPIs() {
 		return fmt.Errorf("manifest %s: calls without an api", m.Provider)
 	}
+	for _, n := range m.Observe {
+		if len(n.When) > 0 || len(n.Target.Cases) > 0 {
+			return fmt.Errorf("manifest %s: observing needs %s for no resource: it has no when or cases", m.Provider, n.Capability)
+		}
+	}
 	for _, k := range m.Kinds {
 		if k.Kind == "" {
 			return fmt.Errorf("manifest %s: a kind without a name", m.Provider)
@@ -434,6 +608,26 @@ func (m Manifest) Check() error {
 			}
 			if err := o.checkLifecycle(); err != nil {
 				return fmt.Errorf("manifest %s: %s: %w", m.Provider, k.Kind, err)
+			}
+			if o.Support != Supported && len(o.When) > 0 {
+				return fmt.Errorf("manifest %s: %s %s: an unsupported operation is never carried out, and has no when", m.Provider, k.Kind, o.Op)
+			}
+			if err := k.checkWhen(o.When, fmt.Sprintf("%s %s", k.Kind, o.Op)); err != nil {
+				return fmt.Errorf("manifest %s: %w", m.Provider, err)
+			}
+			for _, n := range o.Needs {
+				what := fmt.Sprintf("%s %s %s", k.Kind, o.Op, n.Capability)
+				if err := k.checkWhen(n.When, what); err != nil {
+					return fmt.Errorf("manifest %s: %w", m.Provider, err)
+				}
+				for _, c := range n.Target.Cases {
+					if len(c.When) == 0 || c.Ref == "" {
+						return fmt.Errorf("manifest %s: %s: a target's case has a when and a ref", m.Provider, what)
+					}
+					if err := k.checkWhen(c.When, what); err != nil {
+						return fmt.Errorf("manifest %s: %w", m.Provider, err)
+					}
+				}
 			}
 			if o.Removes {
 				if removes {

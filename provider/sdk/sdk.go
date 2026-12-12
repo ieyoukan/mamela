@@ -119,7 +119,11 @@ func dispatch(p Provider, c *conn, m protocol.Message) (jsontext.Value, error) {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidParams,
 				Message: fmt.Sprintf("the host speaks %q; this provider speaks %q", in.Protocol, protocol.Version)}
 		}
-		return encode(protocol.DescribeResult{Protocol: protocol.Version, Manifest: p.Manifest()})
+		m := p.Manifest()
+		if !in.When {
+			m = m.WithoutWhen() // an older host reads no when (ADR 0021)
+		}
+		return encode(protocol.DescribeResult{Protocol: protocol.Version, Manifest: m})
 	case protocol.MethodObserve:
 		var in protocol.ObserveParams
 		if err := decode(m.Params, &in); err != nil {

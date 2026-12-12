@@ -157,6 +157,10 @@ const (
 // DescribeParams is the host's greeting.
 type DescribeParams struct {
 	Protocol string `json:"protocol"` // Version
+	// When: the host reads what ADR 0021 added to the manifest (operations' and needs' when,
+	// targets' cases). A host that does not say so is given the manifest without them
+	// (Manifest.WithoutWhen): it reads results strictly, and would refuse a member it does not know.
+	When bool `json:"when,omitempty"`
 }
 
 // DescribeResult is the provider's manifest and the protocol it speaks.
