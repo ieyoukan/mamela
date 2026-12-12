@@ -73,7 +73,7 @@ func linksChange(k *plan.Kit, r graph.Resource) plan.Change {
 		c.Status, c.Note = plan.StatusBlocked, &plan.Note{Code: codeLinksRefused,
 			Message: fmt.Sprintf("mamelet does not make the CLI links of k3s on %s: %s (observed: %s)", want.Node, strings.Join(refused, "; "), about),
 			Hint: "Mamela makes a link only where nothing is, or replaces a symbolic link; it never replaces or removes a regular file or a directory, and never shadows a command elsewhere on PATH (as the install script): " +
-				"move what is there aside by hand (after checking nothing needs it), or leave the link out of the declaration (K3s.existing_links(nodes, cluster, [...]) names the links); then plan again"}
+				"move what is there aside by hand (after checking nothing needs it), or leave the link out of the declaration (K3s.existing_links(k3s, cluster, [...]) names the links); then plan again"}
 		return c
 	}
 	change := toChange(o, want)

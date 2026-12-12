@@ -1,0 +1,38 @@
+# An existing k3s cluster declared with the K3s Pome of this checkout (0.3.0): main gives it the
+# members and the kinds (nodes.Nodes), and lists the servers in an order other than their names'.
+import Mamela
+import Mamela.{Node}
+import K3s
+
+fn machine(p: use Mamela.Provided, name: String) -> Node {
+  p.provided("TestVM", name, [], [])
+  Node(name:)
+}
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("test") {
+      s1 = machine(p, "k3s-1")
+      s2 = machine(p, "k3s-2")
+      s3 = machine(p, "k3s-3")
+      w1 = machine(p, "k3s-4")
+      home = K3s.Existing(
+        name: "home",
+        join: "https://k3s.example.internal:6443",
+        servers: [s2, s3, s1],
+        agents: [w1],
+      )
+      with k3s = nodes.Nodes([s1, s2, s3, w1], ["NodeK3sExisting", "NodeK3sExistingLinks"]) {
+        K3s.existing(
+          k3s,
+          home,
+          K3s.release(
+            "v1.33.6+k3s1",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          ),
+        )
+        K3s.existing_links(k3s, home, K3s.cli_links())
+      }
+    }
+  })
+}

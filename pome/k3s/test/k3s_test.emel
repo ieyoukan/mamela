@@ -1,12 +1,20 @@
 import Lib
 import Mamela
+import Std.Exit
+import Std.Cause
+
+fn n(name: String) -> Mamela.Node {
+  Mamela.Node(name:)
+}
 
 @test
 fn a_server_and_an_agent() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      cluster = Lib.machine(nodes, Mamela.Node(name: "s"), |k3s| k3s.server("v1.33.5+k3s1", "00"))
-      Lib.machine(nodes, Mamela.Node(name: "a"), |k3s| k3s.agent(cluster, "v1.33.5+k3s1", "00"))
+      with k3s = nodes.Nodes([n("s"), n("a")], ["NodeK3s"]) {
+        cluster = Lib.machine(k3s, n("s"), |r| r.server("v1.33.5+k3s1", "00"))
+        Lib.machine(k3s, n("a"), |r| r.agent(cluster, "v1.33.5+k3s1", "00"))
+      }
     }),
   )
   assert json.contains(
@@ -15,17 +23,22 @@ fn a_server_and_an_agent() {
   assert json.contains(
     "{\"kind\":\"NodeK3s\",\"name\":\"a/k3s\",\"spec\":{\"node\":\"a\",\"role\":\"agent\",\"server\":\"s\",\"sha256\":\"00\",\"version\":\"v1.33.5+k3s1\"}}",
   )
+  assert json.contains(
+    "\"grants\":[{\"kinds\":[\"NodeK3s\"],\"nodes\":[\"s\",\"a\"],\"resources\":[\"NodeK3s s/k3s\",\"NodeK3s a/k3s\"]}]",
+  )
 }
 
 @test
 fn a_manifest_on_the_server() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      Lib.machine(
-        nodes,
-        Mamela.Node(name: "s"),
-        |k3s| k3s.manifest("argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"),
-      )
+      with k3s = nodes.Nodes([n("s")], ["NodeK3s", "NodeK3sManifest"]) {
+        Lib.machine(
+          k3s,
+          n("s"),
+          |r| r.manifest("argocd", "kind: Namespace\nmetadata:\n  name: argocd\n"),
+        )
+      }
     }),
   )
   assert json.contains(
@@ -37,10 +50,10 @@ fn a_manifest_on_the_server() {
 fn a_pinned_server_and_agent_leave_their_sha256_to_mamela_sum() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      cluster = with server = nodes.Extend(Mamela.Node(name: "s"), ["NodeK3s"]) {
+      cluster = with server = nodes.Extend(n("s"), ["NodeK3s"]) {
         Lib.machine_on(server, |k3s| k3s.server_pinned("v1.33.5+k3s1"))
       }
-      with agent = nodes.Extend(Mamela.Node(name: "a"), ["NodeK3s"]) {
+      with agent = nodes.Extend(n("a"), ["NodeK3s"]) {
         Lib.machine_on(agent, |k3s| k3s.agent_pinned(cluster, "v1.33.5+k3s1"))
       }
     }),
@@ -58,11 +71,9 @@ fn a_pinned_server_and_agent_leave_their_sha256_to_mamela_sum() {
 fn a_manifest_from_a_file_of_the_pome() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      Lib.machine(
-        nodes,
-        Mamela.Node(name: "s"),
-        |k3s| k3s.manifest_from("argocd", "manifests/argocd.yaml"),
-      )
+      with k3s = nodes.Nodes([n("s")], ["NodeK3s", "NodeK3sManifest"]) {
+        Lib.machine(k3s, n("s"), |r| r.manifest_from("argocd", "manifests/argocd.yaml"))
+      }
     }),
   )
   assert json.contains(
@@ -70,62 +81,98 @@ fn a_manifest_from_a_file_of_the_pome() {
   )
 }
 
+fn home() -> Lib.Existing {
+  Lib.Existing(
+    name: "home",
+    join: "https://k3s.example.internal:6443",
+    servers: [n("s1"), n("s2")],
+    agents: [n("a1")],
+  )
+}
+
 @test
-fn an_existing_cluster_declares_each_member() {
+fn an_existing_cluster_declares_each_member_with_its_place() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      home = Lib.Existing(
-        name: "home",
-        join: "https://k3s.example.internal:6443",
-        servers: [Mamela.Node(name: "s1"), Mamela.Node(name: "s2")],
-        agents: [Mamela.Node(name: "a1")],
-      )
-      Lib.existing(nodes, home, Lib.release("v1.33.6+k3s1", "00"))
+      with k3s = nodes.Nodes([n("s1"), n("s2"), n("a1")], ["NodeK3sExisting"]) {
+        Lib.existing(k3s, home(), Lib.release("v1.33.6+k3s1", "00"))
+      }
     }),
   )
   assert json.contains(
-    "{\"kind\":\"NodeK3sExisting\",\"name\":\"s1/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"s1\",\"role\":\"server\",\"sha256\":\"00\",\"version\":\"v1.33.6+k3s1\"}}",
+    "{\"kind\":\"NodeK3sExisting\",\"name\":\"s1/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"s1\",\"order\":1,\"role\":\"server\",\"sha256\":\"00\",\"version\":\"v1.33.6+k3s1\"}}",
   )
-  assert json.contains("\"name\":\"s2/k3s\"")
   assert json.contains(
-    "{\"kind\":\"NodeK3sExisting\",\"name\":\"a1/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"a1\",\"role\":\"agent\",\"sha256\":\"00\",\"version\":\"v1.33.6+k3s1\"}}",
+    "\"name\":\"s2/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"s2\",\"order\":2,",
+  )
+  assert json.contains(
+    "{\"kind\":\"NodeK3sExisting\",\"name\":\"a1/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"a1\",\"order\":3,\"role\":\"agent\",\"sha256\":\"00\",\"version\":\"v1.33.6+k3s1\"}}",
+  )
+  assert json.contains(
+    "\"grants\":[{\"kinds\":[\"NodeK3sExisting\"],\"nodes\":[\"s1\",\"s2\",\"a1\"],\"resources\":[\"NodeK3sExisting s1/k3s\",\"NodeK3sExisting s2/k3s\",\"NodeK3sExisting a1/k3s\"]}]",
   )
   assert !json.contains("token")
 }
 
 @test
-fn an_existing_member_opened_by_main_leaves_its_sha256_to_mamela_sum() {
+fn the_order_is_the_declared_one_not_the_names() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      home = Lib.Existing(
+      cluster = Lib.Existing(
         name: "home",
         join: "https://k3s.example.internal:6443",
-        servers: [Mamela.Node(name: "s1")],
-        agents: [],
+        servers: [n("k3s-3"), n("k3s-1"), n("k3s-2")],
+        agents: [n("w2"), n("w1")],
       )
-      with ext = nodes.Extend(Mamela.Node(name: "s1"), ["NodeK3sExisting"]) {
-        Lib.existing_on(ext, home, Lib.release_pinned("v1.33.6+k3s1"))
+      with k3s = nodes.Nodes(
+        [n("k3s-1"), n("k3s-2"), n("k3s-3"), n("w1"), n("w2")],
+        ["NodeK3sExisting"],
+      ) {
+        Lib.existing(k3s, cluster, Lib.release_pinned("v1.33.6+k3s1"))
       }
     }),
   )
-  assert json.contains(
-    "{\"kind\":\"NodeK3sExisting\",\"name\":\"s1/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"s1\",\"role\":\"server\",\"version\":\"v1.33.6+k3s1\"}}",
+  assert json.contains("\"node\":\"k3s-3\",\"order\":1,\"role\":\"server\"")
+  assert json.contains("\"node\":\"k3s-1\",\"order\":2,\"role\":\"server\"")
+  assert json.contains("\"node\":\"k3s-2\",\"order\":3,\"role\":\"server\"")
+  assert json.contains("\"node\":\"w2\",\"order\":4,\"role\":\"agent\"")
+  assert json.contains("\"node\":\"w1\",\"order\":5,\"role\":\"agent\"")
+}
+
+@test
+fn an_existing_member_opened_by_main_has_the_same_resource() {
+  given = Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1"), n("s2"), n("a1")], ["NodeK3sExisting"]) {
+        Lib.existing(k3s, home(), Lib.release_pinned("v1.33.6+k3s1"))
+      }
+    }),
   )
-  assert !json.contains("sha256")
+  opened = Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      with ext = nodes.Extend(n("s2"), ["NodeK3sExisting"]) {
+        Lib.existing_on(ext, home(), Lib.release_pinned("v1.33.6+k3s1"))
+      }
+    }),
+  )
+  member = "{\"kind\":\"NodeK3sExisting\",\"name\":\"s2/k3s\",\"spec\":{\"cluster\":\"home\",\"join\":\"https://k3s.example.internal:6443\",\"node\":\"s2\",\"order\":2,\"role\":\"server\",\"version\":\"v1.33.6+k3s1\"}}"
+  assert given.contains(member)
+  assert opened.contains(member)
+  assert !opened.contains("sha256")
+  assert !opened.contains("grants")
 }
 
 @test
 fn an_existing_clusters_links_are_declared_on_each_member() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      home = Lib.Existing(
-        name: "home",
-        join: "https://k3s.example.internal:6443",
-        servers: [Mamela.Node(name: "s1")],
-        agents: [Mamela.Node(name: "a1")],
-      )
-      Lib.existing(nodes, home, Lib.release_pinned("v1.33.6+k3s1"))
-      Lib.existing_links(nodes, home, Lib.cli_links())
+      with k3s = nodes.Nodes(
+        [n("s1"), n("s2"), n("a1")],
+        ["NodeK3sExisting", "NodeK3sExistingLinks"],
+      ) {
+        Lib.existing(k3s, home(), Lib.release_pinned("v1.33.6+k3s1"))
+        Lib.existing_links(k3s, home(), Lib.cli_links())
+      }
     }),
   )
   assert json.contains(
@@ -138,18 +185,89 @@ fn an_existing_clusters_links_are_declared_on_each_member() {
 fn an_existing_members_links_opened_by_main() {
   json = Mamela.to_json(
     Mamela.declare(|nodes, _providers| {
-      home = Lib.Existing(
-        name: "home",
-        join: "https://k3s.example.internal:6443",
-        servers: [Mamela.Node(name: "s1")],
-        agents: [],
-      )
-      with ext = nodes.Extend(Mamela.Node(name: "s1"), ["NodeK3sExistingLinks"]) {
-        Lib.existing_links_on(ext, home, ["kubectl"])
+      with ext = nodes.Extend(n("s1"), ["NodeK3sExistingLinks"]) {
+        Lib.existing_links_on(ext, home(), ["kubectl"])
       }
     }),
   )
   assert json.contains(
     "{\"kind\":\"NodeK3sExistingLinks\",\"name\":\"s1/k3s-links\",\"spec\":{\"cluster\":\"home\",\"links\":[\"kubectl\"],\"node\":\"s1\"}}",
   )
+}
+
+## The defect that running `declaration` is, as a person reads it ("" when it is not one).
+fn defect_of(declaration: fn() -> Mamela.Graph uses {}) -> String {
+  Exit.attempt(declaration) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+}
+
+@test
+fn a_member_main_did_not_give_is_a_defect() {
+  d = defect_of(
+    || Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1"), n("s2")], ["NodeK3sExisting"]) {
+        Lib.existing(k3s, home(), Lib.release_pinned("v1.33.6+k3s1"))
+      }
+    }),
+  )
+  assert d.contains(
+    "a role Pome opens an extension on node a1, which is not one of the nodes main gave it (nodes.Nodes([s1, s2], ...))",
+  )
+}
+
+@test
+fn links_main_did_not_give_are_a_defect() {
+  d = defect_of(
+    || Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s1"), n("s2"), n("a1")], ["NodeK3sExisting"]) {
+        Lib.existing(k3s, home(), Lib.release_pinned("v1.33.6+k3s1"))
+        Lib.existing_links(k3s, home(), Lib.cli_links())
+      }
+    }),
+  )
+  assert d.contains(
+    "a role Pome opens an extension on node s1 for the kind NodeK3sExistingLinks, which is not one that main gave it",
+  )
+}
+
+@test
+fn a_manifest_main_did_not_give_is_a_defect() {
+  d = defect_of(
+    || Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s")], ["NodeK3s"]) {
+        Lib.machine(k3s, n("s"), |r| r.manifest("x", "kind: Namespace\n"))
+      }
+    }),
+  )
+  assert d.contains(
+    "the kind NodeK3sManifest is not one of those the extension on node s was opened for (NodeK3s)",
+  )
+  none = defect_of(
+    || Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([n("s")], ["NodeK3sExisting"]) {
+        Lib.machine(k3s, n("s"), |r| r.server_pinned("v1.33.5+k3s1"))
+      }
+    }),
+  )
+  assert none.contains("K3s.machine on node s: main gave none of the kinds of k3s")
+}
+
+@test
+fn a_member_listed_twice_is_a_defect() {
+  d = defect_of(
+    || Mamela.declare(|nodes, _providers| {
+      cluster = Lib.Existing(
+        name: "home",
+        join: "https://k3s.example.internal:6443",
+        servers: [n("s1")],
+        agents: [n("s1")],
+      )
+      with k3s = nodes.Nodes([n("s1")], ["NodeK3sExisting"]) {
+        Lib.existing(k3s, cluster, Lib.release_pinned("v1.33.6+k3s1"))
+      }
+    }),
+  )
+  assert d.contains("node s1 is listed twice in the existing cluster home")
 }

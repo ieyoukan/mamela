@@ -1,0 +1,13 @@
+[pome]
+name = "example.invalid/k3s-existing"
+version = "0.1.0"
+emela = "0.29.0"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
+"github.com/ieyoukan/mamela/pome/k3s" = "v0.3.0"
+"github.com/emela-lang/x/dynamic" = "v0.5.1"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../../../pome/mamela" }
+"github.com/ieyoukan/mamela/pome/k3s" = { path = "../../../../pome/k3s" }
