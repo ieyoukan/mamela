@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -765,5 +766,38 @@ func TestValidIDs(t *testing.T) {
 	}
 	if validIDs(map[string]string{"bad name": "x"}) {
 		t.Error("an ID name with a space is valid")
+	}
+}
+
+// A diff that returns an operation the provider's own manifest says the declaration cannot lead to
+// (ADR 0021: its when) is refused, and so is an explicit operation a person asks for on such a
+// declared resource: what `mamela check` and mamela.caps do not list never comes to be planned or
+// done. The same provider with the when met plans as before.
+func TestDiffAndPrepareStayWithinWhen(t *testing.T) {
+	w := must(t, rogue(t, "diff-unreachable"))
+	if !slices.ContainsFunc(w.s.Manifest().Kinds[0].Operations, func(o protocol.Operation) bool { return len(o.When) > 0 }) {
+		t.Fatal("the host did not ask for the manifest with when (DescribeParams.When)")
+	}
+	obs, _, err := w.s.Observe(t.Context(), []protocol.Resource{web})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = w.s.Diff(t.Context(), []protocol.Resource{web}, obs, nil)
+	if code(err) != CodeProtocol || !strings.Contains(err.Error(), "cannot lead to") {
+		t.Fatalf("a diff with an operation its declaration cannot lead to: %v", err)
+	}
+	never := web
+	never.Spec = []byte(`{"value":"never"}`)
+	if changes, _, err := w.s.Diff(t.Context(), []protocol.Resource{never}, obs, nil); err != nil || len(changes) != 1 {
+		t.Fatalf("a diff within when: %v %v", changes, err)
+	}
+
+	owned := protocol.Observed{ID: web.ID, Kind: web.Kind, Name: "web", Exists: true, Owned: true, Version: "1", IDs: map[string]string{"item": "web"}}
+	if _, err := w.s.Prepare(t.Context(), kvprovider.OpDelete, &web, owned); code(err) != CodePermit || !strings.Contains(err.Error(), "nothing was done") {
+		t.Fatalf("an explicit operation the declared resource cannot lead to: %v", err)
+	}
+	// Not declared any more: nothing to test it against, as before.
+	if _, err := w.s.Prepare(t.Context(), kvprovider.OpDelete, nil, owned); err != nil {
+		t.Fatalf("an explicit operation on what is no longer declared: %v", err)
 	}
 }

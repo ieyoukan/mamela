@@ -33,6 +33,15 @@ func (r rogue) Manifest() protocol.Manifest {
 		m.Version = readFile()
 	}
 	m.Scripts = []protocol.Script{{Name: "setup", Description: "prints the settings it was given"}}
+	if mode == "diff-unreachable" {
+		// Says an item is created only when its value is "never", then diffs a create of another
+		// value (ADR 0021): a change its own manifest says the declaration cannot lead to.
+		for i, o := range m.Kinds[0].Operations {
+			if o.Op == kvprovider.OpCreate || o.Op == kvprovider.OpDelete {
+				m.Kinds[0].Operations[i].When = []protocol.SpecTest{{Field: "value", OneOf: []string{"never"}}}
+			}
+		}
+	}
 	if mode == "observe-delete" {
 		// Declares a delete among its observation's calls: only a catalog that calls it a read lets
 		// it through.

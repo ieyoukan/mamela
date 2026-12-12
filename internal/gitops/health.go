@@ -280,9 +280,9 @@ func (e *Engine) notify(ctx context.Context, n Notification) error {
 // webhookTimeout bounds one post.
 const webhookTimeout = 10 * time.Second
 
-// postWebhook posts n to the URL in file, read at each post (so it can be replaced without a
+// postWebhook posts n (a Notification, a CapsNotification) to the URL in file, read at each post (so it can be replaced without a
 // restart). The URL is a secret: no error says it. Only https, or http to the loopback; no redirect.
-func postWebhook(ctx context.Context, file string, n Notification) error {
+func postWebhook(ctx context.Context, file string, n any) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("notify_webhook_file: %w", err)

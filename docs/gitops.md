@@ -22,7 +22,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
 4. **GitHub のトークン:** そのリポジトリだけの fine-grained token を作る。権限は次のものだけにする。
    - Contents: read
    - Pull requests: read and write
-   - Commit statuses: read and write（deploy の `mamela/<dir>` と健康の `mamela/health: <dir>`）
+   - Commit statuses: read and write（deploy の `mamela/<dir>`、健康の `mamela/health: <dir>`、capability の `mamela/capabilities: <dir>`）
 
    `sync = "push"` で PR を使わない（main に直接 push する）なら、設定に `pull_requests = false` を書く。mamelacd は PR を一切読まず（PR の一覧、コメント、マージ元の PR の検索をしない）、トークンには Pull requests の権限が要らない（Contents: read と Commit statuses: read and write だけ）。PR を開いても plan のコメントは付かず、コメントでの承認もない。マージされた先頭は、そのコミットの作者が `authors` にいれば push として扱う。`sync = "push"` でないと承認する手段がなくなるので、`pull_requests = false` だけを書いた設定は読み込みで拒否する。
 
@@ -51,6 +51,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    # health_interval = "10m"      # 各宣言の健康を見る間隔（既定 10m、1m 以上、"0" で見ない）。apply の後にもすぐ見る（下の「健康を見続ける」）
    # notify_webhook_file = "/etc/mamelacd/webhook-url"   # 健康の変わり目を POST する webhook の URL を置いたファイル（秘密。所有者 mamelacd、0600）
    # notify_settle = "30m"        # 新しい健康の状態がこれだけ続いてから通知する（既定 30m、"0" ですぐ、24h まで）。unhealthy は待たない
+   # capability_expansion = "host" # sync = "push" のとき、capability が増えた plan を push では承認しない（既定 "push"。下の「宣言ができることの変化」）
    interval = "1m"                 # GitHub を読む間隔
    mamela_socket = "/run/mamela/api.sock"
    state_db = "/var/lib/mamelacd/state.db"
@@ -95,6 +96,18 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
 - **CI で確かめる:** `mamela pin --check <pome-dir>` は、ネットワークを使わず、足りない行（あれば終了コード 1）と使われていない行を示す。何も書かない。
 - **取得し直して確かめる:** `mamela pin --verify <pome-dir>` は、`mamela.sum` のすべての URL を取得し直して照合する（何も書かない）。公開済みのファイルが変わっていれば `MAM-PIN-0302`。
 - **手で直さない:** `mamela.sum` は道具のファイルで、形が違えば（重複、順序、コメント、未知の行）評価が `MAM-EVAL-0602` で止まる。git から戻すか、消して `mamela pin` で書き直す。
+
+## 宣言ができることの変化（`mamela.caps`、`capability_expansion`、ADR 0021）
+
+宣言ができること（capability: 宣言する資源、至りうる操作、プロバイダーの権限とその場所、mamelet に許す動作とその条件、拡張が守る順番）は、Control Plane が評価したツリーから計算する。`mamela caps <pome-dir>` が同じものを出す。
+
+- **lock（任意、勧める）:** `mamela caps --write <pome-dir>` で宣言の Pome のルートに `mamela.caps` を書き、宣言と一緒にコミットする。`mamela plan` と局所 API の plan は、宣言が `mamela.caps` にないことをできるなら `MAM-CAPS-0101` で断る（何も plan しない。PR のコメントと status に理由が出る）。できることを増やす変更は、`mamela caps --write` で書き直したファイルをコミットに含める。レビューでは `git diff mamela.caps` が「このコミットで宣言が新しくできること」になる。CI では `mamela caps --check <pome-dir>`（ちょうど同じでなければ終了コード 1）。
+- **差分を見る:** `mamela check --diff <base> <pome-dir>`。base は git のリビジョン（`origin/main` など）か、元の宣言のディレクトリ。足されたものに `+`、消えたものに `-`（`--json` は `mamela-caps-diff/v1`）。オフラインで決定的。
+- **commit status:** mamelacd は、宣言ごとに最後に apply した先頭（in sync で、できることが増えていない先頭も）の capability を基準として覚え、先頭が基準と違えば、`mamela/capabilities: <dir>` を付ける（いつも success。知らせるだけ）。description は `+4 k3s.links-existing (k3s-server-1..) since <sha>` のような要約、同じなら `unchanged since <sha>`。ログに 1 度（`MAM-GIT-0701`）。PR の plan のコメントにも差分を書く。
+- **通知:** 増えたときは、`notify_webhook_file` の webhook に POST する（`event: "capabilities"`、`content`・`text`、`repo`・`dir`・`commit`・`base`・`summary`・`added`・`removed`）。失敗は 1 分おきに 5 回まで送り直す（`MAM-GIT-0704`）。
+- **`capability_expansion = "host"`（任意、`sync = "push"` のときだけ）:** 基準より capability が増えた plan を、push では承認しない（`MAM-GIT-0702`）。commit status が `mamela approve <digest>` を言う。ホストで差分を読んで承認すれば、次の poll で apply し、それが新しい基準になる。基準がまだないとき（最初の先頭）と、API が capability を返さないとき（古い mamela、`MAM-GIT-0703`）も、増えたとみなす。既定の `"push"` は今までどおり（知らせるだけ）。
+
+capability は Control Plane が計算する。リポジトリの `mamela.caps` は上限の申告で、その中身を信じて何かを許すことはない。
 
 ## push で同期する（`sync = "push"`、ADR 0014）
 

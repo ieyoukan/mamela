@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,6 +142,16 @@ func TestTheAPIPlansADeclarationThatTakesItsFiles(t *testing.T) {
 	for _, want := range []string{"NodeFile app-server/file/etc/motd", "NodeFile app-server/file/etc/systemd/system/app.service", "NodeService app-server/app"} {
 		if !strings.Contains(planned.Text, want) {
 			t.Errorf("the plan lacks %s:\n%s", want, planned.Text)
+		}
+	}
+	// The plan says what the declaration can do (ADR 0021), computed here; a file's content is not
+	// one of them (its path is).
+	if !slices.Contains(planned.Capabilities, "resource NodeFile app-server/file/etc/motd (mamelet)") {
+		t.Errorf("the capabilities: %v", planned.Capabilities)
+	}
+	for _, l := range planned.Capabilities {
+		if strings.Contains(l, "file.sha256") {
+			t.Errorf("a file's content in the capabilities: %s", l)
 		}
 	}
 

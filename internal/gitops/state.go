@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver ("sqlite")
@@ -111,6 +112,26 @@ CREATE TABLE health (
   PRIMARY KEY (repo, dir)
 );
 `,
+	// 4: capabilities (ADR 0021): those of each plan, and of each declaration the baseline (the last
+	// applied head's), what was last announced, and a notification not posted yet. Only a column and
+	// a table are added.
+	`
+-- the plan's capabilities as the Control Plane computed them, one per line (caps_known 0: an API
+-- older than them said none)
+ALTER TABLE plans ADD COLUMN capabilities TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN caps_known INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE capabilities (
+  repo            TEXT NOT NULL,
+  dir             TEXT NOT NULL,
+  base_sha        TEXT NOT NULL DEFAULT '',  -- the head the baseline is of ('' none yet)
+  base_lines      TEXT NOT NULL DEFAULT '',  -- its capabilities, one per line
+  seen            TEXT NOT NULL DEFAULT '',  -- what was last announced (the head, the baseline, the lines)
+  notify_body     TEXT NOT NULL DEFAULT '',  -- an expansion to post to the webhook ('' none)
+  notify_attempts INTEGER NOT NULL DEFAULT 0,
+  notify_ms       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (repo, dir)
+);
+`,
 }
 
 // OpenStore opens (creating if needed) mamelacd's database.
@@ -180,17 +201,22 @@ type Plan struct {
 	Shape string
 	// AppliedMs is when it was applied (the store's clock, milliseconds; 0: not yet).
 	AppliedMs int64
+	// Capabilities are what the declaration planned can do (ADR 0021), as the Control Plane said;
+	// CapsKnown is false when its API said nothing of them (it is older).
+	Capabilities []string
+	CapsKnown    bool
 }
 
 // SavePlan records a plan. The same plan (digest) is recorded once.
 func (s *Store) SavePlan(ctx context.Context, p Plan) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO plans(digest, repo, pr, dir, sha, at_head, revision, changes, waiting, blocked, posted_ms, shape)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(digest) DO NOTHING`,
-		p.Digest, p.Repo, p.PR, p.Dir, p.SHA, boolInt(p.AtHead), p.Revision, p.Changes, p.Waiting, p.Blocked, s.nowMs(), p.Shape)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO plans(digest, repo, pr, dir, sha, at_head, revision, changes, waiting, blocked, posted_ms, shape, capabilities, caps_known)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(digest) DO NOTHING`,
+		p.Digest, p.Repo, p.PR, p.Dir, p.SHA, boolInt(p.AtHead), p.Revision, p.Changes, p.Waiting, p.Blocked, s.nowMs(), p.Shape,
+		strings.Join(p.Capabilities, "\n"), boolInt(p.CapsKnown))
 	return err
 }
 
-const planColumns = `digest, repo, pr, dir, sha, at_head, revision, changes, waiting, blocked, applied_ms, outcome, shape`
+const planColumns = `digest, repo, pr, dir, sha, at_head, revision, changes, waiting, blocked, applied_ms, outcome, shape, capabilities, caps_known`
 
 func (s *Store) plans(ctx context.Context, where string, args ...any) ([]Plan, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+planColumns+` FROM plans `+where, args...)
@@ -201,12 +227,15 @@ func (s *Store) plans(ctx context.Context, where string, args ...any) ([]Plan, e
 	var out []Plan
 	for rows.Next() {
 		var p Plan
-		var atHead int
+		var atHead, known int
 		var applied int64
-		if err := rows.Scan(&p.Digest, &p.Repo, &p.PR, &p.Dir, &p.SHA, &atHead, &p.Revision, &p.Changes, &p.Waiting, &p.Blocked, &applied, &p.Outcome, &p.Shape); err != nil {
+		var lines string
+		if err := rows.Scan(&p.Digest, &p.Repo, &p.PR, &p.Dir, &p.SHA, &atHead, &p.Revision, &p.Changes, &p.Waiting, &p.Blocked, &applied, &p.Outcome, &p.Shape,
+			&lines, &known); err != nil {
 			return nil, err
 		}
-		p.AtHead, p.Applied, p.AppliedMs = atHead != 0, applied != 0, applied
+		p.AtHead, p.Applied, p.AppliedMs, p.CapsKnown = atHead != 0, applied != 0, applied, known != 0
+		p.Capabilities = splitLines(lines)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -545,5 +574,72 @@ ON CONFLICT(repo, dir) DO UPDATE SET state = excluded.state, since_ms = excluded
   summary = excluded.summary, reasons = excluded.reasons, error = excluded.error, status_sha = excluded.status_sha, status_desc = excluded.status_desc,
   notified = excluded.notified, notified_ms = excluded.notified_ms, notify_attempts = excluded.notify_attempts, notify_ms = excluded.notify_ms`,
 		repo, h.Dir, h.State, h.SinceMs, h.CheckedMs, h.SHA, h.Summary, h.Reasons, h.Error, h.StatusSHA, h.StatusDesc, h.Notified, h.NotifiedMs, h.NotifyAttempts, h.NotifyMs)
+	return err
+}
+
+// splitLines is the lines of a text kept one per line (” none).
+func splitLines(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	return strings.Split(s, "\n")
+}
+
+// DirCaps is what mamelacd keeps of a declaration's capabilities (ADR 0021): the baseline (the
+// capabilities of the head last applied, or found in sync), what it last announced, and an
+// expansion to post to the webhook.
+type DirCaps struct {
+	Dir            string
+	BaseSHA        string // "": no baseline yet
+	Base           []string
+	Seen           string
+	NotifyBody     string
+	NotifyAttempts int
+	NotifyMs       int64
+}
+
+const capsColumns = `dir, base_sha, base_lines, seen, notify_body, notify_attempts, notify_ms`
+
+func scanCaps(scan func(...any) error) (DirCaps, error) {
+	var c DirCaps
+	var base string
+	err := scan(&c.Dir, &c.BaseSHA, &base, &c.Seen, &c.NotifyBody, &c.NotifyAttempts, &c.NotifyMs)
+	c.Base = splitLines(base)
+	return c, err
+}
+
+// Caps returns what is kept of a declaration's capabilities (false: nothing yet).
+func (s *Store) Caps(ctx context.Context, repo, dir string) (DirCaps, bool, error) {
+	c, err := scanCaps(s.db.QueryRowContext(ctx, `SELECT `+capsColumns+` FROM capabilities WHERE repo = ? AND dir = ?`, repo, dir).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DirCaps{Dir: dir}, false, nil
+	}
+	return c, err == nil, err
+}
+
+// AllCaps returns what is kept of the capabilities of every declaration of the repository, by directory.
+func (s *Store) AllCaps(ctx context.Context, repo string) ([]DirCaps, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+capsColumns+` FROM capabilities WHERE repo = ? ORDER BY dir`, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DirCaps
+	for rows.Next() {
+		c, err := scanCaps(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SetCaps records what is kept of a declaration's capabilities (every column, as c has it).
+func (s *Store) SetCaps(ctx context.Context, repo string, c DirCaps) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO capabilities(repo, `+capsColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(repo, dir) DO UPDATE SET base_sha = excluded.base_sha, base_lines = excluded.base_lines, seen = excluded.seen,
+  notify_body = excluded.notify_body, notify_attempts = excluded.notify_attempts, notify_ms = excluded.notify_ms`,
+		repo, c.Dir, c.BaseSHA, strings.Join(c.Base, "\n"), c.Seen, c.NotifyBody, c.NotifyAttempts, c.NotifyMs)
 	return err
 }

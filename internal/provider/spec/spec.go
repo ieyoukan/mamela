@@ -187,16 +187,35 @@ func expand(tmpl string, f map[string]string) string {
 	if f == nil {
 		return tmpl
 	}
-	for k, v := range f {
-		tmpl = strings.ReplaceAll(tmpl, "{"+k+"}", v)
+	for _, k := range slices.Sorted(maps.Keys(f)) { // in one order: a value may hold another's "{name}"
+		tmpl = strings.ReplaceAll(tmpl, "{"+k+"}", f[k])
 	}
 	return tmpl
 }
 
-func resolve(provider string, n Need, r *graph.Resource, res Resolver) Requirement {
+// SpecOf is the spec a provider's tests (ADR 0021: when, cases) read: a provider's resource's; nil
+// for any other, whose kinds' manifests (the node provider's) have none.
+func SpecOf(r graph.Resource) (jsontext.Value, bool) {
+	if r.Provided == nil {
+		return nil, false
+	}
+	return r.Provided.Spec, true
+}
+
+// Reaches reports whether r can lead to operation o of its kind k (its When; what cannot be told
+// can).
+func Reaches(k Kind, o Operation, r graph.Resource) bool {
+	spec, ok := SpecOf(r)
+	return !ok || k.Reaches(o, spec)
+}
+
+func resolve(provider string, n Need, r *graph.Resource, k *Kind, res Resolver) Requirement {
 	var f map[string]string
 	if r != nil {
 		f = fields(*r)
+		if spec, ok := SpecOf(*r); ok && k != nil {
+			n.Target.Ref = k.TargetRef(n.Target, spec) // a narrower place for this resource (ADR 0021)
+		}
 	}
 	grant := n.Grant
 	if grant == "" {
@@ -229,7 +248,7 @@ func (ps Providers) Observation(res Resolver) []Requirement {
 	var out []Requirement
 	for _, m := range ps {
 		for _, n := range m.Observe {
-			out = append(out, resolve(m.Provider, n, nil, res))
+			out = append(out, resolve(m.Provider, n, nil, nil, res))
 		}
 	}
 	return out
@@ -251,6 +270,9 @@ func (ps Providers) Analyze(g *graph.Graph, res Resolver) []Requirement {
 				continue
 			}
 			for _, o := range k.Operations {
+				if !Reaches(k, o, r) {
+					continue // the declaration of r cannot lead to it (ADR 0021)
+				}
 				out = append(out, ps.opRequirements(m, r, o, res)...)
 			}
 		}
@@ -276,9 +298,14 @@ func (ps Providers) opRequirements(m Manifest, r graph.Resource, o Operation, re
 	if o.Support != Supported {
 		return []Requirement{{Resource: r.ID(), Op: o.Op, Provider: m.Provider, Support: o.Support, Why: o.Why}}
 	}
+	k, _ := m.KindOf(r.Kind)
+	spec, provided := SpecOf(r)
 	var out []Requirement
 	for _, n := range o.Needs {
-		q := resolve(m.Provider, n, &r, res)
+		if provided && !k.Uses(n, spec) {
+			continue // not for this resource as it is declared (ADR 0021)
+		}
+		q := resolve(m.Provider, n, &r, &k, res)
 		q.Resource, q.Op = r.ID(), o.Op
 		out = append(out, q)
 	}

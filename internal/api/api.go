@@ -57,6 +57,9 @@ type Planned struct {
 	Text string `json:"text"` // the plan as people read it, without the host's paths
 	// Programs are the providers' programs the plan uses ("<provider> <version> (<source>, <digest>)").
 	Programs []string `json:"programs,omitempty"`
+	// Capabilities are what the declaration can do, computed by the Control Plane from the tree it
+	// evaluated (ADR 0021): the lines of a mamela.caps, in order. nil from an API older than them.
+	Capabilities []string `json:"capabilities"`
 }
 
 // Applied is what applying did.

@@ -33,6 +33,12 @@ const usage = `mamela - safe, declarative infrastructure (early development)
 Usage:
   mamela eval [flags] <pome-dir>      evaluate an Emela declaration into a Resource Graph (read-only)
   mamela check [--json] <pome-dir>    list what each resource can need (capability, target) and any problems
+  mamela check --diff <base> <pome-dir>
+                                      what the declaration can do that it could not at base (a git revision
+                                      or a directory), and the other way round (ADR 0021)
+  mamela caps [--write|--check] <pome-dir>
+                                      print what the declaration can do; --write writes mamela.caps, which
+                                      mamela plan holds it to (ADR 0021)
   mamela pin [--check|--verify] <pome-dir>
                                       download what the declaration leaves to mamela.sum and write its sha256 there
   mamela plan [flags] <pome-dir>      show and save what would change, and what needs approval
@@ -85,6 +91,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runCheck(ctx, args[1:], stdout, stderr)
 	case "pin":
 		return runPin(ctx, args[1:], stdout, stderr)
+	case "caps":
+		return runCaps(ctx, args[1:], stdout, stderr)
 	case "plan":
 		return runPlan(ctx, args[1:], stdout, stderr)
 	case "approve":

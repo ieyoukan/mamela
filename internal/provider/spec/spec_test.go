@@ -1,12 +1,15 @@
 package spec
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/provider/spec/spectest"
+	"github.com/ieyoukan/mamela/provider/protocol"
 )
 
 func manifest() Manifest {
@@ -120,5 +123,80 @@ func TestFieldsOfAManifestNameTheManifest(t *testing.T) {
 	r := g.Sorted()[1]
 	if f := fields(r); f["node"] != "app" || f["name"] != "argocd" {
 		t.Fatalf("fields %v", f)
+	}
+}
+
+// guests is a provider of adopted guests that manage only what their declaration gives, written with
+// ADR 0021's when and cases.
+func guests() Manifest {
+	pool := func(capability string, when ...protocol.SpecTest) Need {
+		return Need{Capability: capability, Always: true, When: when, Target: Target{Type: "acl", Ref: "/pool/{pool}",
+			Cases: []protocol.TargetCase{{When: []protocol.SpecTest{{Field: "named", OneOf: []string{"true"}}}, Ref: "/vms/{vmid}"}}}}
+	}
+	return Manifest{Schema: Schema, Provider: "guests", Version: "1", Kinds: []Kind{{Kind: "Guest",
+		Spec: []protocol.Field{{Name: "pool", Type: "string"}, {Name: "vmid", Type: "int"}, {Name: "named", Type: "bool", Optional: true},
+			{Name: "cores", Type: "int", Optional: true}, {Name: "power", Type: "string", Optional: true}},
+		Operations: []Operation{
+			{Op: "configure", Support: Supported, Needs: []Need{pool("Config.Options"), pool("Config.CPU", protocol.SpecTest{Field: "cores"})}},
+			{Op: "start", Support: Supported, When: []protocol.SpecTest{{Field: "power", OneOf: []string{"running"}}}, Needs: []Need{pool("PowerMgmt")}},
+			{Op: "shrink", Support: Unsupported, Why: "never"},
+		}}}}
+}
+
+// What a resource can lead to, and where its provider needs what, follow its declaration (ADR 0021):
+// a guest that manages nothing is configured (its tag) and never started, a named one's permissions
+// are on its own place; a provider that says nothing of it lists everything, at its widest.
+func TestAnalyzeNarrowsByWhenAndCases(t *testing.T) {
+	g, err := graph.Decode([]byte(`{"schema":"mamela-graph/v2","resources":[
+{"kind":"Guest","name":"bare","provider":"guests","spec":{"pool":"lab","vmid":7001}},
+{"kind":"Guest","name":"named","provider":"guests","spec":{"pool":"lab","vmid":201,"named":true,"cores":4,"power":"running"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := func(ps Providers) []string {
+		var out []string
+		for _, q := range ps.Analyze(g, nil) {
+			if q.Support == Supported {
+				out = append(out, fmt.Sprintf("%s %s %s on %s", q.Resource, q.Op, q.Capability, q.Target))
+			} else {
+				out = append(out, fmt.Sprintf("%s %s not carried out", q.Resource, q.Op))
+			}
+		}
+		return out
+	}
+	want := []string{
+		"Guest bare configure Config.Options on /pool/lab",
+		"Guest bare shrink not carried out",
+		"Guest named configure Config.Options on /vms/201",
+		"Guest named configure Config.CPU on /vms/201",
+		"Guest named start PowerMgmt on /vms/201",
+		"Guest named shrink not carried out",
+	}
+	if got := lines(Providers{guests()}); !slices.Equal(got, want) {
+		t.Errorf("narrowed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The same manifest without what ADR 0021 added (an older provider): every operation, at the pool.
+	wide := []string{
+		"Guest bare configure Config.Options on /pool/lab",
+		"Guest bare configure Config.CPU on /pool/lab",
+		"Guest bare start PowerMgmt on /pool/lab",
+		"Guest bare shrink not carried out",
+		"Guest named configure Config.Options on /pool/lab",
+		"Guest named configure Config.CPU on /pool/lab",
+		"Guest named start PowerMgmt on /pool/lab",
+		"Guest named shrink not carried out",
+	}
+	if got := lines(Providers{guests().WithoutWhen()}); !slices.Equal(got, wide) {
+		t.Errorf("without when:\n%s", strings.Join(got, "\n"))
+	}
+	// A kind that does not declare its spec cannot narrow: the same as without when.
+	bare := guests()
+	bare.Kinds[0].Spec = nil
+	if got := lines(Providers{bare}); !slices.Equal(got, wide) {
+		t.Errorf("a kind without a spec:\n%s", strings.Join(got, "\n"))
+	}
+	// What a plan uses of an operation follows the same declaration.
+	if qs := (Providers{guests()}).OperationRequirements(g.Resources[0], "configure", nil); len(qs) != 1 || qs[0].Capability != "Config.Options" {
+		t.Errorf("a planned configure of a guest that manages nothing: %+v", qs)
 	}
 }

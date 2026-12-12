@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ieyoukan/mamela/internal/caps"
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
@@ -164,13 +165,13 @@ func grantNotes(q spec.Requirement) []string {
 	if len(q.StandingIf) > 0 {
 		var cs []string
 		for _, c := range q.StandingIf {
-			cs = append(cs, condition(c))
+			cs = append(cs, caps.Condition(c))
 		}
 		out = append(out, "may be standing if "+strings.Join(cs, " and "))
 	}
 	var cs []string
 	for _, c := range q.Conditions {
-		cs = append(cs, condition(c))
+		cs = append(cs, caps.Condition(c))
 	}
 	if len(cs) > 0 {
 		out = append(out, "only if "+strings.Join(cs, ", "))
@@ -179,23 +180,6 @@ func grantNotes(q spec.Requirement) []string {
 		out = append(out, q.Note)
 	}
 	return out
-}
-
-func condition(c spec.Condition) string {
-	vals := strings.Join(c.Values, " | ")
-	switch c.Test {
-	case spec.Equals:
-		return c.Key + " = " + vals
-	case spec.In, spec.Like:
-		return c.Key + " " + string(c.Test) + " [" + vals + "]"
-	case spec.Before:
-		return c.Key + " < " + vals
-	case spec.Contains:
-		return c.Key + " ∋ " + vals
-	case spec.NotPresent:
-		return "no " + c.Key
-	}
-	return c.Key + " " + string(c.Test) + " " + vals
 }
 
 // renderPlanUses says, for each change, what applying the plan would use, concretely for the site.

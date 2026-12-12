@@ -1,6 +1,6 @@
 # 理由コード
 
-Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）、`internal/health/health.go` と `internal/ext/k3sexisting/existing_health.go`（MAM-HEALTH）。
+Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`cmd/mamela/caps.go`（MAM-CAPS）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）、`internal/health/health.go` と `internal/ext/k3sexisting/existing_health.go`（MAM-HEALTH）。
 
 使わなくなったコードも、行を消さずに「廃止」と書いて残す。別の意味で使い直さないためである。
 
@@ -54,6 +54,16 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PIN-0201 | `mamela pin` の実行中に、`mamela.sum` がほかから変わった | もう一度実行する（別の `mamela pin`、エディタ、git checkout が書いた） |
 | MAM-PIN-0301 | `--check`・`--verify`: 宣言が要る sha256 が `mamela.sum` にない（評価は MAM-EVAL-0601 になる） | `mamela pin <pome-dir>` を実行して、コミットする |
 | MAM-PIN-0302 | `--verify`: URL のバイト列が、固定した sha256 と違う | 公開済みのファイルは変わらないはず。理由（リリースの出し直し、ミラー、改ざん）を確かめる。新しいものを取るなら、その行を消して `mamela pin` を実行し、新しい版と同じくレビューする |
+
+## MAM-CAPS — 宣言ができること（`mamela.caps`、ADR 0021）
+
+| コード | 意味 | 対処 |
+|---|---|---|
+| MAM-CAPS-0101 | 宣言が、`mamela.caps` に書いていないことをできる（足りない行を出す）。何も plan しない（局所 API の plan も同じ） | 意図した変更なら `mamela caps --write <pome-dir>` で書き直し、`git diff mamela.caps`（宣言が新しくできること）を読んで、宣言と一緒にコミットする。意図していなければ、それに至る宣言を外す |
+| MAM-CAPS-0102 | `mamela.caps` が、宣言がもうできないことも挙げている。警告（plan する） | `mamela caps --write <pome-dir>` で狭めてコミットする |
+| MAM-CAPS-0103 | `mamela.caps` を読めない（手で直した、順が違う、知らない種類の行、CR、見えない文字、リンク、4 MiB 超）。何も plan しない | 手で直さない。git から戻す（`git checkout -- mamela.caps`）か、`mamela caps --write` で書き直して差分を読む |
+| MAM-CAPS-0104 | 宣言に `mamela.caps` がない。案内（今までどおり plan する） | `mamela caps --write <pome-dir>` で書いてコミットする。以後、宣言ができることの変化がレビューに出て、plan が上限を守る |
+| MAM-CAPS-0201 | `mamela check --diff <base>`: base を読めない（ディレクトリでも、宣言のあるリポジトリのリビジョンでもない。その時点のツリーに宣言のディレクトリがない。評価できない） | 宣言の元のディレクトリか、git のリビジョン（コミット、ブランチ、タグ）を渡す |
 
 ## MAM-GRAPH — Graph の形式
 
@@ -288,9 +298,9 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 |---|---|---|
 | MAM-PRV-0001 | プロバイダーのプログラムとして実行できない。または、許していない import がある（実行していない） | ファイル・ソケット・HTTP を開くコードを除く（例: `net/http` や `os.ReadFile` を使うパッケージを import しない）。API への要求は `host/request` で送る |
 | MAM-PRV-0002 | ネイティブのプロバイダーで、その実行ファイル・source・版を信頼する記録がない | WASM 版を使う。作者とその build を信頼できるときだけ `mamela provider trust` |
-| MAM-PRV-0003 | プロバイダーがプロトコルを破った。またはマニフェストが不正 | プロバイダーの不具合。stdout にはプロトコルのメッセージだけを書く（診断は stderr） |
+| MAM-PRV-0003 | プロバイダーがプロトコルを破った。またはマニフェストが不正。diff が、資源の spec では至りえない操作（マニフェストの `when`、ADR 0021）を返したときも、diff ごと断る | プロバイダーの不具合。stdout にはプロトコルのメッセージだけを書く（診断は stderr） |
 | MAM-PRV-0004 | プロバイダーが、許されていない要求を求めた（送っていない）。observe 中の変更、diff 中の要求、許可にない呼び出し・パラメータ・対象・値・前提条件、期限切れ | プロバイダーの不具合か、宣言と許可の不一致。マニフェストに呼び出しとパラメータを宣言し、承認した対象と値だけを送る |
-| MAM-PRV-0005 | 許可が変更と一致しない、期限が切れた、または使用済み | 新しく plan して承認する |
+| MAM-PRV-0005 | 許可が変更と一致しない、期限が切れた、または使用済み。宣言にある資源の spec では至りえない操作（`when`、ADR 0021）を `mamela act` で頼んだときも（何もしない） | 新しく plan して承認する |
 | MAM-PRV-0006 | プロバイダーのプログラムが止まった、または時間内に答えなかった | stderr の詳細を見る |
 | MAM-PRV-0007 | プロバイダーが、頼まれたことをできなかったと答えた | メッセージに従う |
 | MAM-PRV-0008 | プロバイダーの変更が、運用者の選んだカタログが許さない値を送る（カタログの `values`。たとえば IAM の path・信頼ポリシー・付けるポリシー）。plan の時点で止め、apply でも送る前に確かめる | プロバイダーの不具合か、宣言が許されない値を求めている。カタログを広げるのは、プロバイダーの作者がカタログを直し、運用者がそれを読んで（`mamela provider catalog`）選び直すときだけ |
@@ -328,6 +338,10 @@ mamelacd（`internal/gitops`）が、GitHub や自分の判断について出す
 | MAM-GIT-0302 | 設定の authors・approvers の login が GitHub にない。何についても信頼されない | 設定の login を直す |
 | MAM-GIT-0501 | `mamelacd status` が、最後の poll の終わりが `interval` の 3 倍より古い（レート制限の待ちを除く）ことを見つけた、または heartbeat がない。止まっている疑い | `systemctl status mamelacd`、`journalctl -u mamelacd -n 100`。API（`mamela api`）が答えているか確かめる |
 | MAM-GIT-0601 | 健康の変わり目を webhook に送れなかった（ADR 0020）。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL（https か、ループバックへの http）と、webhook の側を確かめる。状態は commit status `mamela/health: <dir>` と `mamelacd status` にある。次の変わり目で数え直す |
+| MAM-GIT-0701 | 先頭の宣言の capability（ADR 0021）が、最後に apply した先頭のものと違う。ログに 1 度、commit status `mamela/capabilities: <dir>`（いつも success）に出し、増えたときは webhook にも送る。何も止めない | 差分（status、ログ、PR の plan のコメント、`mamela check --diff <sha> <dir>`）を読む。意図していなければ宣言を戻す |
+| MAM-GIT-0702 | `capability_expansion = "host"`: capability が増えた（または分からない: 古い API、まだ基準がない）plan を、push では承認しない | Control Plane のホストで差分を読み、`mamela approve <digest>`（次の poll で apply する）。以後はそれが基準になる |
+| MAM-GIT-0703 | Control Plane の局所 API が capability を返さない（mamela が ADR 0021 より古い）。`capability_expansion = "host"` のときだけ 1 度出し、push は何も承認しない | Control Plane の mamela を mamelacd と同じ版にする |
+| MAM-GIT-0704 | capability が増えたことを webhook に送れなかった。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL と webhook の側を確かめる。差分は commit status とログにある |
 
 ## MAM-HEALTH — 健康（ADR 0020）
 

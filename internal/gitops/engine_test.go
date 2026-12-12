@@ -44,6 +44,8 @@ type fakeMamela struct {
 	alwaysStale    bool
 	downAfterApply bool
 	revErr         string
+	// capsOf gives a revision's capabilities (ADR 0021); nil: the API is older and says none.
+	capsOf func(rev string) []string
 }
 
 func newFakeMamela() *fakeMamela {
@@ -110,6 +112,9 @@ func (m *fakeMamela) Plan(ctx context.Context, tree, dir string) (api.Planned, e
 		p.Revision = rev
 	} else if m.world != rev {
 		p.Changes = 1
+	}
+	if m.capsOf != nil {
+		p.Capabilities = m.capsOf(rev)
 	}
 	p.Digest = fmt.Sprintf("sha256:%064x", m.nextPlans)
 	m.plans[p.Digest] = rev

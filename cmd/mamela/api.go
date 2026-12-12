@@ -162,7 +162,7 @@ func (b *apiBackend) Plan(ctx context.Context, dir string) (api.Planned, error) 
 		return api.Planned{}, errors.New(hidden(rendered(err), dir))
 	}
 	p := res.Plan
-	out := api.Planned{Digest: p.Digest, Revision: p.Inputs.RevisionDigest}
+	out := api.Planned{Digest: p.Digest, Revision: p.Inputs.RevisionDigest, Capabilities: append([]string{}, res.Capabilities.Lines()...)}
 	for _, c := range p.Changes {
 		switch {
 		case c.Held():

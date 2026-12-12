@@ -189,7 +189,7 @@ func Start(ctx context.Context, exe Executable, o Options) (*Session, error) {
 
 	var d protocol.DescribeResult
 	g := &gate{phase: phaseDescribe}
-	if err := firstRefusal(g, s.callWithin(ctx, o.StartTimeout, g, protocol.MethodDescribe, protocol.DescribeParams{Protocol: protocol.Version}, &d)); err != nil {
+	if err := firstRefusal(g, s.callWithin(ctx, o.StartTimeout, g, protocol.MethodDescribe, protocol.DescribeParams{Protocol: protocol.Version, When: true}, &d)); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -450,12 +450,16 @@ func (s *Session) Diff(ctx context.Context, desired []protocol.Resource, observe
 	if err := firstRefusal(g, err); err != nil {
 		return nil, nil, err
 	}
+	specs := map[string]protocol.Resource{}
+	for _, r := range desired {
+		specs[r.ID] = r
+	}
 	for _, list := range []struct {
 		what    string
 		changes []protocol.Change
 	}{{"change", out.Changes}, {"preview", out.Previews}} {
 		for _, c := range list.changes {
-			if err := s.checkDiffChange(list.what, c); err != nil {
+			if err := s.checkDiffChange(list.what, c, specs); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -463,14 +467,23 @@ func (s *Session) Diff(ctx context.Context, desired []protocol.Resource, observe
 	return out.Changes, out.Previews, nil
 }
 
-// checkDiffChange checks one change (or preview) a diff returned.
-func (s *Session) checkDiffChange(what string, c protocol.Change) error {
+// checkDiffChange checks one change (or preview) a diff returned, against the declared resources.
+func (s *Session) checkDiffChange(what string, c protocol.Change, desired map[string]protocol.Resource) error {
 	if c.Resource == "" {
 		return &Error{Code: CodeProtocol, Message: fmt.Sprintf("%s %+v has no resource", what, c)}
 	}
 	// An explicit operation is never planned: a person asks for it (mamela act).
 	if o, ok := s.manifest.Operation(c.Kind, c.Op); ok && o.Explicit {
 		return &Error{Code: CodeProtocol, Message: fmt.Sprintf("%s of %s: %s is an explicit operation, which diff never returns", what, c.Resource, c.Op)}
+	}
+	// An operation the declaration of the resource cannot lead to, by the manifest's own word (ADR
+	// 0021): `mamela check` and mamela.caps do not list it, so no plan has it.
+	if o, ok := s.manifest.Operation(c.Kind, c.Op); ok && o.Support == protocol.Supported {
+		k, _ := s.manifest.KindOf(c.Kind)
+		if r, declared := desired[c.Resource]; declared && r.Kind == c.Kind && !k.Reaches(o, r.Spec) {
+			return &Error{Code: CodeProtocol, Message: fmt.Sprintf("%s of %s: %s is an operation its declaration cannot lead to, as the %s provider's manifest says (%s): the provider broke its contract, and nothing of the diff is planned",
+				what, c.Resource, c.Op, s.manifest.Provider, whenText(o.When))}
+		}
 	}
 	// A difference the provider never acts on is reported as a change of an operation it
 	// declares unsupported, with nothing to send: the plan shows it and denies it.
@@ -513,6 +526,13 @@ func (s *Session) Prepare(ctx context.Context, op protocol.Op, desired *protocol
 	o, ok := s.manifest.Operation(observed.Kind, op)
 	if !ok || !o.Explicit || o.Support != protocol.Supported {
 		return protocol.Change{}, &Error{Code: CodePermit, Message: fmt.Sprintf("%s is not an explicit operation of %s %s", op, s.manifest.Provider, observed.Kind)}
+	}
+	// What the declaration of a resource says it can lead to (ADR 0021) holds for what a person asks
+	// for by name too.
+	if k, ok := s.manifest.KindOf(observed.Kind); ok && desired != nil && !k.Reaches(o, desired.Spec) {
+		return protocol.Change{}, &Error{Code: CodePermit, Message: fmt.Sprintf("%s %s is not an operation %s can lead to as it is declared: the %s provider's manifest says when it applies (%s); nothing was done",
+			op, observed.ID, observed.ID, s.manifest.Provider, whenText(o.When)),
+			Hint: "change the declaration so that the operation applies to it (as `mamela check` lists it), or remove the resource from the declaration to act on what is left of it"}
 	}
 	g := s.gate(phasePrepare, nil, nil)
 	var out protocol.PrepareResult
@@ -938,4 +958,17 @@ func (b *bounded) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// whenText says, for a person, when an operation applies (its When).
+func whenText(tests []protocol.SpecTest) string {
+	var parts []string
+	for _, t := range tests {
+		if len(t.OneOf) == 0 {
+			parts = append(parts, t.Field+" is declared")
+		} else {
+			parts = append(parts, t.Field+" is "+strings.Join(t.OneOf, " or "))
+		}
+	}
+	return "only when " + strings.Join(parts, ", or ")
 }

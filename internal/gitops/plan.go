@@ -68,7 +68,8 @@ func (e *Engine) planAndPost(ctx context.Context, pr int, sha, dir string, atHea
 		return p, err
 	}
 	if err := e.Store.SavePlan(ctx, Plan{Digest: p.Digest, Repo: e.Config.Repo, PR: pr, Dir: dir, SHA: sha, AtHead: atHead,
-		Revision: p.Revision, Changes: p.Changes, Waiting: p.Waiting, Blocked: p.Blocked, Shape: planShape(p)}); err != nil {
+		Revision: p.Revision, Changes: p.Changes, Waiting: p.Waiting, Blocked: p.Blocked, Shape: planShape(p),
+		Capabilities: p.Capabilities, CapsKnown: p.Capabilities != nil}); err != nil {
 		return p, err
 	}
 	// Re-observation can give a new plan while still waiting for the same thing: keep the new
@@ -84,7 +85,7 @@ func (e *Engine) planAndPost(ctx context.Context, pr int, sha, dir string, atHea
 	if pr == 0 {
 		return p, nil
 	}
-	return p, e.GitHub.Comment(ctx, pr, e.planComment(p, dir, sha, atHead))
+	return p, e.GitHub.Comment(ctx, pr, e.planComment(p, dir, sha, atHead)+e.capsNote(ctx, dir, p, atHead))
 }
 
 // planFailed reports a plan that did not come back. The API refusing it is about the declaration (or

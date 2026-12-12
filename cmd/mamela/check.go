@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/ieyoukan/mamela/internal/caps"
 	"github.com/ieyoukan/mamela/internal/evaluate"
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/provider/spec"
@@ -27,6 +28,10 @@ type CheckResult struct {
 	Diagnostics  []Diagnostic       `json:"diagnostics"`
 	Observation  []spec.Requirement `json:"observation"`
 	Requirements []spec.Requirement `json:"requirements"`
+	// Capabilities are what the declaration can do (ADR 0021): the lines of its mamela.caps; Lock is
+	// how they compare with the file. Both are absent when evaluation failed.
+	Capabilities []caps.Item `json:"capabilities,omitempty"`
+	Lock         *LockStatus `json:"lock,omitempty"`
 }
 
 // ProviderRef is a provider and the version of its contract.
@@ -48,12 +53,18 @@ type Diagnostic struct {
 func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mamela check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "print a mamela-check/v1 JSON document (for editors and tools)")
+	asJSON := fs.Bool("json", false, "print a mamela-check/v1 JSON document (for editors and tools); with --diff, "+CapsDiffSchema)
+	base := fs.String("diff", "", "compare the declaration's capabilities with those at `base`: a directory of the declaration, or a git\n"+
+		"revision of its repository (exits 1 when they differ)")
 	tf := addToolFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: mamela check [flags] <pome-dir>\n\n"+
+		fmt.Fprint(stderr, "Usage: mamela check [--json] [--diff <base>] [flags] <pome-dir>\n\n"+
 			"Evaluates the declaration and lists, for every resource, every operation it can lead to and the\n"+
-			"capabilities each needs (provider, permission, target), with any problems. Read-only.\n\nFlags:\n")
+			"capabilities each needs (provider, permission, target), the orders the plans keep, whether its\n"+
+			"mamela.caps lists them (ADR 0021), and any problems. Read-only and offline.\n\n"+
+			"--diff <base> prints only what the declaration can do that the one at base could not (+), and the\n"+
+			"other way round (-): resources, operations, permissions with where, mamelet actions with their\n"+
+			"conditions, and orders.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -62,6 +73,13 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if fs.NArg() != 1 {
 		fs.Usage()
 		return 2
+	}
+	if *base != "" {
+		t, err := tf.find()
+		if err != nil {
+			return report(stderr, err)
+		}
+		return runCheckDiff(ctx, fs.Arg(0), *base, *asJSON, t, stdout, stderr)
 	}
 	var site *sitedef.Site // a provider's targets are templates over its resources' fields
 	out := CheckResult{Schema: CheckSchema, Pome: fs.Arg(0), Diagnostics: []Diagnostic{}}
@@ -86,6 +104,9 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		out.Graph = res.Digest
 		out.Observation = ps.Observation(site)
 		out.Requirements = ps.Analyze(res.Graph, site)
+		s := caps.Of(res.Graph, ps)
+		st := lockStatus(fs.Arg(0), s)
+		out.Capabilities, out.Lock = s.Items, &st
 	}
 	if !*asJSON {
 		if err != nil {
@@ -93,6 +114,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		fmt.Fprintf(stdout, "%s: %d resources, graph %s\n", out.Pome, len(res.Graph.Resources), out.Graph)
 		renderMayNeed(stdout, site, ps, res.Graph)
+		renderCaps(stdout, fs.Arg(0), caps.NewSet(out.Capabilities))
 		return 0
 	}
 	data, merr := json.Marshal(out, json.Deterministic(true))
