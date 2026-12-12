@@ -212,3 +212,15 @@ func TestNarrowedPomeNeedsNoTrust(t *testing.T) {
 		t.Errorf("%+v", lines[1])
 	}
 }
+
+// The K3s Pome of this checkout (0.3.0) takes no root capability, so it needs no line in
+// [trusted_pomes]: one root function left in it (K3s.machine(nodes, ...)) would make the whole Pome
+// one to trust again (ADR 0022). The Mamela Pome, which has the roots, is one to trust.
+func TestTheK3sPomeTakesNoRoot(t *testing.T) {
+	for dir, want := range map[string]bool{"../../../pome/k3s": false, "../../../pome/mamela": true} {
+		root, err := TakesRoot(dir)
+		if err != nil || root != want {
+			t.Errorf("%s takes a root: %v, %v; want %v", dir, root, err, want)
+		}
+	}
+}

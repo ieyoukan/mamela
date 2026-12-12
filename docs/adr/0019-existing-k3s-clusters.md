@@ -34,6 +34,8 @@ home = K3s.Existing(
 K3s.existing(nodes, home, K3s.release_pinned("v1.33.6+k3s1"))
 ```
 
+> 追記（K3s Pome 0.3.0、[ADR 0022](0022-narrowed-node-capabilities.md)）: `existing` は root ではなく、main が `nodes.Nodes` で絞った `use Mamela.SomeNodes` を受け取る。`with k3s = nodes.Nodes([k3s_1, k3s_2, k3s_3, k3s_4], ["NodeK3sExisting"]) { K3s.existing(k3s, home, K3s.release_pinned("v1.33.6+k3s1")) }`。版上げは `servers`・`agents` に書いた順に進む。
+
 - クラスタは全体で上げる。版上げの条件（server の数と etcd のメンバー、server が先）は、クラスタ全体の宣言からしか決まらない。そのため、メンバーを 1 台ずつ宣言する API にせず、`Existing` の値で全員を一度に書く。
 - 宣言するものは版 1 つなので、`machine` のような effect（受け取る閉包）にしない。レシピに渡す狭い capability が要らない。`Release` は opaque で、`release(version, sha256)` か `release_pinned(version)` でしか作れない。
 - `existing` は root の `nodes` を受け取り（ADR 0018 の信用する Pome）、クラスタのノードの上だけで `NodeK3sExisting` だけを開く。信用しない運用者は、`main` で `nodes.Extend(node, ["NodeK3sExisting"])` を開き、メンバーごとに `K3s.existing_on(ext, cluster, release)` を呼ぶ。

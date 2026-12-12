@@ -5,5 +5,6 @@ package evaluate
 // them (TestCoreDoesNotDependOnExtensions).
 import (
 	_ "github.com/ieyoukan/mamela/internal/ext/k3s"
+	_ "github.com/ieyoukan/mamela/internal/ext/k3sexisting"
 	_ "github.com/ieyoukan/mamela/internal/ext/linux"
 )
