@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ieyoukan/mamela/internal/api"
+	"github.com/ieyoukan/mamela/internal/caps"
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/health"
 	"github.com/ieyoukan/mamela/internal/plan"
@@ -87,7 +88,9 @@ type planned struct {
 	Site      *sitedef.Site // nil: no site
 	Programs  []store.Program
 	Manifests spec.Providers
-	Warnings  []string // for a person to read; the plan is saved regardless
+	// Capabilities are what the declaration can do (ADR 0021), as the plan computed them.
+	Capabilities caps.Set
+	Warnings     []string // for a person to read; the plan is saved regardless
 	// Health is how the declared resources are doing, from the plan's observation (no guard): shown
 	// after the plan, never part of it or its digest (ADR 0020).
 	Health health.Report
@@ -131,6 +134,13 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	}
 	rt.SetClaims(claims)
 	if err := rt.CheckGraph(res.Graph); err != nil {
+		return nil, err
+	}
+	// What the declaration can do, computed here from the evaluated tree, is held to what its
+	// mamela.caps lists (ADR 0021), before anything is observed.
+	capabilities := capsOf(res.Graph, rt.Manifests())
+	capsWarnings, err := enforceLock(dir, capabilities)
+	if err != nil {
 		return nil, err
 	}
 
@@ -186,7 +196,9 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	out := &planned{Plan: p, Graph: res.Graph, Policy: pol, Site: site, Programs: rt.Programs(), Manifests: rt.Manifests(),
-		Warnings: append(rt.Warnings(), trustWarnings...), // what is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018)
+		Capabilities: capabilities,
+		// What is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018), and the lock (MAM-CAPS-0102, 0104).
+		Warnings: append(append(rt.Warnings(), trustWarnings...), capsWarnings...),
 		Health:   plan.Health(res.Graph, snap, pol, plan.HealthInputs{Provided: rt.Health()})}
 	if site != nil && site.ControlPlane.Enabled() {
 		if w := mameletServedWarning(site, res.Graph); w != "" {

@@ -1,6 +1,6 @@
 # 理由コード
 
-Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）、`internal/health/health.go` と `internal/ext/k3sexisting/existing_health.go`（MAM-HEALTH）。
+Mamela が止まったり拒否したりしたときに表示するコード。一度決めたコードを別の意味に使い回さない。正は `internal/graph/problem.go`・`internal/graph/warnings.go`、`internal/evaluate/errors.go`、`internal/pin/pin.go`（MAM-PIN）、`internal/policy/policy.go`、`internal/plan/plan.go`・`internal/plan/kit.go`、ノード拡張の `internal/ext/k3s`・`internal/ext/k3sexisting`・`internal/ext/linux`（linux の kind ごとに予約したコードの範囲は `internal/ext/linux/codes.go` の `reserved`。この文書の予約の行と同じであることを `codes_test.go` が確かめる）、`internal/reconcile/reconcile.go`、`internal/provider/host/errors.go`、`internal/provider/host/upstream.go`（MAM-PRV-0012）、`provider/protocol/catalog.go`（MAM-PRV-0011）、`internal/provider/external/pin.go`（MAM-PRV-0009、0010）、`internal/provider/external/trust.go`（MAM-PRV-0013、0014）、`cmd/mamela/service.go`、`cmd/mamela/revoke.go`（MAM-APR）、`internal/store/migrate.go`（MAM-DB）と `internal/provider/external/runtime.go`（MAM-SITE）、`cmd/mamela/act.go`（MAM-ACT）、`cmd/mamela/caps.go`（MAM-CAPS）、`internal/cp`・`cmd/mamela/agentcerts.go`・`cmd/mamela/newkeys.go`・`cmd/mamela/enroll.go`・`cmd/mamelet/main.go`（MAM-PKI）、`cmd/mamela/backup.go` と `internal/cp/server.go`（MAM-BAK）、`internal/health/health.go` と `internal/ext/k3sexisting/existing_health.go`（MAM-HEALTH）。
 
 使わなくなったコードも、行を消さずに「廃止」と書いて残す。別の意味で使い直さないためである。
 
@@ -54,6 +54,16 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PIN-0201 | `mamela pin` の実行中に、`mamela.sum` がほかから変わった | もう一度実行する（別の `mamela pin`、エディタ、git checkout が書いた） |
 | MAM-PIN-0301 | `--check`・`--verify`: 宣言が要る sha256 が `mamela.sum` にない（評価は MAM-EVAL-0601 になる） | `mamela pin <pome-dir>` を実行して、コミットする |
 | MAM-PIN-0302 | `--verify`: URL のバイト列が、固定した sha256 と違う | 公開済みのファイルは変わらないはず。理由（リリースの出し直し、ミラー、改ざん）を確かめる。新しいものを取るなら、その行を消して `mamela pin` を実行し、新しい版と同じくレビューする |
+
+## MAM-CAPS — 宣言ができること（`mamela.caps`、ADR 0021）
+
+| コード | 意味 | 対処 |
+|---|---|---|
+| MAM-CAPS-0101 | 宣言が、`mamela.caps` に書いていないことをできる（足りない行を出す）。何も plan しない（局所 API の plan も同じ） | 意図した変更なら `mamela caps --write <pome-dir>` で書き直し、`git diff mamela.caps`（宣言が新しくできること）を読んで、宣言と一緒にコミットする。意図していなければ、それに至る宣言を外す |
+| MAM-CAPS-0102 | `mamela.caps` が、宣言がもうできないことも挙げている。警告（plan する） | `mamela caps --write <pome-dir>` で狭めてコミットする |
+| MAM-CAPS-0103 | `mamela.caps` を読めない（手で直した、順が違う、知らない種類の行、CR、見えない文字、リンク、4 MiB 超）。何も plan しない | 手で直さない。git から戻す（`git checkout -- mamela.caps`）か、`mamela caps --write` で書き直して差分を読む |
+| MAM-CAPS-0104 | 宣言に `mamela.caps` がない。案内（今までどおり plan する） | `mamela caps --write <pome-dir>` で書いてコミットする。以後、宣言ができることの変化がレビューに出て、plan が上限を守る |
+| MAM-CAPS-0201 | `mamela check --diff <base>`: base を読めない（ディレクトリでも、宣言のあるリポジトリのリビジョンでもない。その時点のツリーに宣言のディレクトリがない。評価できない） | 宣言の元のディレクトリか、git のリビジョン（コミット、ブランチ、タグ）を渡す |
 
 ## MAM-GRAPH — Graph の形式
 
