@@ -44,6 +44,31 @@ type Site struct {
 	// plans, and never changes (policy.Policy.ObserveOnly, MAM-POL-0312): a top-level key, before the
 	// first table. It is the policy's observeOnly, kept on the Control Plane's host with the site.
 	ObserveOnly []string `toml:"observe_only"`
+	// When configured, accept only these stacks, even if the author removes
+	// the checks from the declaration or changes its Pome name.
+	Declarations []Declaration `toml:"declaration"`
+}
+
+// Declaration is the operator's minimum graph for a stack.
+type Declaration struct {
+	Stack   string             `toml:"stack"`
+	Require graph.Requirements `toml:"require"`
+}
+
+// CheckDeclaration holds both new and saved plans to the current site.
+func (s *Site) CheckDeclaration(stack string, g *graph.Graph) error {
+	if s == nil || s.Declarations == nil {
+		return nil
+	}
+	for _, d := range s.Declarations {
+		if d.Stack == stack {
+			if what := d.Require.Missing(g); what != "" {
+				return fmt.Errorf("MAM-SITE-0306: the site requires %s in stack %q; restore the declaration and plan again", what, stack)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("MAM-SITE-0306: stack %q is not listed at this site; check the Pome name and the site's [[declaration]] entries", stack)
 }
 
 // ControlPlane is where mamelet on the machines reaches Mamela, and how Mamela serves it.
@@ -127,6 +152,11 @@ func Load(path string) (*Site, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	for _, key := range md.Keys() {
+		if strings.EqualFold(key[0], "declaration") && !graph.ValidRequirementKey(key) {
+			return nil, fmt.Errorf("%s: invalid declaration key %q: use lowercase ASCII letters and underscores", path, key)
+		}
+	}
 	if und := md.Undecoded(); len(und) > 0 {
 		keys := make([]string, len(und))
 		for i, k := range und {
@@ -150,6 +180,19 @@ func (s *Site) Validate() error {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	if s.Schema != Schema {
 		bad("schema must be %q", Schema)
+	}
+	if s.Declarations != nil && len(s.Declarations) == 0 {
+		bad("declaration must list at least one stack")
+	}
+	seenStacks := map[string]bool{}
+	for _, d := range s.Declarations {
+		if strings.TrimSpace(d.Stack) == "" || seenStacks[d.Stack] {
+			bad("empty or duplicate declaration stack %q", d.Stack)
+		}
+		seenStacks[d.Stack] = true
+		if err := d.Require.Validate(); err != nil {
+			bad("declaration %q: %v", d.Stack, err)
+		}
 	}
 	if !nameRe.MatchString(s.Guest.User) {
 		bad("guest.user %q is missing or not a plain name", s.Guest.User)

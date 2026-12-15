@@ -148,6 +148,9 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	if err != nil {
 		return nil, err
 	}
+	if err := site.CheckDeclaration(res.Stack, res.Graph); err != nil {
+		return nil, err
+	}
 	// What mamelet on each machine last reported (read from the database; nothing is contacted).
 	snap, err := (&node.Provider{Store: st, Clock: wallClock}).Observe(ctx)
 	if err != nil {
@@ -300,6 +303,9 @@ func applyPlan(ctx context.Context, st *store.Store, site *sitedef.Site, digest 
 	}
 	if err != nil {
 		return applyResult{}, told{fmt.Sprintf("MAM-REC-0001: %v\n  hint: the stored plan or its inputs changed; do not apply it, make a new plan", err)}
+	}
+	if err := site.CheckDeclaration(in.Snapshot.Stack, in.Revision); err != nil {
+		return applyResult{}, err
 	}
 	programs, err := st.PlanPrograms(ctx, p.Digest)
 	if err != nil {

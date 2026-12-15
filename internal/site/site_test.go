@@ -136,3 +136,65 @@ func TestAllows(t *testing.T) {
 		t.Error("DHCP allowed by a site that does not allow it")
 	}
 }
+
+func TestRequiredDeclarations(t *testing.T) {
+	b, err := os.ReadFile(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rule = `
+[[declaration]]
+stack = "example.invalid/app"
+[[declaration.require]]
+provider = "test"
+kind = "TestVM"
+names = ["db"]
+fields = ["size"]
+`
+	load := func(extra string) (*Site, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "site.toml")
+		if err := os.WriteFile(path, append(b, extra...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	s, err := load(rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &graph.Graph{Resources: []graph.Resource{{Kind: "TestVM", Name: "db", Provided: &graph.ProvidedSpec{Provider: "test", Spec: []byte(`{"size":1}`)}}}}
+	if err := s.CheckDeclaration("example.invalid/app", g); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stack string
+		g     *graph.Graph
+	}{
+		{"example.invalid/app", &graph.Graph{}},
+		{"other", g},
+		{"", g},
+	} {
+		if err := s.CheckDeclaration(tc.stack, tc.g); err == nil || !strings.Contains(err.Error(), "MAM-SITE-0306") {
+			t.Errorf("accepted %q: %v", tc.stack, err)
+		}
+	}
+	if err := exampleSite(t).CheckDeclaration("other", &graph.Graph{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		rule + rule,
+		strings.Replace(rule, "size", "", 1),
+		strings.Replace(rule, "example.invalid/app", "", 1),
+		"\n[[declaration]]\nstack='app'\n",
+		rule + `Fields = ["cpu"]`,
+		strings.ReplaceAll(rule, "declaration", "Declaration"),
+		strings.Replace(rule, "stack =", "Stack =", 1),
+		strings.Replace(rule, "require]]", "Require]]", 1),
+		strings.Replace(rule, "names =", `"nameſ" =`, 1),
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

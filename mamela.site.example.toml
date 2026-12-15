@@ -47,3 +47,14 @@ host = ""
 # Moving existing mamelets to another Control Plane: revisions carry this URL and mamelet uses it
 # from then on (ADR 0003).
 move_to = ""
+
+# Optional minimum declarations. Adding the first entry limits plan and apply to
+# the listed stacks. Include every stack of this Control Plane before enabling.
+# The same checks apply to an approved plan saved before the rules changed.
+# [[declaration]]
+# stack = "example.invalid/app"
+# [[declaration.require]]
+# provider = "kv-example"
+# kind = "KVItem"
+# names = ["web", "db"]
+# fields = ["value"]

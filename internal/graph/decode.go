@@ -76,6 +76,12 @@ func Decode(data []byte) (*Graph, error) { return DecodeWith(data, nil) }
 // same either way; only Resource.Sources tells. When mamela.sum lacks a sha256, the error is a
 // *MissingSums once the graph is valid.
 func DecodeWith(data []byte, files Files) (*Graph, error) {
+	return DecodeChecked(data, files, nil)
+}
+
+// DecodeChecked runs an additional stack check on the validated graph before
+// returning any missing pins, so even pinning refuses an incomplete stack.
+func DecodeChecked(data []byte, files Files, check func(*Graph) error) (*Graph, error) {
 	var sums *sumState
 	if files != nil {
 		sums = &sumState{seen: map[Pin]bool{}}
@@ -161,6 +167,11 @@ func DecodeWith(data []byte, files Files) (*Graph, error) {
 	}
 	if err := Validate(g); err != nil {
 		return nil, err
+	}
+	if check != nil {
+		if err := check(g); err != nil {
+			return nil, err
+		}
 	}
 	if sums != nil && len(sums.missing) > 0 {
 		return nil, &MissingSums{Pins: sums.missing}

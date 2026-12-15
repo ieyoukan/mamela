@@ -175,7 +175,7 @@ func (e *Evaluator) decode(stdout []byte, dir string, sums *sumfile.Sums) (*grap
 	}
 	defer files.Close()
 	files.sums = sums
-	return graph.DecodeWith(stdout, files)
+	return graph.DecodeChecked(stdout, files, files.checkRequirements)
 }
 
 // StackOf is the name of the declaration in dir: its Pome's name, which its author chooses and
