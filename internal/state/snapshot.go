@@ -23,6 +23,9 @@ type Snapshot struct {
 	// Stack is the declaration (ADR 0013) the world was observed for: the objects it made, and
 	// only those, may be deleted when it no longer has them. Empty: none is named.
 	Stack string `json:"stack,omitempty"`
+	// BindingDigest identifies the host bindings used to resolve this stack
+	// before observation. Absent for stacks with no bindings.
+	BindingDigest string `json:"bindingDigest,omitempty"`
 	// Packages by "<node>/<package>". Absent means "not observed", not "not installed".
 	Packages map[string]Package `json:"packages"`
 	// Services by "<node>/<service>". Absent means "not observed".
@@ -247,6 +250,7 @@ func (s Snapshot) Digest() string {
 func (s Snapshot) normalized() Snapshot {
 	n := Empty(s.AsOf)
 	n.Stack = s.Stack
+	n.BindingDigest = s.BindingDigest
 	n.AgentRegistrations = s.AgentRegistrations
 	for k, v := range s.Packages {
 		v.ObservedAt = v.ObservedAt.UTC()

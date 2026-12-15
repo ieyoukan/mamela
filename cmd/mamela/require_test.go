@@ -47,27 +47,39 @@ fields = ["value"]
 
 func TestApprovedSiteBinding(t *testing.T) {
 	lab := newKVLab(t)
-	dir := lab.declaration("example.invalid/app", "web")
+	dir := lab.declaration("example.invalid/app", "web", "db")
 	source := filepath.Join(dir, "src/main.emel")
-	if err := os.WriteFile(source, []byte(strings.ReplaceAll(string(mustRead(t, source)), `value: "v1"`, `value: "site:web.value"`)), 0644); err != nil {
+	text := string(mustRead(t, source))
+	for _, name := range []string{"web", "db"} {
+		text = strings.Replace(text, `value: "v1"`, `value: "site:`+name+`.value"`, 1)
+	}
+	if err := os.WriteFile(source, []byte(text), 0644); err != nil {
 		t.Fatal(err)
 	}
 	config := filepath.Join(lab.dir, "site.toml")
 	base, _, _ := strings.Cut(string(mustRead(t, filepath.Join(lab.repo, "mamela.site.example.toml"))), "\n[controlplane]")
-	site := strings.ReplaceAll(base, `"~/.ssh/id_ed25519.pub"`, `""`) + `
+	required := strings.ReplaceAll(base, `"~/.ssh/id_ed25519.pub"`, `""`) + `
 [[declaration]]
 stack = "example.invalid/app"
 [[declaration.require]]
 provider = "kv-example"
 kind = "KVItem"
-names = ["web"]
+names = ["web", "db"]
 fields = ["value"]
-[[declaration.bind]]
+`
+	const web = `[[declaration.bind]]
 kind = "KVItem"
 name = "web"
 field = "value"
 value = "west"
 `
+	const db = `[[declaration.bind]]
+kind = "KVItem"
+name = "db"
+field = "value"
+value = "zone1"
+`
+	site := required + web + db
 	write := func(text string) {
 		t.Helper()
 		if err := os.WriteFile(config, []byte(text), 0600); err != nil {
@@ -82,11 +94,42 @@ value = "west"
 	if code, output := lab.approve(digest); code != 0 {
 		t.Fatal(output)
 	}
-	write(strings.ReplaceAll(site, `"west"`, `"east"`))
-	if code, output := lab.apply(digest, "--site", config); code == 0 || !strings.Contains(output, "MAM-SITE-0307") {
-		t.Fatalf("saved plan used stale value: %d %s", code, output)
+	backend := testBackend(t, lab.db, lab.providers)
+	backend.sitePath = config
+	plan, _, err := backend.st.LoadPlan(t.Context(), digest)
+	if err != nil {
+		t.Fatal(err)
 	}
-	write(site)
+	rev, err := backend.Revision(t.Context(), dir)
+	if err != nil || rev != plan.Inputs.RevisionDigest {
+		t.Fatalf("API revision %q, planned %q: %v", rev, plan.Inputs.RevisionDigest, err)
+	}
+	write(strings.ReplaceAll(site, `"west"`, `"east"`))
+	if changed, err := backend.Revision(t.Context(), dir); err != nil || changed == rev {
+		t.Fatalf("revision missed changed binding: %q %v", changed, err)
+	}
+	checkRefusal := func(code int, output string) {
+		t.Helper()
+		if code == 0 || !strings.Contains(output, "MAM-SITE-0307") {
+			t.Fatalf("expected binding refusal: %d %s", code, output)
+		}
+	}
+	checkRefusal(lab.apply(digest, "--site", config))
+	checkRefusal(lab.apply(digest, "--site", ""))
+	for _, missing := range []string{required + web, required} {
+		write(missing)
+		checkRefusal(lab.apply(digest, "--site", config))
+		if _, err := backend.Revision(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "MAM-SITE-0307") {
+			t.Fatalf("API revision accepted an unbound reference: %v", err)
+		}
+	}
+	for _, cmd := range []string{"plan", "claim"} {
+		checkRefusal(lab.mamela(cmd, "--db", lab.db, "--providers", lab.providers, "--toolchain", lab.tools, "--site", config, dir))
+	}
+	if code, output := lab.mamela("plan", "--db", lab.db, "--replay", digest); code != 0 || !strings.Contains(output, "recomputes to the same digest") {
+		t.Fatalf("replay should use only the saved inputs: %d %s", code, output)
+	}
+	write(required + db + web)
 	if code, output := lab.apply(digest, "--site", config); code != 0 {
 		t.Fatal(output)
 	}

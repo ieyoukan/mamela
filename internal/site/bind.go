@@ -1,9 +1,13 @@
 package site
 
 import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -44,72 +48,130 @@ func (d Declaration) validateBindings() error {
 	return nil
 }
 
+// bindings returns only this stack's bindings, in destination order. Validation
+// rejects duplicate destinations, so the order in the TOML never matters.
+func (s *Site) bindings(stack string) []Binding {
+	if s != nil {
+		for _, d := range s.Declarations {
+			if d.Stack == stack {
+				bindings := slices.Clone(d.Bind)
+				slices.SortFunc(bindings, func(a, b Binding) int {
+					return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Field, b.Field))
+				})
+				return bindings
+			}
+		}
+	}
+	return nil
+}
+
+// BindingDigest identifies the exact bindings that contributed to the saved
+// revision. The resolved graph alone cannot distinguish a removed binding
+// from a literal. Unbound stacks keep their original snapshot encoding.
+func (s *Site) BindingDigest(stack string) string {
+	bindings := s.bindings(stack)
+	if len(bindings) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(bindings, json.Deterministic(true))
+	if err != nil {
+		panic("site: encoding bindings: " + err.Error())
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+}
+
 // Resolve fills site references after evaluation and before the capabilities,
 // observation and revision digest are computed. Errors leave g untouched.
 func (s *Site) Resolve(stack string, g *graph.Graph) error { return s.bind(stack, g, false) }
 
 // CheckResolved rechecks saved inputs against the operator's current values.
 // Never rewrite an approved graph.
-func (s *Site) CheckResolved(stack string, g *graph.Graph) error { return s.bind(stack, g, true) }
+func (s *Site) CheckResolved(stack string, g *graph.Graph, savedDigest string) error {
+	if s.BindingDigest(stack) != savedDigest {
+		return fmt.Errorf("MAM-SITE-0307: site bindings for stack %q changed since planning; check the site's [[declaration.bind]] entries and plan again", stack)
+	}
+	return s.bind(stack, g, true)
+}
 
 func (s *Site) bind(stack string, g *graph.Graph, saved bool) error {
-	if s == nil {
-		return nil
+	bindings := s.bindings(stack)
+	if len(bindings) == 0 {
+		return checkReferences(g)
 	}
-	for _, d := range s.Declarations {
-		if d.Stack != stack || len(d.Bind) == 0 {
-			continue
+	if err := s.CheckDeclaration(stack, g); err != nil {
+		return err
+	}
+	next := *g
+	next.Resources = slices.Clone(g.Resources)
+	index := make(map[string]int, len(g.Resources))
+	for i, r := range g.Resources {
+		index[r.ID()] = i
+	}
+	for _, b := range bindings {
+		id := string(b.Kind) + " " + b.Name
+		i, ok := index[id]
+		if !ok || next.Resources[i].Provided == nil {
+			return fmt.Errorf("MAM-SITE-0307: missing %s for a site binding; restore it and plan again", id)
 		}
-		if err := s.CheckDeclaration(stack, g); err != nil {
+		p := *next.Resources[i].Provided
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(p.Spec, &fields); err != nil {
 			return err
 		}
-		next := *g
-		next.Resources = slices.Clone(g.Resources)
-		index := make(map[string]int, len(g.Resources))
-		for i, r := range g.Resources {
-			index[r.ID()] = i
+		var value string
+		if json.Unmarshal(fields[b.Field], &value) != nil || (!saved && value != b.reference()) || (saved && value != b.Value) {
+			return fmt.Errorf("MAM-SITE-0307: %s spec.%s does not match the site binding; declare %q and plan again", id, b.Field, b.reference())
 		}
-		for _, b := range d.Bind {
-			id := string(b.Kind) + " " + b.Name
-			i, ok := index[id]
-			if !ok || next.Resources[i].Provided == nil {
-				return fmt.Errorf("MAM-SITE-0307: missing %s for a site binding; restore it and plan again", id)
-			}
-			p := *next.Resources[i].Provided
-			var fields map[string]jsontext.Value
-			if err := json.Unmarshal(p.Spec, &fields); err != nil {
-				return err
-			}
+		if saved {
+			continue
+		}
+		data, err := json.Marshal(b.Value)
+		if err != nil {
+			return err
+		}
+		fields[b.Field] = data
+		raw, err := json.Marshal(fields, json.Deterministic(true))
+		if err != nil {
+			return err
+		}
+		v := jsontext.Value(raw)
+		if err := v.Canonicalize(); err != nil {
+			return err
+		}
+		p.Spec = v
+		next.Resources[i].Provided = &p
+	}
+	if err := checkReferences(&next); err != nil {
+		return err
+	}
+	if !saved {
+		if len(next.Canonical()) > graph.MaxDocumentBytes {
+			return fmt.Errorf("MAM-SITE-0307: resolved graph too large; split the stack")
+		}
+		*g = next
+	}
+	return nil
+}
+
+// Only exact self-references in top-level provider strings are reserved.
+// Match in canonical order so the diagnostic is stable even without a site.
+func checkReferences(g *graph.Graph) error {
+	for _, r := range g.Sorted() {
+		// Provider specs have already been canonicalized by graph.Decode.
+		if r.Provided == nil || !bytes.Contains(r.Provided.Spec, []byte("site:")) {
+			continue
+		}
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(r.Provided.Spec, &fields); err != nil {
+			return err
+		}
+		for _, field := range slices.Sorted(maps.Keys(fields)) {
 			var value string
-			if json.Unmarshal(fields[b.Field], &value) != nil || (!saved && value != b.reference()) || (saved && value != b.Value) {
-				return fmt.Errorf("MAM-SITE-0307: %s spec.%s does not match the site binding; declare %q and plan again", id, b.Field, b.reference())
+			b := Binding{Name: r.Name, Field: field}
+			if json.Unmarshal(fields[field], &value) == nil && value == b.reference() {
+				return fmt.Errorf("MAM-SITE-0307: %s spec.%s has an unresolved site reference; configure [[declaration.bind]] for this stack and plan again", r.ID(), field)
 			}
-			if saved {
-				continue
-			}
-			data, err := json.Marshal(b.Value)
-			if err != nil {
-				return err
-			}
-			fields[b.Field] = data
-			raw, err := json.Marshal(fields, json.Deterministic(true))
-			if err != nil {
-				return err
-			}
-			v := jsontext.Value(raw)
-			if err := v.Canonicalize(); err != nil {
-				return err
-			}
-			p.Spec = v
-			next.Resources[i].Provided = &p
 		}
-		if !saved {
-			if len(next.Canonical()) > graph.MaxDocumentBytes {
-				return fmt.Errorf("MAM-SITE-0307: resolved graph too large; split the stack")
-			}
-			*g = next
-		}
-		return nil
 	}
 	return nil
 }

@@ -178,6 +178,7 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	snap.Stack = res.Stack
+	snap.BindingDigest = site.BindingDigest(res.Stack)
 	snap.AddProvided(provided)
 	p := plan.BuildFor(res.Graph, snap, pol, site.Providers().DigestWith(rt.Refs()))
 	if site != nil {
@@ -310,7 +311,7 @@ func applyPlan(ctx context.Context, st *store.Store, site *sitedef.Site, digest 
 	if err := site.CheckDeclaration(in.Snapshot.Stack, in.Revision); err != nil {
 		return applyResult{}, err
 	}
-	if err := site.CheckResolved(in.Snapshot.Stack, in.Revision); err != nil {
+	if err := site.CheckResolved(in.Snapshot.Stack, in.Revision, in.Snapshot.BindingDigest); err != nil {
 		return applyResult{}, err
 	}
 	programs, err := st.PlanPrograms(ctx, p.Digest)
