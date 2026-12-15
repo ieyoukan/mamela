@@ -78,3 +78,20 @@ func TestNodeRefusalsRoundTripAndAreAbsentWithoutOne(t *testing.T) {
 		t.Fatalf("a refusal does not round-trip: %+v", got.NodeRefusals)
 	}
 }
+
+func TestBindingDigestRoundTrip(t *testing.T) {
+	s := Empty(time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC))
+	s.Stack = "app"
+	original := s.Digest()
+	if strings.Contains(string(s.Canonical()), "bindingDigest") {
+		t.Fatal("unbound snapshots must keep their original encoding")
+	}
+	s.BindingDigest = "sha256:" + strings.Repeat("a", 64)
+	got, err := Decode(s.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Digest() == original || got.Digest() != s.Digest() || got.BindingDigest != s.BindingDigest {
+		t.Fatal("bindings must survive replay and affect the snapshot digest")
+	}
+}

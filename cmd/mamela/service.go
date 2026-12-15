@@ -133,6 +133,13 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	rt.SetClaims(claims)
+	site, err := loadSite(o.SitePath)
+	if err != nil {
+		return nil, err
+	}
+	if err := site.Resolve(res.Stack, res.Graph); err != nil {
+		return nil, err
+	}
 	if err := rt.CheckGraph(res.Graph); err != nil {
 		return nil, err
 	}
@@ -144,10 +151,6 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 
-	site, err := loadSite(o.SitePath)
-	if err != nil {
-		return nil, err
-	}
 	if err := site.CheckDeclaration(res.Stack, res.Graph); err != nil {
 		return nil, err
 	}
@@ -175,6 +178,7 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 		return nil, err
 	}
 	snap.Stack = res.Stack
+	snap.BindingDigest = site.BindingDigest(res.Stack)
 	snap.AddProvided(provided)
 	p := plan.BuildFor(res.Graph, snap, pol, site.Providers().DigestWith(rt.Refs()))
 	if site != nil {
@@ -305,6 +309,9 @@ func applyPlan(ctx context.Context, st *store.Store, site *sitedef.Site, digest 
 		return applyResult{}, told{fmt.Sprintf("MAM-REC-0001: %v\n  hint: the stored plan or its inputs changed; do not apply it, make a new plan", err)}
 	}
 	if err := site.CheckDeclaration(in.Snapshot.Stack, in.Revision); err != nil {
+		return applyResult{}, err
+	}
+	if err := site.CheckResolved(in.Snapshot.Stack, in.Revision, in.Snapshot.BindingDigest); err != nil {
 		return applyResult{}, err
 	}
 	programs, err := st.PlanPrograms(ctx, p.Digest)

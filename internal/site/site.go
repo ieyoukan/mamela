@@ -53,6 +53,7 @@ type Site struct {
 type Declaration struct {
 	Stack   string             `toml:"stack"`
 	Require graph.Requirements `toml:"require"`
+	Bind    []Binding          `toml:"bind"`
 }
 
 // CheckDeclaration holds both new and saved plans to the current site.
@@ -190,6 +191,9 @@ func (s *Site) Validate() error {
 			bad("empty or duplicate declaration stack %q", d.Stack)
 		}
 		seenStacks[d.Stack] = true
+		if err := d.validateBindings(); err != nil {
+			bad("declaration %q: %v", d.Stack, err)
+		}
 		if err := d.Require.Validate(); err != nil {
 			bad("declaration %q: %v", d.Stack, err)
 		}

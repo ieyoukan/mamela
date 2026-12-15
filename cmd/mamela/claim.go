@@ -17,6 +17,7 @@ func runClaim(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs := flag.NewFlagSet("mamela claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	db := fs.String("db", envOr("MAMELA_DB", defaultDB), "state database (SQLite)")
+	sitePath := addSiteFlag(fs)
 	providersFile := addProvidersFlag(fs)
 	confirm := fs.Bool("confirm", false, "record it")
 	tf := addToolFlags(fs)
@@ -46,6 +47,13 @@ func runClaim(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if res.Stack == "" {
 		return report(stderr, errors.New(`the Pome has no name: give it one in Pome.toml ([pome] name = "...") to claim objects for it`))
+	}
+	site, err := loadSite(*sitePath)
+	if err != nil {
+		return report(stderr, err)
+	}
+	if err := site.Resolve(res.Stack, res.Graph); err != nil {
+		return report(stderr, err)
 	}
 	st, err := openStore(ctx, *db)
 	if err != nil {

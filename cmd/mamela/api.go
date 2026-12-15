@@ -192,6 +192,13 @@ func (b *apiBackend) Revision(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", errors.New(hidden(err.Error(), dir))
 	}
+	site, err := loadSite(b.sitePath)
+	if err != nil {
+		return "", errors.New(hidden(err.Error(), dir))
+	}
+	if err := site.Resolve(res.Stack, res.Graph); err != nil {
+		return "", errors.New(hidden(err.Error(), dir))
+	}
 	return res.Graph.Digest(), nil
 }
 
