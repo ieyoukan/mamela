@@ -38,6 +38,11 @@ func (f *pomeFiles) checkRequirements(g *graph.Graph) error {
 	if err != nil {
 		return invalid(err.Error())
 	}
+	for _, key := range meta.Keys() {
+		if !graph.ValidRequirementKey(key) {
+			return invalid(fmt.Sprintf("invalid key %q: use lowercase ASCII letters and underscores", key))
+		}
+	}
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return invalid(fmt.Sprintf("unknown key %q", keys[0]))
 	}

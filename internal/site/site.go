@@ -152,6 +152,11 @@ func Load(path string) (*Site, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	for _, key := range md.Keys() {
+		if strings.EqualFold(key[0], "declaration") && !graph.ValidRequirementKey(key) {
+			return nil, fmt.Errorf("%s: invalid declaration key %q: use lowercase ASCII letters and underscores", path, key)
+		}
+	}
 	if und := md.Undecoded(); len(und) > 0 {
 		keys := make([]string, len(und))
 		for i, k := range und {

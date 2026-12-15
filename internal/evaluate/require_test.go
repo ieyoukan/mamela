@@ -51,7 +51,18 @@ func TestRequirements(t *testing.T) {
 			t.Errorf("expected %q in %v", tc.part, err)
 		}
 	}
-	for _, rule := range []string{"", "[", requiredTestVM + "extra = 1\n", strings.Replace(requiredTestVM, "/v1", "/v2", 1), requiredTestVM + requiredTestVM[strings.Index(requiredTestVM, "[[require]]"):], strings.Replace(requiredTestVM, "NodeService", "Typo", 1), strings.Repeat(" ", 65537)} {
+	for _, rule := range []string{
+		"", "[", requiredTestVM + "extra = 1\n",
+		strings.Replace(requiredTestVM, "/v1", "/v2", 1),
+		requiredTestVM + requiredTestVM[strings.Index(requiredTestVM, "[[require]]"):],
+		strings.Replace(requiredTestVM, "NodeService", "Typo", 1),
+		strings.Repeat(" ", 65537),
+		requiredTestVM + `Fields = ["size"]`,
+		strings.Replace(requiredTestVM, "require]]", "Require]]", 1),
+		strings.Replace(requiredTestVM, "schema =", "Schema =", 1),
+		`schema = "mamela-require/v1"
+require = [{provider="test", kind="TestVM", names=["web"], fields=["size"], Fields=["enabled"]}]`,
+	} {
 		_, err := decode(rule, complete)
 		var ee *Error
 		if !errors.As(err, &ee) || ee.Code != CodeRequirementsInvalid {

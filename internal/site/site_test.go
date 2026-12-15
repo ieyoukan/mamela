@@ -182,7 +182,17 @@ fields = ["size"]
 	if err := exampleSite(t).CheckDeclaration("other", &graph.Graph{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{rule + rule, strings.Replace(rule, "size", "", 1), strings.Replace(rule, "example.invalid/app", "", 1), "\n[[declaration]]\nstack='app'\n"} {
+	for _, bad := range []string{
+		rule + rule,
+		strings.Replace(rule, "size", "", 1),
+		strings.Replace(rule, "example.invalid/app", "", 1),
+		"\n[[declaration]]\nstack='app'\n",
+		rule + `Fields = ["cpu"]`,
+		strings.ReplaceAll(rule, "declaration", "Declaration"),
+		strings.Replace(rule, "stack =", "Stack =", 1),
+		strings.Replace(rule, "require]]", "Require]]", 1),
+		strings.Replace(rule, "names =", `"nameſ" =`, 1),
+	} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("accepted %s", bad)
 		}

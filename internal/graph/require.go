@@ -23,6 +23,19 @@ type Requirement struct {
 	NodeKinds []Kind   `toml:"node_kinds"`
 }
 
+// ValidRequirementKey checks the spelling of a TOML key path, never its values.
+// The TOML decoder also matches struct fields by Unicode case folding, so
+// fields and Fields could both set the same field in map iteration order.
+// The decoder's unused-key check separately rejects unknown names.
+func ValidRequirementKey(path []string) bool {
+	for _, part := range path {
+		if part == "" || strings.Trim(part, "abcdefghijklmnopqrstuvwxyz_") != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate rejects ambiguous rules and misspelt node kinds.
 func (rs Requirements) Validate() error {
 	if len(rs) == 0 {
