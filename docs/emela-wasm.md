@@ -74,3 +74,15 @@ go run ./cmd/mamela eval --json examples/homelab | jq .
 - emela コンパイラはネイティブに動き、サンドボックスの外にある。悪意あるソースに対しては、コンテナや専用ユーザーでのビルドが必要。
 - fuel（命令数）による制限は使っていない。時間制限で足りているが、マシンの速さに依存しない制限が要るなら検討する。
 - Linux arm64 向けの emela バイナリは公開されていない（macOS arm64 と Linux x86_64 のみ）。
+
+## Emela 0.29.1
+
+2026-12-15 に評価器の固定版を 0.29.1 に上げた。公開済みの Pome の
+`emela = "0.29.0"` はそのまま使える。Control Plane のバイナリを更新する際は
+同じ版の `mamela toolchain install` で専用のディレクトリに用意し、
+`MAMELA_TOOLCHAIN_DIR` とバイナリを一緒に切り替える。切り戻しも両方を戻す。
+`mamela toolchain status` で固定値と照合できる。
+
+0.29.1 でも複数の effect を持つ capability を、より少ない effect を受け取る
+handler の init に直接渡すと、型検査を通った後のビルドで失敗する場合がある。
+公開版での回避策は、先に引数の型を絞った関数を呼んでその中で handler を開くこと。
