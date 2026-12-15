@@ -322,6 +322,7 @@ site（`mamela.site.toml`、`mamela-site/v1`）の規則に合わない変更。
 | MAM-SITE-0304 | 作るマシンのネットワーク（seed の `network`）を site が許さない。範囲外の固定アドレス、許されていない DHCP。plan の時点で止め（何も保存しない）、apply でも seed を作る前にもう一度確かめる | site の `network.static_first`–`static_last` の中のアドレスを宣言する。`network.dhcp = true` なら `Dhcp` でもよい |
 | MAM-SITE-0305 | プロバイダーの変更が、site の 1 台あたりの予算（vCPU、メモリ、ディスク）を超える。どのパラメータが大きさを決めるかは、運用者の選んだカタログ（`measures`）が決める。plan の時点で止め、apply でも送る前に確かめる | 宣言の大きさを予算の中にする。予算（`[budget]`）を広げるなら、理由を書いて人がレビューする |
 | MAM-SITE-0306 | サイトに未登録のスタックか、必須の宣言が足りない | Pome 名と [サイトの条件](declaration-requirements.md)を確認して宣言を戻し、再計画する |
+| MAM-SITE-0307 | 参照または保存済みの値がサイトの指定と一致しない | [サイトの設定](declaration-requirements.md)と宣言の参照を確認し、再計画する |
 
 以前の LAB-0304・LAB-0305 と同じ番号にしてある。
 

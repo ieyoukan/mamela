@@ -69,6 +69,9 @@ func runAct(ctx context.Context, args []string, stdout, stderr io.Writer) (code 
 	if err != nil {
 		return report(stderr, err)
 	}
+	if err := site.Resolve(res.Stack, res.Graph); err != nil {
+		return report(stderr, err)
+	}
 	st, err := openStore(ctx, *db)
 	if err != nil {
 		return report(stderr, err)
