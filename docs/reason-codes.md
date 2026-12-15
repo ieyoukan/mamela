@@ -38,6 +38,8 @@ Mamela が止まったり拒否したりしたときに表示するコード。�
 | MAM-EVAL-0506 | `contentFrom` のファイルが大きすぎる（その member の上限: `NodeFile` 256 KiB、manifest 64 KiB）、または 1 回の評価で読む中身の合計が 4 MiB を超えた | ファイルを小さくする。大きなものは sha256 で固定したダウンロード（`NodeArtifact`）か、HelmChart のマニフェスト |
 | MAM-EVAL-0601 | 宣言が sha256 を書かずに任せた URL（`Mamela.artifact_pinned`、`key_sha256` が `""` の `Mamela.AptRepo`、K3s の `server_pinned` など）が、`mamela.sum` にない。URL とリソースを示す（評価は何も取得しない） | 版を変えて URL が変わった、`mamela.sum` をコミットし忘れた。`mamela pin <pome-dir>` を実行し、表示と差分を確かめ、宣言と同じコミットにする（[gitops.md](gitops.md)） |
 | MAM-EVAL-0602 | `mamela.sum` の形が違う（同じ URL の 2 行、URL の順でない、コメント、空行、CR、別の形の行、https でない URL、リンク、4 MiB 超）。何も評価しない | 手で直さない。git から戻す（`git checkout -- mamela.sum`）か、消して `mamela pin <pome-dir>` で書き直す（すべて取得し直すので、足された sha256 を配布元のものと照合する） |
+| MAM-EVAL-0701 | `mamela.require.toml` が読めないか形式違反 | [必須項目](declaration-requirements.md)の schema、名前、キー、ファイルの種類を確認する |
+| MAM-EVAL-0702 | 必須の資源、フィールド、ノード上の種類がない | 宣言を戻すか、管理範囲の変更をレビューする |
 
 MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resources/3 (NodeFile web/file/etc/app.conf) spec.contentFrom`）とともに、ほかの問題と一緒に出る（`mamela check --json` の診断も同じ）。MAM-EVAL-0602 は、ビルドの前に `mamela.sum` を読んだところで止める。MAM-EVAL-0601 は、Graph にほかの問題がないときだけ、足りない URL をすべて並べて出す（不正な宣言のために `mamela pin` を勧めない）。
 
@@ -319,6 +321,7 @@ site（`mamela.site.toml`、`mamela-site/v1`）の規則に合わない変更。
 |---|---|---|
 | MAM-SITE-0304 | 作るマシンのネットワーク（seed の `network`）を site が許さない。範囲外の固定アドレス、許されていない DHCP。plan の時点で止め（何も保存しない）、apply でも seed を作る前にもう一度確かめる | site の `network.static_first`–`static_last` の中のアドレスを宣言する。`network.dhcp = true` なら `Dhcp` でもよい |
 | MAM-SITE-0305 | プロバイダーの変更が、site の 1 台あたりの予算（vCPU、メモリ、ディスク）を超える。どのパラメータが大きさを決めるかは、運用者の選んだカタログ（`measures`）が決める。plan の時点で止め、apply でも送る前に確かめる | 宣言の大きさを予算の中にする。予算（`[budget]`）を広げるなら、理由を書いて人がレビューする |
+| MAM-SITE-0306 | サイトに未登録のスタックか、必須の宣言が足りない | Pome 名と [サイトの条件](declaration-requirements.md)を確認して宣言を戻し、再計画する |
 
 以前の LAB-0304・LAB-0305 と同じ番号にしてある。
 

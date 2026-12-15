@@ -57,6 +57,8 @@ and Pome cache Mamela uses. Mamela runs only the exact
 emela and wasmtime of [`toolchain.lock`](toolchain.lock): another build could turn the same
 declaration into a different graph.
 
+Use [declaration requirements](docs/declaration-requirements.md) to reject a missing machine, an omitted provider field or a missing node kind. Commit `mamela.require.toml` with the stack for offline checks. An operator can enforce the minimum independently at plan and apply with `[[declaration]]` in the site file.
+
 ## Develop
 
 With [mise](https://mise.jdx.dev/):

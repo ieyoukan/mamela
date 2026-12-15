@@ -36,18 +36,23 @@ const (
 	// mamela.sum, the sha256 of what a declaration downloads (sums.go).
 	CodeSumMissing   Code = "MAM-EVAL-0601" // the declaration leaves a sha256 to mamela.sum, which does not have it
 	CodeSumMalformed Code = "MAM-EVAL-0602" // mamela.sum is not the file mamela pin writes
+
+	// Assertions in mamela.require.toml.
+	CodeRequirementsInvalid Code = "MAM-EVAL-0701"
+	CodeRequiredDeclaration Code = "MAM-EVAL-0702"
 )
 
 // Stage is the step of evaluation that failed.
 type Stage string
 
 const (
-	StageToolchain Stage = "toolchain"
-	StageBuild     Stage = "build"
-	StageInspect   Stage = "inspect"
-	StageRun       Stage = "run"
-	StageCompare   Stage = "compare"
-	StageSums      Stage = "sums" // mamela.sum
+	StageToolchain    Stage = "toolchain"
+	StageBuild        Stage = "build"
+	StageInspect      Stage = "inspect"
+	StageRun          Stage = "run"
+	StageCompare      Stage = "compare"
+	StageRequirements Stage = "requirements"
+	StageSums         Stage = "sums" // mamela.sum
 )
 
 // Error is an evaluation failure written for a person.
