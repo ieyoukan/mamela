@@ -346,6 +346,7 @@ mamelacd（`internal/gitops`）が、GitHub や自分の判断について出す
 | MAM-GIT-0702 | `capability_expansion = "host"`: capability が増えた（または分からない: 古い API、まだ基準がない）plan を、push では承認しない | Control Plane のホストで差分を読み、`mamela approve <digest>`（次の poll で apply する）。以後はそれが基準になる |
 | MAM-GIT-0703 | Control Plane の局所 API が capability を返さない（mamela が ADR 0021 より古い）。`capability_expansion = "host"` のときだけ 1 度出し、push は何も承認しない | Control Plane の mamela を mamelacd と同じ版にする |
 | MAM-GIT-0704 | capability が増えたことを webhook に送れなかった。1 分おきに 5 回まで送り直し、あきらめたら 1 度だけ出す。poll は止めない | `notify_webhook_file` の URL と webhook の側を確かめる。差分は commit status とログにある |
+| MAM-GIT-0705 | `mamelacd caps` が現在の保存済み plan と基準を比較できない | `dirs`、`state_db` と実行ユーザーを確認する。初回や古い API では両方の版を確かめ、正常な poll 後に再確認する |
 
 ## MAM-HEALTH — 健康（ADR 0020）
 

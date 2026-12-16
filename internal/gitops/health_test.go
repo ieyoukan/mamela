@@ -452,3 +452,16 @@ func TestPostWebhook(t *testing.T) {
 		t.Error("no file")
 	}
 }
+
+func TestHealthNotificationRetainsReason(t *testing.T) {
+	e := Engine{Config: Config{Repo: "me/infra"}}
+	rec := DirHealth{Dir: "infra", State: "degraded", Notified: "ok", Summary: "degraded: guard warns…", Reasons: "EXAMPLE-01 guard: " + strings.Repeat("x", 150) + " zero resources requested"}
+	n := e.notification(rec)
+	if n.Summary != rec.Summary || n.Text != n.Content || !strings.Contains(n.Text, "ok -> degraded") || !strings.Contains(n.Text, "zero resources requested") {
+		t.Errorf("notification: %+v", n)
+	}
+	rec.Reasons += strings.Repeat("例", 2000)
+	if text := e.notification(rec).Content; len([]rune(text)) != 1900 || !strings.HasSuffix(text, "…") {
+		t.Errorf("long message length %d", len([]rune(text)))
+	}
+}

@@ -262,11 +262,28 @@ func (e *Engine) notification(rec DirHealth) Notification {
 	if prev != "" {
 		text = fmt.Sprintf("Mamela %s %s: %s -> %s", e.Config.Repo, rec.Dir, prev, rec.Summary)
 	}
-	if r := []rune(text); len(r) > 1900 {
-		text = string(r[:1899]) + "…"
+	// The GitHub summary has only 140 characters. Retain the diagnostic
+	// from the same, already redacted report when the summary was cut off.
+	if strings.Contains(rec.Summary, "…") && len(reasons) > 0 {
+		text = fmt.Sprintf("Mamela %s %s · health ", e.Config.Repo, rec.Dir)
+		if prev != "" {
+			text += prev + " -> "
+		}
+		text += rec.State
+		for _, r := range reasons {
+			text += "\n" + r.Code + " " + r.Message
+		}
 	}
+	text = boundedNotification(text)
 	return Notification{Content: text, Text: text, Repo: e.Config.Repo, Dir: rec.Dir, Commit: rec.SHA, State: rec.State, Previous: prev,
 		Since: time.UnixMilli(rec.SinceMs).UTC().Format(time.RFC3339), Summary: rec.Summary, Reasons: reasons}
+}
+
+func boundedNotification(text string) string {
+	if r := []rune(text); len(r) > 1900 {
+		return string(r[:1899]) + "…"
+	}
+	return text
 }
 
 // notify posts a notification: with Engine.Notify when set (tests), else to the webhook.

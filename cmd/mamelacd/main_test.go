@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -255,4 +256,60 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestCapsReadsOnlyTheRecordedPlan(t *testing.T) {
+	s := newSite(t)
+	if err := os.Remove(s.token); err != nil {
+		t.Fatal(err)
+	}
+	check := func(dir string, want int, substr string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if got := run(t.Context(), []string{"caps", "--config", s.config, "--dir", dir}, &out, &stderr); got != want || !strings.Contains(out.String()+stderr.String(), substr) || (want != 0 && out.Len() > 0) {
+			t.Fatalf("exit %d, stdout %q, stderr %q", got, &out, &stderr)
+		}
+	}
+	check("", 2, "--dir")
+	check("missing", 1, "not configured")
+	check("infra", 1, "MAM-GIT-0705")
+	if _, err := os.Stat(s.db); !os.IsNotExist(err) {
+		t.Fatalf("caps created a database: %v", err)
+	}
+	ctx := t.Context()
+	db, err := gitops.OpenStore(ctx, s.db, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := gitops.Head{Dir: "infra", SHA: "new", State: gitops.HeadInSync, Digest: "exact", Revision: "revision"}
+	if err := db.SetHead(ctx, "me/infra", h); err != nil {
+		t.Fatal(err)
+	}
+	p := gitops.Plan{Repo: "me/infra", Dir: "infra", Digest: h.Digest, Revision: h.Revision, AtHead: true, SHA: "earlier", CapsKnown: true}
+	if err := db.SavePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	check("infra", 1, "MAM-GIT-0705")
+	if err := db.SetCaps(ctx, "me/infra", gitops.DirCaps{Dir: "infra", BaseSHA: "previous", Base: []string{"operation Guest demo: restart"}}); err != nil {
+		t.Fatal(err)
+	}
+	check("infra", 0, "- operation Guest demo: restart")
+	check("infra", 0, "Saved plan exact at earlier")
+	for i, bad := range []gitops.Plan{
+		{Repo: p.Repo, Dir: p.Dir, Revision: p.Revision},
+		{Repo: p.Repo, Dir: p.Dir, Revision: "different", CapsKnown: true},
+		{Repo: p.Repo, Dir: "another", Revision: p.Revision, CapsKnown: true},
+		{Repo: "different/infra", Dir: p.Dir, Revision: p.Revision, CapsKnown: true},
+	} {
+		bad.Digest = fmt.Sprintf("bad-%d", i)
+		h.Digest = bad.Digest
+		if err := db.SavePlan(ctx, bad); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetHead(ctx, p.Repo, h); err != nil {
+			t.Fatal(err)
+		}
+		check("infra", 1, "MAM-GIT-0705")
+	}
 }

@@ -97,6 +97,28 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
 - **取得し直して確かめる:** `mamela pin --verify <pome-dir>` は、`mamela.sum` のすべての URL を取得し直して照合する（何も書かない）。公開済みのファイルが変わっていれば `MAM-PIN-0302`。
 - **手で直さない:** `mamela.sum` は道具のファイルで、形が違えば（重複、順序、コメント、未知の行）評価が `MAM-EVAL-0602` で止まる。git から戻すか、消して `mamela pin` で書き直す。
 
+<a id="reading-alerts"></a>
+## 通知を受け取ったら
+
+| 見るもの | 分かること |
+|---|---|
+| `mamela/capabilities: <dir>` | 宣言で可能な操作や必要になり得る権限の差分。success は比較結果の通知に使う。 |
+| `mamela/<dir>` | 同期状況や承認待ち。実行した操作は Control Plane の計画と操作記録でも確認する。 |
+| `mamela/health: <dir>` | 観測した健康状態。共有基盤の警告で、同期済みの複数の宣言が同時に degraded になることがある。unknown では対象の健全性を確認できない。 |
+
+ホスト上で mamelacd の実行ユーザーとして、設定ファイルと対象ディレクトリを指定する。次は架空の例。
+
+```sh
+mamelacd status --config /etc/mamelacd/mamelacd.toml
+mamelacd caps --config /etc/mamelacd/mamelacd.toml --dir prod/web
+```
+
+`mamelacd caps` はローカルの SQLite を読み取り専用で開く。GitHub、Control Plane、Emela や古い Pome のキャッシュに接続する必要はない。現在の先頭が参照する保存済み plan と現在の基準を比較し、追加行と削除行をすべて出す。比較不能なら `MAM-GIT-0705` で止まる。同じ revision の plan を使い回すと、先頭と plan のコミットが異なる場合がある。古い通知を調べるときは両端の SHA を確認し、基準が進んでいたらログか当時の checkout での `mamela check --diff` を使う。
+
+- `permission +2/-1` は権限を表す行の増減。操作や対象パスの変更でも両方に数える。実際の付与範囲はプロバイダー側の ACL と guard で照合する。`operation` のマイナスは可能な操作の一覧から外れたことを表す。削除や停止の実行記録は操作履歴で確認する。`order` は更新順序などの制約。
+- 初回の同期済み状態を基準にできる。基準よりできることが増えたときは、差分のない plan で同期済みになっても基準を進めない。次の通知に同じ行が含まれる場合がある。各通知の数字は合算しない。
+- 通知の plan 状態は評価時点のもの。再送の間に状況が変わる場合がある。変更日時、対象、影響と最新の plan を確認する。通知を消すために承認したり、DB を書き換えたりしない。
+
 ## 宣言ができることの変化（`mamela.caps`、`capability_expansion`、ADR 0021）
 
 宣言ができること（capability: 宣言する資源、至りうる操作、プロバイダーの権限とその場所、mamelet に許す動作とその条件、拡張が守る順番）は、Control Plane が評価したツリーから計算する。`mamela caps <pome-dir>` が同じものを出す。
@@ -184,7 +206,7 @@ mamelacd は、正常に待っているあいだは何も出さない。それ�
 - **commit status:** 先頭のコミットに `mamela/health: <dir>` を付ける。deploy の `mamela/<dir>` とは別の context である。ok と unknown は success、degraded と unhealthy は failure で、description は最も悪い資源の最初の理由（140 文字まで、`; +N more`）。同じ説明は 2 度付けない。トークンの権限は Commit statuses だけでよい。
 - **ログ:** 状態が変わったときだけ、1 行（`mamelacd: health of lab/k3s: ok -> unhealthy after 3h0m0s: ...`）。最初の確認も 1 行。聞けなかったとき（API が答えない、評価できない）は、同じ理由を 1 度だけ（`MAM-HEALTH-0401`）。
 - **`mamelacd status`:** 各宣言の状態、いつからか、最後に見た時刻、悪い理由、通知が残っているかを出す。健康が悪くても、`mamelacd status` の終了コードは変わらない（mamelacd 自身の健康だけを言う）。
-- **通知（任意）:** `notify_webhook_file` に webhook の URL を 1 行で置く（所有者 `mamelacd`、0600。URL は秘密で、ログにもエラーにも出さない。送るたびに読み直すので、入れ替えに再起動は要らない）。状態が変わると、JSON を POST する。`content`（Discord）と `text`（Slack）に同じ 1 行（`Mamela you/infra lab/k3s: ok -> unhealthy: ...`）、ほかに `repo`・`dir`・`commit`・`state`・`previous`・`since`・`summary`・`reasons`。
+- **通知（任意）:** `notify_webhook_file` に webhook の URL を 1 行で置く（所有者 `mamelacd`、0600。URL は秘密で、ログにもエラーにも出さない。送るたびに読み直すので、入れ替えに再起動は要らない）。状態が変わると、JSON を POST する。`content`（Discord）と `text`（Slack）に同じメッセージ（短い要約に収まらないときは理由を含め最大 1,900 文字）、ほかに `repo`・`dir`・`commit`・`state`・`previous`・`since`・`summary`・`reasons`。
   - 新しい状態は、`notify_settle`（既定 30 分）続いてから送る。閾値の近くで行き来する健康（ホストの空きメモリが guard の最小値の前後にあるなど）を、行き来のたびに送らない。続く前に前に送った状態に戻れば、何も送らない。`unhealthy` だけは待たずに送る。commit status とログは、確認ごとに今の状態を出す（待たない）。`mamelacd status` は、待っている変わり目と、いつまで続けば送るかを出す。
   - 宣言ごとに 5 分に 1 度まで。その間に揺れたら、5 分後の状態だけを送る（前に送った状態に戻っていれば何も送らない）。
   - 送れなければ、1 分おきに 5 回まで送り直し、あきらめたらログに 1 度出す（`MAM-GIT-0601`）。poll は止めない。
