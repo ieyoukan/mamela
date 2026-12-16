@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # Identify the last merged update even after unrelated changes.
       - name: Compare the three mirrors with upstream
         run: node scripts/emela-skills.mjs --update
       - name: Prepare a review branch when the instructions changed
@@ -34,8 +35,12 @@ jobs:
             echo 'All three Emela skills are current.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # An unrelated commit upstream must not produce a second branch for the same files.
-          digest=$(git ls-files --stage -- "${files[@]}" | git hash-object --stdin)
+          # Reuse a pending candidate across unrelated commits. Start a new comparison
+          # after a merged update, even if upstream returns to a previous version.
+          digest=$({
+            git log -1 --format=%H HEAD -- .github/emela-skills.lock.json "${files[@]}"
+            git ls-files --stage -- "${files[@]}"
+          } | git hash-object --stdin)
           branch="automation/emela-skills-${digest:0:16}"
           gh auth setup-git
           existing=$(git ls-remote --heads origin "refs/heads/$branch")
