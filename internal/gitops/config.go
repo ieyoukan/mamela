@@ -74,6 +74,9 @@ type Config struct {
 	// of its own (mamela/health: <dir>) and in the log when it changes; it approves, blocks and
 	// applies nothing.
 	HealthInterval string `toml:"health_interval"`
+	// HealthStatus controls only the GitHub health status description.
+	// "state" withholds diagnostics from this channel, "summary" is the default.
+	HealthStatus string `toml:"health_status"`
 	// NotifyWebhookFile is a file that holds a webhook's URL (a secret, like the token): a change of
 	// a declaration's health is posted there as JSON (with content and text for Discord and Slack).
 	// Empty: no notification (the commit status and the log only).
@@ -137,6 +140,8 @@ func (c Config) Check() error {
 		return fmt.Errorf("capability_expansion %q: %q (the default) or %q", c.CapabilityExpansion, ExpansionPush, ExpansionHost)
 	case c.ExpansionNeedsHost() && !c.PushSync():
 		return fmt.Errorf("capability_expansion = %q needs sync = %q (it says what a push does not approve; with approvals by comment, an approver reads the capabilities in the plan's comment)", ExpansionHost, SyncPush)
+	case c.HealthStatus != "" && c.HealthStatus != "state" && c.HealthStatus != "summary":
+		return fmt.Errorf("health_status %q: expected state or summary (the default)", c.HealthStatus)
 	case c.MamelaSocket == "":
 		return fmt.Errorf("mamela_socket is required (the Control Plane's local API, `mamela api --socket`)")
 	case c.StateDB == "":
