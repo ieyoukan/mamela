@@ -191,9 +191,15 @@ func (e *Engine) capsMessage(n CapsNotification, p api.Planned, d capset.Diff) s
 	if headState(p) == HeadInSync {
 		b.WriteString("Plan was in sync. No changes planned.")
 	} else {
-		fmt.Fprintf(&b, "Plan at evaluation (%s) · %d changes (%d deletions), %d blocked, %d waiting, %d held.", headState(p), p.Changes, p.Removals, p.Blocked, p.Waiting, p.Held)
+		fmt.Fprintf(&b, "Plan at evaluation (%s) · %d changes, %d blocked, %d waiting, %d held. Deletion entries across all states %d.", headState(p), p.Changes, p.Blocked, p.Waiting, p.Held, p.Removals)
 	}
 	switch {
+	case p.Blocked > 0:
+		b.WriteString(" Resolve the block before approval.")
+	case p.Changes == 0 && p.Held > 0:
+		b.WriteString(" Observe-only entries remain on hold.")
+	case p.Changes == 0 && p.Waiting > 0:
+		b.WriteString(" Waiting for observations or dependencies.")
 	case p.Removals > 0:
 		b.WriteString(" Deletions require host approval.")
 	case e.Config.ExpansionNeedsHost():

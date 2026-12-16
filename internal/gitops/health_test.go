@@ -465,3 +465,22 @@ func TestHealthNotificationRetainsReason(t *testing.T) {
 		t.Errorf("long message length %d", len([]rune(text)))
 	}
 }
+
+func TestClippedHealthKeepsWorstBeforeReasonAndTextLimits(t *testing.T) {
+	r := health.Report{State: health.Unhealthy, Counts: health.Counts{Unhealthy: 1, Degraded: 22}}
+	for range 22 {
+		r.Entries = append(r.Entries, health.Entry{Subject: "A", State: health.Degraded, Reasons: []health.Reason{{Code: "WARN", Message: strings.Repeat("w", 150)}}})
+	}
+	rec := DirHealth{State: "unhealthy", Reasons: reasonLines(r)}
+	r.Entries = append(r.Entries, health.Entry{Subject: "Z", Name: "fatal", State: health.Unhealthy, Reasons: []health.Reason{{Code: "DOWN", Message: strings.Repeat("f", 160) + " failure detail"}}})
+	rec.Summary = health.Summary(r, 140)
+	var e Engine
+	if text := e.notification(rec).Content; !strings.Contains(text, "fatal") {
+		t.Fatalf("old records lost summary: %q", text)
+	}
+	rec.Reasons = reasonLines(r)
+	n := e.notification(rec)
+	if len(n.Reasons) != 20 || n.Reasons[0].Code != "DOWN" || !strings.Contains(n.Text, "failure detail") || len([]rune(n.Text)) > 1900 {
+		t.Fatalf("lost most severe diagnosis: %s", n.Text)
+	}
+}

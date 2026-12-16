@@ -300,10 +300,15 @@ func TestCapsMessagePlanStates(t *testing.T) {
 		{api.Planned{Changes: 1}, "pending", "trusted push"},
 		{api.Planned{Changes: 1, Removals: 1}, "pending", "host approval"},
 		{api.Planned{Changes: 1, Blocked: 1}, "blocked", "1 blocked"},
+		{api.Planned{Removals: 1, Blocked: 1}, "blocked", "Resolve the block"},
+		{api.Planned{Removals: 1, Held: 1}, "held", "Observe-only"},
 		{api.Planned{Waiting: 1}, "waiting", "1 waiting"},
 		{api.Planned{Held: 1}, "held", "1 held"},
 	} {
 		msg := e.capsMessage(CapsNotification{}, tc.p, capset.Diff{Added: []capset.Item{capset.ItemOf("permission observing: example Read")}})
+		if tc.p.Removals > 0 && tc.p.Changes == 0 && (strings.Contains(msg, "host approval") || !strings.Contains(msg, "Deletion entries across all states 1")) {
+			t.Error(msg)
+		}
 		if strings.Contains(msg, "in sync") || !strings.Contains(msg, tc.state) || !strings.Contains(msg, tc.policy) {
 			t.Error(msg)
 		}
