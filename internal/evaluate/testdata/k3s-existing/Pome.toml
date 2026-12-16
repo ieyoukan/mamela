@@ -5,7 +5,7 @@ emela = "0.29.0"
 
 [dependencies]
 "github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
-"github.com/ieyoukan/mamela/pome/k3s" = "v0.3.0"
+"github.com/ieyoukan/mamela/pome/k3s" = "v0.3.1"
 "github.com/emela-lang/x/dynamic" = "v0.5.1"
 
 [replace]

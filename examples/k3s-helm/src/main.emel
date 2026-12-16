@@ -1,0 +1,59 @@
+# A k3s server that installs Argo CD with its Helm chart. The HelmChart's YAML is written by
+# `K3s.Helm` (with x/yaml) from typed values, instead of by hand: generating text in Emela, while
+# the graph, the plan and Mamela's checks stay those of the hand-written manifest (ADR 0023). The
+# plan shows the whole YAML, which the server applies with cluster-admin rights.
+# Evaluating it only prints the desired state; it changes nothing.
+
+import Mamela
+import K3s
+import K3s.Helm
+import Ec2.{Instance}
+import Std.Dynamic.{Encode}
+
+# The chart's values. Each field is a key of the values, as it is named.
+type ArgoValues(crds: Crds) derive Encode
+
+type Crds(install: Bool, keep: Bool) derive Encode
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    server = Ec2.provider(providers, |ec2| {
+      ec2.launch(
+        Instance(
+          name: "k3s-server",
+          image_id: "ami-0123456789abcdef0",
+          instance_type: "t3.medium",
+          subnet_id: "subnet-0123456789abcdef0",
+          security_group_id: "sg-0123456789abcdef0",
+          root_device: "/dev/sda1",
+          disk_gib: 20,
+        ),
+      )
+    })
+    with k3s = nodes.Nodes([server], ["NodeK3s", "NodeK3sManifest"]) {
+      K3s.machine(k3s, server, |r| {
+        # A placeholder sha256: the example is only evaluated. A real declaration writes
+        # `r.server_pinned(version)` and runs `mamela pin` (mamela.sum).
+        r.server("v1.33.5+k3s1", "0000000000000000000000000000000000000000000000000000000000000000")
+        r.manifest("argocd", argocd())
+      })
+    }
+    with m = nodes.Machine(server) {
+      Mamela.running(m, "k3s")
+    }
+  })
+}
+
+fn argocd() -> String {
+  Helm.manifest_with(
+    Helm.Chart(
+      name: "argo-cd",
+      repo: "https://argoproj.github.io/argo-helm",
+      chart: "argo-cd",
+      version: "7.7.0",
+      target_namespace: "argocd",
+      create_namespace: True,
+    ),
+    ArgoValues(crds: Crds(install: True, keep: True)),
+  )
+}

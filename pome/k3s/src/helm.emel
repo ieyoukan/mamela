@@ -1,0 +1,74 @@
+## Helm charts that k3s's Helm controller installs, as manifest text: `import K3s.Helm`.
+##
+##     r.manifest("argocd", Helm.manifest_with(Helm.Chart(name: "argo-cd", ...), Values(...)))
+##
+## These functions only write YAML (with x/yaml) and declare nothing. The declaration gives the text
+## to `K3s.Manifests.manifest`, so the graph, the plan and Mamela's checks are those of the same
+## hand-written manifest: the server applies it with cluster-admin rights, and the plan shows the
+## whole text and waits for an approval (ADR 0023). The same arguments always give the same bytes.
+
+import Std.Map
+import Std.Dynamic.{Dynamic, Text, Bool, Fields, Encode}
+import Yaml
+
+## A `HelmChart` (helm.cattle.io/v1) in kube-system, named `name`, which installs `chart` of
+## `version` from the repository `repo` into `target_namespace` (created when `create_namespace`).
+pub type Chart(
+  name: String,
+  repo: String,
+  chart: String,
+  version: String,
+  target_namespace: String,
+  create_namespace: Bool,
+)
+
+## The YAML of `c`, without values.
+pub fn manifest(c: Chart) -> String {
+  document(c, "")
+}
+
+## As `manifest`, with the chart's values: a record that derives `Encode` (`Std.Dynamic`), each field
+## a key of the values as it is named (`type Values(replicas: Int) derive Encode`), or a
+## `Std.Dynamic.Dynamic` for keys a record cannot name. They go into `valuesContent` as YAML.
+pub fn manifest_with[V: Encode](c: Chart, values: V) -> String {
+  document(c, Yaml.encode(values))
+}
+
+fn document(c: Chart, values: String) -> String {
+  missing = [
+    ("name", c.name),
+    ("repo", c.repo),
+    ("chart", c.chart),
+    ("version", c.version),
+    ("target_namespace", c.target_namespace),
+  ].filter(|(_, v): (String, String)| v == "").map(|(k, _): (String, String)| k)
+  if !List.is_empty(missing) {
+    panic(
+      "K3s.Helm chart #{c.name}: #{List.join(missing, ", ")} is empty: write every field of Helm.Chart; the version pins the chart, so that what the server installs changes only with an approved plan",
+    )
+  }
+  required = [
+    ("chart", Text(c.chart)),
+    ("repo", Text(c.repo)),
+    ("targetNamespace", Text(c.target_namespace)),
+    ("version", Text(c.version)),
+  ]
+  optional = [
+    if c.create_namespace { [("createNamespace", Bool(True))] } else { [] },
+    if values == "" { [] } else { [("valuesContent", Text(values))] },
+  ]
+  Yaml.to_string(
+    object(
+      [
+        ("apiVersion", Text("helm.cattle.io/v1")),
+        ("kind", Text("HelmChart")),
+        ("metadata", object([("name", Text(c.name)), ("namespace", Text("kube-system"))])),
+        ("spec", object([required, ..optional].flat_map(|x| x))),
+      ],
+    ),
+  )
+}
+
+fn object(fields: List[(String, Dynamic)]) -> Dynamic {
+  Fields(Map.from_list(fields))
+}

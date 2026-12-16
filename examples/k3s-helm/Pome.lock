@@ -1,0 +1,30 @@
+# Written by `emela pome`. Do not edit.
+version = 1
+
+[[pome]]
+path = "github.com/emela-lang/x/base64"
+version = "v0.1.3"
+commit = "5522d7e8210db0ccd1c1b628918fedf6766ac7d0"
+hash = "h1:CL4yIkk7JKH2soo51HUql0NajChWb3/nNrDfPaxlgWw="
+manifest = "h1:5Oz8hDKfqUHjU/+lmMdz/dNqktAeycSc/Y1/rSHOFl4="
+
+[[pome]]
+path = "github.com/emela-lang/x/dynamic"
+version = "v0.5.1"
+commit = "cc5ea4eba1f8cd0f9a58cd38404a8eec8ad22d49"
+hash = "h1:EWy8OP5x9A7Oqg8t4hIYg0Z/B7HNNDKlcQcyLu3YXrM="
+manifest = "h1:pz74Fi9eTQ+s6L6O1Fgf9D7AaRDqS+LbSZBRkwkLfoM="
+
+[[pome]]
+path = "github.com/emela-lang/x/json"
+version = "v0.3.1"
+commit = "cc5ea4eba1f8cd0f9a58cd38404a8eec8ad22d49"
+hash = "h1:0bzw/1B73xWZ2/b7QtEIEq9W23Djwx6rOunUnRpIIwA="
+manifest = "h1:DNiPwwNFjTdMcEaHiJI4TGlTjeixmO8hEUTIfse3I94="
+
+[[pome]]
+path = "github.com/emela-lang/x/yaml"
+version = "v0.2.1"
+commit = "5522d7e8210db0ccd1c1b628918fedf6766ac7d0"
+hash = "h1:KgTwRbjSPTQj0lC2GEvpWMNfqC99lF6DQxWARd+emts="
+manifest = "h1:RoLIPwTSl9KBOA/V2LQTKLPE3bFEcj3mn5eWsjXmrUU="

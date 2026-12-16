@@ -70,7 +70,8 @@ for dir in examples/*/ examples/*/pome/; do
   (cd "$dir" && emela check)
 done
 
-step "mamela: evaluate the example twice (determinism)"
+step "mamela: evaluate the examples twice (determinism)"
 go run ./cmd/mamela eval --twice examples/homelab
+go run ./cmd/mamela eval --twice examples/k3s-helm
 
 printf '\nall checks passed\n'
