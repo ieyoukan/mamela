@@ -13,6 +13,8 @@ import Yaml
 
 ## A `HelmChart` (helm.cattle.io/v1) in kube-system, named `name`, which installs `chart` of
 ## `version` from the repository `repo` into `target_namespace` (created when `create_namespace`).
+## Use an exact major.minor.patch, optionally with a prerelease. A version
+## selects a chart in a repository. It does not authenticate the archive.
 pub type Chart(
   name: String,
   repo: String,
@@ -31,7 +33,11 @@ pub fn manifest(c: Chart) -> String {
 ## a key of the values as it is named (`type Values(replicas: Int) derive Encode`), or a
 ## `Std.Dynamic.Dynamic` for keys a record cannot name. They go into `valuesContent` as YAML.
 pub fn manifest_with[V: Encode](c: Chart, values: V) -> String {
-  document(c, Yaml.encode(values))
+  data = values.to_dynamic()
+  data match {
+    Fields(_) -> document(c, Yaml.to_string(data))
+    _ -> panic("K3s.Helm requires a mapping for values. Pass a record or Std.Dynamic.Fields.")
+  }
 }
 
 fn document(c: Chart, values: String) -> String {
@@ -41,10 +47,15 @@ fn document(c: Chart, values: String) -> String {
     ("chart", c.chart),
     ("version", c.version),
     ("target_namespace", c.target_namespace),
-  ].filter(|(_, v): (String, String)| v == "").map(|(k, _): (String, String)| k)
+  ].filter(|(_, v): (String, String)| v.trim() == "").map(|(k, _): (String, String)| k)
   if !List.is_empty(missing) {
     panic(
-      "K3s.Helm chart #{c.name}: #{List.join(missing, ", ")} is empty: write every field of Helm.Chart; the version pins the chart, so that what the server installs changes only with an approved plan",
+      "K3s.Helm chart #{c.name}: #{List.join(missing, ", ")} is empty: write every field of Helm.Chart",
+    )
+  }
+  if !exact_version(c.version) {
+    panic(
+      "K3s.Helm requires an exact chart version such as 7.7.0 or 7.7.0-rc.1. Ranges can select a different release without a change to the manifest.",
     )
   }
   required = [
@@ -71,4 +82,35 @@ fn document(c: Chart, values: String) -> String {
 
 fn object(fields: List[(String, Dynamic)]) -> Dynamic {
   Fields(Map.from_list(fields))
+}
+
+# Helm also accepts ranges. Never turn those into apparently pinned charts.
+fn exact_version(v: String) -> Bool {
+  v.split("-") match {
+    [base, ..suffix] -> {
+      core = base.split(".") match {
+        [a, b, c] -> [a, b, c].all(number)
+        _         -> False
+      }
+      core && (suffix == [] || suffix.join("-").split(".").all(identifier))
+    }
+    [] -> False
+  }
+}
+
+fn digit(c: Int) -> Bool {
+  c >= 48 && c <= 57
+}
+
+fn number(v: String) -> Bool {
+  v != "" && (v == "0" || !v.starts_with("0")) && v.code_points().all(digit)
+}
+
+fn identifier(v: String) -> Bool {
+  points = v.code_points()
+  if points.all(digit) {
+    number(v)
+  } else {
+    points.all(|c| digit(c) || c == 45 || c >= 65 && c <= 90 || c >= 97 && c <= 122)
+  }
 }

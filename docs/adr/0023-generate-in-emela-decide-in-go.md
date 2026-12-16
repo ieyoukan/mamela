@@ -22,7 +22,7 @@
 
 ### 1. 線引き：宣言の入力だけで決まる生成は Emela、観測・承認・権限の判断は Go
 
-Emela に置いてよいのは、**宣言の入力だけで結果が決まり、何も宣言しない純粋な関数**である。観測した実状態に依存するもの、承認の対象を決めるもの、権限を確かめるものは Go に残す。
+Go から Emela に移す生成処理は、**宣言の入力だけで結果が決まり、値を返す純粋な関数**にする。その値を受け取り、渡された範囲の effect で宣言するのがレシピと provider の handler である（ADR 0016 §7、0017、0022）。観測した実状態に依存するもの、承認の対象を決めるもの、権限を確かめるものは Go に残す。
 
 | 処理 | 置き場所 | 条件 |
 |---|---|---|
@@ -34,7 +34,7 @@ Emela に置いてよいのは、**宣言の入力だけで結果が決まり、
 | 純粋な差分計算 | 当面 Go | 4 の条件がそろうまで移さない |
 | 実行計画の生成 | Go | 削除・所有権・ポリシー・承認の digest は Go が決める |
 | Proxmox などの API の実行 | provider のプログラム | 利用者の Emela からは実行しない（AGENTS.md、ADR 0006） |
-| SSH・apt の実行 | mamelet | 利用者の Emela からは実行しない |
+| apt・systemctl などの固定コマンドの実行 | mamelet | 利用者の Emela からは実行しない |
 | 最終的な権限の検証 | Go | 信頼するホストに残す |
 
 ### 2. 生成したものは、既存の effect と kind を通す
@@ -71,7 +71,7 @@ Emela に置いてよいのは、**宣言の入力だけで結果が決まり、
 | runtime：状態と操作の記録 | Go | `internal/store`、`internal/state`、`internal/reconcile` |
 | runtime：安全の判断 | Go | `internal/policy`、`internal/plan`、`internal/graph`（検証） |
 | core：リソース、Graph、capability | Emela | `pome/mamela` |
-| core：ロールと生成 | Emela | `pome/k3s`（`K3s.Helm`）、`pome/apt` |
+| core：ロールと生成 | Emela | `pome/k3s`（`K3s.Helm`） |
 | core：planner | （4 の条件待ち） | `internal/plan` |
 | cmd | Go | `cmd/mamela`、`cmd/mamelet`、`cmd/mamelacd` |
 
@@ -79,7 +79,7 @@ Emela に置いてよいのは、**宣言の入力だけで結果が決まり、
 
 ### 6. go.mod の依存は、この方針では減らない
 
-toml、sqlite、x/sys は runtime に残る。`aws-sdk-go-v2` と `smithy-go` は、SigV4 を Go の標準ライブラリ（`crypto/hmac`、`crypto/sha256`）で書き直せば外せる。これは Pome と関係のない別の変更とする。
+toml、sqlite、x/sys は runtime に残る。依存数を減らすことだけを理由に署名などを再実装しない。`aws-sdk-go-v2` と `smithy-go` は、SigV4 を Go の標準ライブラリ（`crypto/hmac`、`crypto/sha256`）で書き直せば外せる。これは Pome と関係のない別の変更とする。
 
 ### 7. 受け入れたら AGENTS.md に足すこと
 
@@ -107,6 +107,10 @@ r.manifest("argocd", Helm.manifest_with(
 - **キーの名前。** `derive Encode` は record のフィールド名をそのままキーにする。camelCase のフィールド名（`imageTag`）は書ける。識別子にならないキー（`app.kubernetes.io/name`、`-` を含むもの）は record で書けないので、`Std.Dynamic.Dynamic` で書く。
 - **依存。** K3s を使う宣言は、`x/yaml` と `x/base64` v0.1.3（v0.1.1 から上がる）を引き込む。`x/yaml` v0.2.1 は Emela 0.29.1 で古い guard の書き方の警告（W1401）を出すが、ビルドは通る。
 - **名前の衝突。** `x/dynamic` の `Dynamic` と `Std.Dynamic` は別の型で、Emela には import の別名がない。そのため生成器は別のモジュール（`K3s.Helm`）に置いた。Mamela の Pome が `Std.Json`・`Std.Dynamic` に移るまでは、生成器は別モジュールに置く。
+
+### 何が固定されるか
+
+[Helm の version](https://helm.sh/docs/helm/helm_install/) には範囲指定もある。この生成器では `7.7.0` や `7.7.0-rc.1` の形だけを受け付け、values はマッピングに限る。承認の対象は宣言した manifest の本文である。チャートのアーカイブの内容や配布元の信頼性まで保証するには、別途検証が要る。values は plan に表示されるので秘密を含めない。
 
 ## 互換
 

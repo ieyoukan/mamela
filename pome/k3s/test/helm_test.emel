@@ -62,3 +62,25 @@ fn an_unpinned_chart_is_a_defect() {
   }
   assert d.contains("K3s.Helm chart argo-cd: version is empty: write every field of Helm.Chart")
 }
+
+@test
+fn only_exact_chart_versions_are_accepted() {
+  c = argo()
+  ["*", "latest", "1.2", "^7.7.0", "7.*.0", ">=7.0.0", "1.0.0 ", "1.02.3", "1.2.3-"].each(|v| {
+    d = Exit.attempt(|| Helm.manifest(Helm.Chart(version: v, ..c))) match {
+      Exit.Success(_)     -> ""
+      Exit.Failure(cause) -> Cause.to_string(cause)
+    }
+    assert d.contains("requires an exact chart version")
+  })
+  assert Helm.manifest(Helm.Chart(version: "7.7.0-rc.1", ..c)).contains("version: 7.7.0-rc.1")
+}
+
+@test
+fn values_must_be_a_mapping() {
+  d = Exit.attempt(|| Helm.manifest_with(argo(), "not a mapping")) match {
+    Exit.Success(_)     -> ""
+    Exit.Failure(cause) -> Cause.to_string(cause)
+  }
+  assert d.contains("requires a mapping")
+}
