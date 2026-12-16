@@ -48,6 +48,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    # retry_max = 3                 # やり直す回数の上限（既定 3、0 から 20）。同じ変更が戻ってくる（stale、または apply して plan がまだ同じ）回数の上限にも使う（retry_max + 1 回で止まる）
    # self_heal = true              # sync = "push" のとき、ずれを戻す plan を作者の名前で承認する
    # pull_requests = false        # sync = "push" で PR を使わないとき。PR を読まない（トークンに Pull requests の権限が要らない）
+   # health_status = "state"     # GitHub の健康表示を状態のみに制限（既定 "summary"）
    # health_interval = "10m"      # 各宣言の健康を見る間隔（既定 10m、1m 以上、"0" で見ない）。apply の後にもすぐ見る（下の「健康を見続ける」）
    # notify_webhook_file = "/etc/mamelacd/webhook-url"   # 健康の変わり目を POST する webhook の URL を置いたファイル（秘密。所有者 mamelacd、0600）
    # notify_settle = "30m"        # 新しい健康の状態がこれだけ続いてから通知する（既定 30m、"0" ですぐ、24h まで）。unhealthy は待たない
@@ -180,8 +181,10 @@ mamelacd は、正常に待っているあいだは何も出さない。それ�
 
 `health_interval`（既定 10 分）ごとと、apply のすぐ後に、ブランチの先頭の各宣言の健康を `mamela api` に聞く。`mamela health <pome-dir>` と同じ処理で、観測し、プロバイダーの guard を実行し（読み取りだけ）、何も保存せず、何も変えない。信頼しない先頭と評価できない先頭は聞かない。
 
+公開リポジトリでは、設定例の `health_status = "state"` を勧める。既定の `"summary"` では、理由に含まれるホスト名や使用量が GitHub の commit status から読める場合がある。`"state"` を指定すると、次の正常な健康チェックから `mamela/health: <dir>` の説明を `ok`、`unknown`、`degraded`、`unhealthy` のいずれかに限定する。成功・失敗の判定は変わらない。過去の status は残る。ディレクトリ名、他の status、PR コメント、通知先、ログやローカルの表示は別途公開範囲を確認する。
+
 - **健康とは:** 資源ごとの `ok`・`degraded`（動いているが、見るべきことがある）・`unhealthy`（すべきことをしていない）・`unknown`（分からない）と、理由コード（`MAM-HEALTH-*`、プロバイダーの `PVE-*` など）。出どころは、プロバイダー（返すものだけ。返さないプロバイダーの資源は `unknown`）、ノード拡張（既存の k3s: k3s が動いていない、node が Ready でない、etcd が読めない・メンバーが healthy でない・宣言の server と違う、版上げの失敗）、本体の規則（mamelet が報告しない・報告が古い・revision を拒む、`running` と宣言したサービスが動いていない、guard の warn・block）。宣言全体は、最も悪い資源の状態になる（`unknown` は、何も言わないだけなので、ほかに状態があれば数えない）。
-- **commit status:** 先頭のコミットに `mamela/health: <dir>` を付ける。deploy の `mamela/<dir>` とは別の context である。ok と unknown は success、degraded と unhealthy は failure で、description は最も悪い資源の最初の理由（140 文字まで、`; +N more`）。同じ説明は 2 度付けない。トークンの権限は Commit statuses だけでよい。
+- **commit status:** 先頭のコミットに `mamela/health: <dir>` を付ける。deploy の `mamela/<dir>` とは別の context である。ok と unknown は success、degraded と unhealthy は failure で、既定の description は最も悪い資源の最初の理由（140 文字まで、`; +N more`）。同じ説明は 2 度付けない。トークンの権限は Commit statuses だけでよい。
 - **ログ:** 状態が変わったときだけ、1 行（`mamelacd: health of lab/k3s: ok -> unhealthy after 3h0m0s: ...`）。最初の確認も 1 行。聞けなかったとき（API が答えない、評価できない）は、同じ理由を 1 度だけ（`MAM-HEALTH-0401`）。
 - **`mamelacd status`:** 各宣言の状態、いつからか、最後に見た時刻、悪い理由、通知が残っているかを出す。健康が悪くても、`mamelacd status` の終了コードは変わらない（mamelacd 自身の健康だけを言う）。
 - **通知（任意）:** `notify_webhook_file` に webhook の URL を 1 行で置く（所有者 `mamelacd`、0600。URL は秘密で、ログにもエラーにも出さない。送るたびに読み直すので、入れ替えに再起動は要らない）。状態が変わると、JSON を POST する。`content`（Discord）と `text`（Slack）に同じ 1 行（`Mamela you/infra lab/k3s: ok -> unhealthy: ...`）、ほかに `repo`・`dir`・`commit`・`state`・`previous`・`since`・`summary`・`reasons`。

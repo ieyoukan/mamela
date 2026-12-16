@@ -161,15 +161,26 @@ func (e *Engine) recordHealth(ctx context.Context, rec DirHealth, had bool, head
 	}
 	rec.CheckedMs, rec.SHA, rec.Summary, rec.Error = now, head, summary, ""
 	rec.Reasons = reasonLines(r)
-	if rec.StatusSHA != head || rec.StatusDesc != summary {
-		if err := e.GitHub.Status(ctx, head, statusOfHealth(r.State), healthContext(dir), summary); err != nil {
+	// Deduplicate by what was published. A varying measurement can stay
+	// visible locally without turning every observation into a public post.
+	description := summary
+	if e.Config.HealthStatus == "state" {
+		switch r.State {
+		case health.OK, health.Unknown, health.Degraded, health.Unhealthy:
+			description = state
+		default:
+			description = string(health.Unknown)
+		}
+	}
+	if rec.StatusSHA != head || rec.StatusDesc != description {
+		if err := e.GitHub.Status(ctx, head, statusOfHealth(r.State), healthContext(dir), description); err != nil {
 			e.logf("mamelacd: the health status of %s at %s: %v", dir, short(head), err)
 			if fatal(err) {
 				e.Store.SetHealth(ctx, e.Config.Repo, rec)
 				return err
 			}
 		} else {
-			rec.StatusSHA, rec.StatusDesc = head, summary
+			rec.StatusSHA, rec.StatusDesc = head, description
 		}
 	}
 	return e.Store.SetHealth(ctx, e.Config.Repo, rec)
