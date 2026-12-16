@@ -1,0 +1,86 @@
+import Lib
+import Helm
+import Mamela
+import Std.Exit
+import Std.Cause
+import Std.Dynamic.{Encode}
+
+type Values(replicas: Int, image_tag: String) derive Encode
+
+fn argo() -> Helm.Chart {
+  Helm.Chart(
+    name: "argo-cd",
+    repo: "https://argoproj.github.io/argo-helm",
+    chart: "argo-cd",
+    version: "7.7.0",
+    target_namespace: "argocd",
+    create_namespace: True,
+  )
+}
+
+@test
+fn a_chart_without_values() {
+  assert Helm.manifest(argo())
+    == "apiVersion: helm.cattle.io/v1\nkind: HelmChart\nmetadata:\n  name: argo-cd\n  namespace: kube-system\nspec:\n  chart: argo-cd\n  createNamespace: true\n  repo: \"https://argoproj.github.io/argo-helm\"\n  targetNamespace: argocd\n  version: 7.7.0\n"
+}
+
+@test
+fn values_go_into_values_content_as_yaml() {
+  text = Helm.manifest_with(argo(), Values(replicas: 2, image_tag: "v2.13"))
+  assert text.contains("  valuesContent: \"image_tag: v2.13\\nreplicas: 2\\n\"\n")
+  assert text == Helm.manifest_with(argo(), Values(replicas: 2, image_tag: "v2.13"))
+}
+
+@test
+fn create_namespace_false_is_left_out() {
+  c = argo()
+  text = Helm.manifest(Helm.Chart(create_namespace: False, ..c))
+  assert !text.contains("createNamespace")
+}
+
+# The generated text is only the content of a manifest: the graph is that of the same text written
+# by hand, so Mamela's checks and the plan do not change (ADR 0023).
+@test
+fn the_graph_is_that_of_the_hand_written_manifest() {
+  declare = |content: String| Mamela.to_json(
+    Mamela.declare(|nodes, _providers| {
+      with k3s = nodes.Nodes([Mamela.Node(name: "s")], ["NodeK3s", "NodeK3sManifest"]) {
+        Lib.machine(k3s, Mamela.Node(name: "s"), |r| r.manifest("argocd", content))
+      }
+    }),
+  )
+  hand_written = "apiVersion: helm.cattle.io/v1\nkind: HelmChart\nmetadata:\n  name: argo-cd\n  namespace: kube-system\nspec:\n  chart: argo-cd\n  createNamespace: true\n  repo: \"https://argoproj.github.io/argo-helm\"\n  targetNamespace: argocd\n  version: 7.7.0\n"
+  assert declare(Helm.manifest(argo())) == declare(hand_written)
+}
+
+@test
+fn an_unpinned_chart_is_a_defect() {
+  c = argo()
+  d = Exit.attempt(|| Helm.manifest(Helm.Chart(version: "", ..c))) match {
+    Exit.Success(_)     -> ""
+    Exit.Failure(cause) -> Cause.to_string(cause)
+  }
+  assert d.contains("K3s.Helm chart argo-cd: version is empty: write every field of Helm.Chart")
+}
+
+@test
+fn only_exact_chart_versions_are_accepted() {
+  c = argo()
+  ["*", "latest", "1.2", "^7.7.0", "7.*.0", ">=7.0.0", "1.0.0 ", "1.02.3", "1.2.3-"].each(|v| {
+    d = Exit.attempt(|| Helm.manifest(Helm.Chart(version: v, ..c))) match {
+      Exit.Success(_)     -> ""
+      Exit.Failure(cause) -> Cause.to_string(cause)
+    }
+    assert d.contains("requires an exact chart version")
+  })
+  assert Helm.manifest(Helm.Chart(version: "7.7.0-rc.1", ..c)).contains("version: 7.7.0-rc.1")
+}
+
+@test
+fn values_must_be_a_mapping() {
+  d = Exit.attempt(|| Helm.manifest_with(argo(), "not a mapping")) match {
+    Exit.Success(_)     -> ""
+    Exit.Failure(cause) -> Cause.to_string(cause)
+  }
+  assert d.contains("requires a mapping")
+}

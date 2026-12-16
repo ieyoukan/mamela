@@ -37,6 +37,10 @@
 ## And a recipe is given the effects it needs: `Server` runs a server, `Agent` joins a cluster that
 ## it is given, and `Manifests` has the server apply manifests with cluster-admin rights, which within
 ## the cluster is as much as root on a node.
+##
+## `K3s.Helm` (`import K3s.Helm`) writes the YAML of a HelmChart from typed values, for
+## `Manifests.manifest`; it declares nothing, so the graph and the plan are those of the same
+## hand-written manifest (ADR 0023).
 
 import Mamela
 import Mamela.{Node}
