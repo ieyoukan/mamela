@@ -1,0 +1,48 @@
+name: Emela skills
+
+on:
+  schedule:
+    - cron: '17 22 * * *' # 07:17 JST
+  workflow_dispatch:
+
+# The repository does not allow Actions to create or approve pull requests.
+# Publish a candidate branch only. A maintainer opens the PR, which runs normal CI.
+permissions:
+  contents: write
+
+concurrency: emela-skills
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the three mirrors with upstream
+        run: node scripts/emela-skills.mjs --update
+      - name: Prepare a review branch when the instructions changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(.agents/skills/emela-{spec,implement,proposal}/SKILL.md)
+          git add -- .github/emela-skills.lock.json "${files[@]}"
+          if git diff --cached --quiet; then
+            echo 'All three Emela skills are current.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # An unrelated commit upstream must not produce a second branch for the same files.
+          digest=$(git ls-files --stage -- "${files[@]}" | git hash-object --stdin)
+          branch="automation/emela-skills-${digest:0:16}"
+          gh auth setup-git
+          existing=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -z "$existing" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'chore: refresh mirrored Emela skills'
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          echo "[Review the Emela skills and open a PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"

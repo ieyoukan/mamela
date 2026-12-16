@@ -27,10 +27,10 @@ Mamela is an early-stage, safety-first infrastructure controller, not the upstre
 ## Emela skills
 
 The upstream Emela skills are mirrored, unmodified, under `.agents/skills/`:
-- `emela-spec`: upstream language specification lookup, useful for language semantics. Its bundled command examples require an **Emela source checkout**, not the Mamela repository root.
-- `emela-proposal`: proposing **changes to Emela itself**, not routine Mamela design work.
+- `emela-spec`: upstream language specification lookup. Run `scripts/spec` in a current **Emela source checkout**. For Mamela's pinned compiler consult the matching release tag (v0.29.1 uses `python3 scripts/spec.py`).
+- `emela-proposal`: proposing **changes to Emela itself** in a checkout of [emela-lang/spec](https://github.com/emela-lang/spec), the canonical specification.
 - `emela-implement`: implementing accepted **Emela compiler/specification changes**; NOT a generic Mamela implementation skill.
 
 For normal Mamela development, use `mamela-dev` in `.agents/skills/mamela-dev/SKILL.md`. Consult upstream docs at https://github.com/emela-lang/emela/tree/main/spec and https://github.com/emela-lang/emela/blob/main/README.md before assuming Emela capabilities. The older `emela-lang/specification` repository describes the 0.1x language and is not the primary reference.
 
-Claude-facing `.claude/skills/` entries are symlinks to canonical `.agents/skills/` entries.
+Claude-facing `.claude/skills/` entries are symlinks to canonical `.agents/skills/` entries. Use `node scripts/emela-skills.mjs --update` to refresh the three mirrors together. Review upstream instructions and the lock before merging (see [development](docs/development.md#emela-skills)). The compiler version is set separately by `toolchain.lock`.

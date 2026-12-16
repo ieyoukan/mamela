@@ -30,6 +30,14 @@
 - **emela・wasmtime の更新:** `toolchain.lock` の版、各プラットフォームの url、アーカイブの sha256（リリースページの digest）、中の実行ファイルの sha256（`bin`）を書き換え、`mise.toml` の版を合わせて `mise lock --platform linux-x64,macos-arm64` で `mise.lock` を作り直し、`mise install && mise run check` を通す。例の graph digest がテストに固定されているので、評価結果が変わればそこで分かる。
 - **2026-11-10:** Wasmtime を 49.0.5 から 50.0.1 に上げた。全テストが通り、例の graph digest も変わらなかった。Node.js は 26（Active LTS）、CI のランナーは ubuntu-26.04 と macos-26（arm64）にした。開発ツールは mise に統一し、CI も `mise install` で入れる。
 
+## Emela skills
+
+Mamela の作業には `mamela-dev` を使う。上流の開発手順を調べるため、[emela-lang/emela](https://github.com/emela-lang/emela/tree/main/.agents/skills) の `emela-spec`・`emela-implement` と [emela-lang/spec](https://github.com/emela-lang/spec/tree/main/.agents/skills) の `emela-proposal` を原文のまま同梱する。Claude も同じファイルを参照する。
+
+- [Emela skills](https://github.com/ieyoukan/mamela/actions/workflows/emela-skills.yml) は毎日 07:17（日本時間）に両方の main を確認する。手動実行もできる。差分があれば `automation/emela-skills-…` ブランチを作る。同じ内容なら既存のブランチを使う。実行結果のリンクから PR を開き、指示の変更と `.github/emela-skills.lock.json` の出典を確認してマージする。Actions に PR 作成・承認権限は不要。
+- 手元ですぐ更新するには `node scripts/emela-skills.mjs --update` を実行する。対象は上記 3 件だけで、コミットと SHA-256 を記録する。配布元のファイル構成が変わったら同期を止め、対象を見直す。`node scripts/emela-skills.mjs --check` はオフラインで内容とリンクを検査する。通常のテストや宣言の評価で上流を取得することはない。
+- 上流の開発版には未リリースの機能もある。宣言の挙動は `toolchain.lock` と同じタグで確認する。仕様検索は Emela のソースツリーで行う（v0.29.1 は `python3 scripts/spec.py index effect`、現在の main は `scripts/spec index effect`）。プログラム用の `emela-write` は v0.29.1 に未収録。導入時は上流の案内どおりコンパイラと同じタグから取得する。
+
 ## ステップ 0: Emela / Wasmtime の PoC（ローカル） — 完了 (2026-11-08)
 
 目的: Emela v0.27 で **副作用なしに、決定的に**構成を評価し、Go で読み取れることを実証する。結果と分かった制約は [emela-wasm.md](emela-wasm.md)。
