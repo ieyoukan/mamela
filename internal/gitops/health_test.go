@@ -452,3 +452,35 @@ func TestPostWebhook(t *testing.T) {
 		t.Error("no file")
 	}
 }
+
+func TestHealthNotificationRetainsReason(t *testing.T) {
+	e := Engine{Config: Config{Repo: "me/infra"}}
+	rec := DirHealth{Dir: "infra", State: "degraded", Notified: "ok", Summary: "degraded: guard warns…", Reasons: "EXAMPLE-01 guard: " + strings.Repeat("x", 150) + " zero resources requested"}
+	n := e.notification(rec)
+	if n.Summary != rec.Summary || n.Text != n.Content || !strings.Contains(n.Text, "ok -> degraded") || !strings.Contains(n.Text, "zero resources requested") {
+		t.Errorf("notification: %+v", n)
+	}
+	rec.Reasons += strings.Repeat("例", 2000)
+	if text := e.notification(rec).Content; len([]rune(text)) != 1900 || !strings.HasSuffix(text, "…") {
+		t.Errorf("long message length %d", len([]rune(text)))
+	}
+}
+
+func TestClippedHealthKeepsWorstBeforeReasonAndTextLimits(t *testing.T) {
+	r := health.Report{State: health.Unhealthy, Counts: health.Counts{Unhealthy: 1, Degraded: 22}}
+	for range 22 {
+		r.Entries = append(r.Entries, health.Entry{Subject: "A", State: health.Degraded, Reasons: []health.Reason{{Code: "WARN", Message: strings.Repeat("w", 150)}}})
+	}
+	rec := DirHealth{State: "unhealthy", Reasons: reasonLines(r)}
+	r.Entries = append(r.Entries, health.Entry{Subject: "Z", Name: "fatal", State: health.Unhealthy, Reasons: []health.Reason{{Code: "DOWN", Message: strings.Repeat("f", 160) + " failure detail"}}})
+	rec.Summary = health.Summary(r, 140)
+	var e Engine
+	if text := e.notification(rec).Content; !strings.Contains(text, "fatal") {
+		t.Fatalf("old records lost summary: %q", text)
+	}
+	rec.Reasons = reasonLines(r)
+	n := e.notification(rec)
+	if len(n.Reasons) != 20 || n.Reasons[0].Code != "DOWN" || !strings.Contains(n.Text, "failure detail") || len([]rune(n.Text)) > 1900 {
+		t.Fatalf("lost most severe diagnosis: %s", n.Text)
+	}
+}

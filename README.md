@@ -13,8 +13,14 @@ Requires Go 1.27 on macOS arm64 or Linux x86_64 (the platforms Emela publishes b
 ```sh
 # From a Mamela checkout:
 scripts/install-toolchain.sh
+go run ./cmd/mamela toolchain
 go run ./cmd/mamela eval --twice examples/homelab
+go run ./cmd/mamela caps examples/homelab
 ```
+
+These commands need no provider credentials. The first installs the pinned tools and dependencies. The next three verify the tools, check that evaluating twice gives the same graph, and show the operations and permissions that the declaration can request. They make no infrastructure changes. Keep the example inside the checkout so its relative dependencies resolve.
+
+If you received a mamelacd notification, [compare the saved plan with its baseline](docs/gitops.md#reading-alerts). Deployment, capability changes, and health are reported independently. For Codex or Claude, the [Mamela skill](.agents/skills/mamela-dev/SKILL.md) also covers first use and alert review.
 
 A declaration is an Emela program whose `main` declares the desired state. A small one writes everything in `main`, and Emela infers the types, so there is nothing to annotate. This one declares an instance of the example EC2 provider with nginx installed and running (the same graph as `examples/homelab`):
 

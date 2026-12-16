@@ -33,6 +33,7 @@ const (
 	CodeCapsChanged  = "MAM-GIT-0701" // the head's capabilities differ from the baseline's
 	CodeCapsExpanded = "MAM-GIT-0702" // a push does not approve a plan whose capabilities expanded
 	CodeCapsUnknown  = "MAM-GIT-0703" // the Control Plane's API says nothing of capabilities
+	CodeCapsRead     = "MAM-GIT-0705" // a saved head plan and baseline could not be compared
 	CodeCapsNotify   = "MAM-GIT-0704" // an expansion could not be posted to the webhook
 )
 
@@ -93,7 +94,7 @@ func (h *headSync) capabilities(ctx context.Context, p api.Planned) error {
 		return err
 	}
 	h.caps = viewOf(rec, p.Capabilities)
-	if err := e.announceCaps(ctx, &rec, h.caps, h.sha, h.dir, p.Capabilities); err != nil {
+	if err := e.announceCaps(ctx, &rec, h.caps, h.sha, h.dir, p); err != nil {
 		return err
 	}
 	if headState(p) == HeadInSync && (h.caps.baseSHA == "" || len(h.caps.diff.Added) == 0) {
@@ -119,7 +120,8 @@ func (e *Engine) capsApplied(ctx context.Context, dir, sha string, p Plan) error
 
 // announceCaps says, once per head and capabilities, how they differ from the baseline: the log,
 // the commit status, and the webhook when they expanded.
-func (e *Engine) announceCaps(ctx context.Context, rec *DirCaps, v capsView, sha, dir string, lines []string) error {
+func (e *Engine) announceCaps(ctx context.Context, rec *DirCaps, v capsView, sha, dir string, p api.Planned) error {
+	lines := p.Capabilities
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	key := sha + " " + hex.EncodeToString(sum[:8])
 	if rec.Seen == key {
@@ -148,7 +150,7 @@ func (e *Engine) announceCaps(ctx context.Context, rec *DirCaps, v capsView, sha
 	if len(v.diff.Added) > 0 {
 		n := CapsNotification{Event: "capabilities", Repo: e.Config.Repo, Dir: dir, Commit: sha, Base: v.baseSHA, Summary: desc,
 			Added: itemLines(v.diff.Added), Removed: itemLines(v.diff.Removed)}
-		text := fmt.Sprintf("Mamela %s %s at %s can do more: %s", e.Config.Repo, dir, short(sha), desc)
+		text := e.capsMessage(n, p, v.diff)
 		n.Content, n.Text = text, text
 		body, err := json.Marshal(n, json.Deterministic(true))
 		if err != nil {
@@ -157,6 +159,58 @@ func (e *Engine) announceCaps(ctx context.Context, rec *DirCaps, v capsView, sha
 		rec.NotifyBody, rec.NotifyAttempts, rec.NotifyMs = string(body), 0, 0
 	}
 	return nil
+}
+
+// capsMessage describes the saved plan at the time of comparison. Its
+// delivery (or retry) can be later than an approval or an apply.
+func (e *Engine) capsMessage(n CapsNotification, p api.Planned, d capset.Diff) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Mamela %s %s at %s · declared capabilities vs %s\n", n.Repo, n.Dir, short(n.Commit), short(n.Base))
+	// The short commit status favors operation names. Also count permission
+	// and order lines even when the same side has operation changes.
+	group := func(items []capset.Item) map[capset.Section][]capset.Item {
+		groups := make(map[capset.Section][]capset.Item)
+		for _, it := range items {
+			groups[it.Section] = append(groups[it.Section], it)
+		}
+		return groups
+	}
+	added, removed := group(d.Added), group(d.Removed)
+	var counts []string
+	for _, section := range capset.Sections {
+		add, remove := len(added[section]), len(removed[section])
+		if add+remove > 0 {
+			counts = append(counts, fmt.Sprintf("%s +%d/-%d", section, add, remove))
+		}
+	}
+	b.WriteString(strings.Join(counts, ", ") + ". This notice grants no access.\n")
+	ops := capset.Diff{Added: added[capset.Operation], Removed: removed[capset.Operation]}
+	if !ops.Empty() {
+		b.WriteString("Operation entries · " + capset.Summary(ops, 240) + "\n")
+	}
+	if headState(p) == HeadInSync {
+		b.WriteString("Plan was in sync. No changes planned.")
+	} else {
+		fmt.Fprintf(&b, "Plan at evaluation (%s) · %d changes, %d blocked, %d waiting, %d held. Deletion entries across all states %d.", headState(p), p.Changes, p.Blocked, p.Waiting, p.Held, p.Removals)
+	}
+	switch {
+	case p.Blocked > 0:
+		b.WriteString(" Resolve the block before approval.")
+	case p.Changes == 0 && p.Held > 0:
+		b.WriteString(" Observe-only entries remain on hold.")
+	case p.Changes == 0 && p.Waiting > 0:
+		b.WriteString(" Waiting for observations or dependencies.")
+	case p.Removals > 0:
+		b.WriteString(" Deletions require host approval.")
+	case e.Config.ExpansionNeedsHost():
+		b.WriteString(" Pushes require host approval for changes with expanded capabilities.")
+	case e.Config.PushSync():
+		b.WriteString(" A trusted push may approve eligible changes.")
+	default:
+		b.WriteString(" Review the plan and approval status.")
+	}
+	b.WriteString("\nInspect the current diff with mamelacd caps --config <file> --dir <dir>")
+	return boundedNotification(b.String())
 }
 
 func itemLines(items []capset.Item) []string {

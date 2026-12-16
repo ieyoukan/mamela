@@ -186,15 +186,19 @@ func statusOfHealth(s health.State) string {
 // reasonLines are the reasons of what is not ok, one per line (at most 20), for status and the webhook.
 func reasonLines(r health.Report) string {
 	var lines []string
-	for _, e := range r.Entries {
-		if e.State != health.Degraded && e.State != health.Unhealthy {
-			continue
-		}
-		for _, reason := range e.Reasons {
-			if len(lines) == 20 {
-				return strings.Join(append(lines, "..."), "\n")
+	// Subject order alone could exhaust the limit on warnings before the
+	// first unhealthy subject, hiding the reason behind the summary.
+	for _, state := range []health.State{health.Unhealthy, health.Degraded} {
+		for _, e := range r.Entries {
+			if e.State != state {
+				continue
 			}
-			lines = append(lines, reason.Code+" "+e.Subject+": "+reason.Message)
+			for _, reason := range e.Reasons {
+				if len(lines) == 20 {
+					return strings.Join(append(lines, "..."), "\n")
+				}
+				lines = append(lines, reason.Code+" "+e.Subject+": "+reason.Message)
+			}
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -262,11 +266,33 @@ func (e *Engine) notification(rec DirHealth) Notification {
 	if prev != "" {
 		text = fmt.Sprintf("Mamela %s %s: %s -> %s", e.Config.Repo, rec.Dir, prev, rec.Summary)
 	}
-	if r := []rune(text); len(r) > 1900 {
-		text = string(r[:1899]) + "…"
+	// The GitHub summary has only 140 characters. Retain the diagnostic
+	// from the same, already redacted report when the summary was cut off.
+	if strings.Contains(rec.Summary, "…") && len(reasons) > 0 {
+		// Keep the leading summary for possibly mixed reports. Older
+		// daemons saved reasons in subject order, sometimes omitting
+		// the most severe one before the twenty-entry cutoff.
+		if rec.State == string(health.Degraded) || len(reasons) == 1 {
+			text = fmt.Sprintf("Mamela %s %s · health ", e.Config.Repo, rec.Dir)
+			if prev != "" {
+				text += prev + " -> "
+			}
+			text += rec.State
+		}
+		for _, r := range reasons {
+			text += "\n" + r.Code + " " + r.Message
+		}
 	}
+	text = boundedNotification(text)
 	return Notification{Content: text, Text: text, Repo: e.Config.Repo, Dir: rec.Dir, Commit: rec.SHA, State: rec.State, Previous: prev,
 		Since: time.UnixMilli(rec.SinceMs).UTC().Format(time.RFC3339), Summary: rec.Summary, Reasons: reasons}
+}
+
+func boundedNotification(text string) string {
+	if r := []rune(text); len(r) > 1900 {
+		return string(r[:1899]) + "…"
+	}
+	return text
 }
 
 // notify posts a notification: with Engine.Notify when set (tests), else to the webhook.

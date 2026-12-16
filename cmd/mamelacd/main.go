@@ -26,6 +26,9 @@ Usage:
   mamelacd status --config <mamelacd.toml>   what it is doing: the last poll, the next, each declaration
                                              and its health (exit 1 when it looks stopped, or its polls
                                              keep failing; not for a declaration's health)
+  mamelacd caps --config <mamelacd.toml> --dir <dir>
+                                             compare the saved head plan with its capability baseline
+                                             (local database only, no approval or apply)
   mamelacd repin --config <mamelacd.toml> --login <login>
                                              trust the GitHub account the login has now (after a rename)
   mamelacd version
@@ -36,7 +39,7 @@ the head of the branch. Planning, approving and applying are the Control Plane's
 Every health_interval it also sets each declaration's health as the commit status
 "mamela/health: <dir>" (ADR 0020); health decides nothing.
 
-A SIGHUP makes "run" read the token file again (systemctl kill -s HUP mamelacd); run "status" as the
+A SIGHUP makes "run" read the token file again (systemctl kill -s HUP mamelacd); run "status" and "caps" as the
 user mamelacd runs as.
 `
 
@@ -52,7 +55,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
-	case "run", "once", "status", "repin":
+	case "run", "once", "status", "caps", "repin":
 	case "version", "--version":
 		fmt.Fprintf(stdout, "mamelacd %s (%s)\n", version.Current(), api.Version)
 		return 0
@@ -67,23 +70,33 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mamelacd "+mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "", "the configuration (TOML)")
-	var login *string
+	var login, dir *string
+	if mode == "caps" {
+		dir = fs.String("dir", "", "the declaration directory as listed in dirs")
+	}
 	if mode == "repin" {
 		login = fs.String("login", "", "the GitHub login whose pinned account is forgotten")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if *configPath == "" || fs.NArg() != 0 || (login != nil && *login == "") {
+	if *configPath == "" || fs.NArg() != 0 || (login != nil && *login == "") || (dir != nil && *dir == "") {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	switch mode {
-	case "status", "repin":
+	case "status", "caps", "repin":
 		cfg, err := gitops.LoadConfig(*configPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "mamelacd: %v\n", err)
 			return 1
+		}
+		if mode == "caps" {
+			if err := gitops.ShowCapabilities(ctx, cfg, *dir, stdout); err != nil {
+				fmt.Fprintf(stderr, "mamelacd: %v\n", err)
+				return 1
+			}
+			return 0
 		}
 		if mode == "repin" {
 			if err := gitops.Repin(ctx, cfg, *login, stdout); err != nil {

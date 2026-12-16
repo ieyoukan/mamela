@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ieyoukan/mamela/internal/api"
+	"github.com/ieyoukan/mamela/internal/caps/capset"
 	"github.com/ieyoukan/mamela/internal/gitops/fakegithub"
 )
 
@@ -85,7 +87,7 @@ func TestCapabilitiesAreAnnounced(t *testing.T) {
 		t.Fatalf("the expanded head: %+v, want %q", s, want)
 	}
 	if len(*sent) != 1 || (*sent)[0].Event != "capabilities" || (*sent)[0].Commit != h2 || (*sent)[0].Base != h1 ||
-		len((*sent)[0].Added) != 4 || len((*sent)[0].Removed) != 0 || !strings.Contains((*sent)[0].Text, "can do more") {
+		len((*sent)[0].Added) != 4 || len((*sent)[0].Removed) != 0 || !strings.Contains((*sent)[0].Text, "declared capabilities vs "+short(h1)) {
 		t.Fatalf("the notification: %+v", *sent)
 	}
 	if logged(*logs, CodeCapsChanged) != 1 || len(f.m.applied) != 2 {
@@ -245,5 +247,70 @@ func TestCapabilityExpansionConfig(t *testing.T) {
 	c.Sync, c.CapabilityExpansion = SyncPush, ExpansionHost
 	if err := c.Check(); err != nil || !c.ExpansionNeedsHost() {
 		t.Errorf("host with sync = push: %v", err)
+	}
+}
+
+// A plan with no changes can still declare more capabilities. The baseline
+// stays put until an apply, even if the declaration remains in sync for days.
+func TestExpansionInSyncUsesSavedBaseline(t *testing.T) {
+	f, _, sent := capsFixture(t, true)
+	f.e.Config.CapabilityExpansion = ExpansionHost
+	f.m.capsOf = func(rev string) []string {
+		if rev == "v1" {
+			return []string{"operation Guest demo: shutdown", "permission Guest demo: set: example Edit on /pool"}
+		}
+		return []string{"permission Guest demo: set: example Edit on /demo", "permission Guest demo: set: example Port on /demo", "order update: one at a time"}
+	}
+	f.m.world = "v1"
+	base := f.push("v1", "alice")
+	f.once()
+	f.m.world = "v2"
+	sha := f.push("v2", "alice")
+	f.once()
+	f.once()
+	if len(*sent) != 1 || len(f.m.applied) != 0 || len(f.m.approved) != 0 {
+		t.Fatalf("notifications %v, applied %v, approved %v", *sent, f.m.applied, f.m.approved)
+	}
+	n := (*sent)[0]
+	for _, s := range []string{short(base), short(sha), "in sync", "No changes planned", "permission +2/-1", "operation +0/-1", "order +1/-0", "host approval", "mamelacd caps"} {
+		if !strings.Contains(n.Content, s) {
+			t.Errorf("missing %q in %q", s, n.Content)
+		}
+	}
+	if n.Text != n.Content || len(n.Added) != 3 || len(n.Removed) != 2 {
+		t.Fatalf("unexpected webhook: %+v", n)
+	}
+	var diff strings.Builder
+	if err := ShowCapabilities(t.Context(), f.e.Config, "infra", &diff); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{sha, base, "+ permission Guest demo: set: example Port on /demo", "- permission Guest demo: set: example Edit on /pool", "- operation Guest demo: shutdown"} {
+		if !strings.Contains(diff.String(), s) {
+			t.Errorf("missing %q in %q", s, diff.String())
+		}
+	}
+}
+
+func TestCapsMessagePlanStates(t *testing.T) {
+	e := Engine{Config: Config{Sync: SyncPush}}
+	for _, tc := range []struct {
+		p             api.Planned
+		state, policy string
+	}{
+		{api.Planned{Changes: 1}, "pending", "trusted push"},
+		{api.Planned{Changes: 1, Removals: 1}, "pending", "host approval"},
+		{api.Planned{Changes: 1, Blocked: 1}, "blocked", "1 blocked"},
+		{api.Planned{Removals: 1, Blocked: 1}, "blocked", "Resolve the block"},
+		{api.Planned{Removals: 1, Held: 1}, "held", "Observe-only"},
+		{api.Planned{Waiting: 1}, "waiting", "1 waiting"},
+		{api.Planned{Held: 1}, "held", "1 held"},
+	} {
+		msg := e.capsMessage(CapsNotification{}, tc.p, capset.Diff{Added: []capset.Item{capset.ItemOf("permission observing: example Read")}})
+		if tc.p.Removals > 0 && tc.p.Changes == 0 && (strings.Contains(msg, "host approval") || !strings.Contains(msg, "Deletion entries across all states 1")) {
+			t.Error(msg)
+		}
+		if strings.Contains(msg, "in sync") || !strings.Contains(msg, tc.state) || !strings.Contains(msg, tc.policy) {
+			t.Error(msg)
+		}
 	}
 }
