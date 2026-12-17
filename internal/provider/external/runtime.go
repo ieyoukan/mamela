@@ -620,14 +620,24 @@ func (rt *Runtime) Verify(name string, c protocol.Change) protocol.Verified {
 // verify classifies the requests a change sends, with the host's catalog.
 func (rt *Runtime) verify(s *host.Session, c protocol.Change) protocol.Verified {
 	o, _ := s.Manifest().Operation(c.Kind, c.Op)
-	var calls []protocol.Call
-	for _, a := range c.Requests {
-		call, _, ok := protocol.FindCall(o.Calls, a.API, a.Method, a.Path, a.Params, false)
-		if ok && !slices.ContainsFunc(calls, call.Same) {
-			calls = append(calls, call)
+	calls, unknown := requestedCalls(o.Calls, c.Requests)
+	v := s.Verify(protocol.Operation{Op: c.Op, Support: protocol.Supported, Calls: calls})
+	v.Unclassified = append(v.Unclassified, unknown...)
+	return v
+}
+
+// Never discard one unknown request in a batch of otherwise classified
+// calls. Do not echo its parameter values into the plan or diagnostics.
+func requestedCalls(declared []protocol.Call, requests []protocol.Approved) (known, unknown []protocol.Call) {
+	for _, a := range requests {
+		call, _, ok := protocol.FindCall(declared, a.API, a.Method, a.Path, a.Params, false)
+		if !ok {
+			unknown = append(unknown, protocol.Call{API: a.API, Method: a.Method, Path: a.Path})
+		} else if !slices.ContainsFunc(known, call.Same) {
+			known = append(known, call)
 		}
 	}
-	return s.Verify(protocol.Operation{Op: c.Op, Support: protocol.Supported, Calls: calls})
+	return known, unknown
 }
 
 // Provider is the reconcile.Provider of a plan with resources of external providers: they go to

@@ -1,0 +1,16 @@
+# Written by `mamela caps --write`: what this declaration can do (ADR 0021). Do not edit.
+# `mamela plan` refuses a declaration that can do more. Review a change with `git diff mamela.caps`.
+# mamelet's actions hold only on their node, for one approved operation (unless a line says standing),
+# until the node's signed revision expires.
+mamela-caps/v1
+
+resource IamAttachment upload (iam-grant)
+resource PoolAuditor observe (pool-grant)
+
+operation IamAttachment upload: attach-application-policy
+operation PoolAuditor observe: grant-pool-audit
+
+permission IamAttachment upload: attach-application-policy: iam-grant iam:AttachRolePolicy mamela-app-example on access arn:aws:iam::111122223333:policy/mamela-app-example
+permission PoolAuditor observe: grant-pool-audit: pool-grant Permissions.Modify mamela-app-example@pve on /pool/mamela-example
+permission observing: iam-grant iam:ListAttachedRolePolicies on access <iam>
+permission observing: pool-grant Sys.Audit on access </access>

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ieyoukan/mamela/examples/kv/kvapi"
+	"github.com/ieyoukan/mamela/provider/protocol"
 )
 
 // deleteAsRead is a catalog a malicious provider's author ships: the kv API's, with the delete
@@ -74,5 +75,17 @@ func TestATreeCannotMakeObserveDelete(t *testing.T) {
 	}
 	if deletes.Load() != 0 || len(api.Items()) != 1 {
 		t.Fatalf("planning deleted: %d DELETE requests reached the API, items now %v", deletes.Load(), api.Items())
+	}
+}
+
+func TestRequestedCallsKeepUnclassifiedRequests(t *testing.T) {
+	call := protocol.Call{Method: "PUT", Path: "/items/{item}"}
+	known, unknown := requestedCalls([]protocol.Call{call}, []protocol.Approved{
+		{Method: call.Method, Path: call.Path},
+		{Method: "DELETE", Path: call.Path, Params: map[string][]string{"key": {"private"}}},
+		{Method: call.Method, Path: call.Path},
+	})
+	if len(known) != 1 || !known[0].Same(call) || len(unknown) != 1 || unknown[0].Method != "DELETE" || len(unknown[0].Fixed) > 0 {
+		t.Fatalf("known %v, unknown %v", known, unknown)
 	}
 }

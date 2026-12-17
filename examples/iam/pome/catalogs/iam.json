@@ -1,0 +1,13 @@
+{
+  "schema": "mamela-catalog/v1",
+  "api": "iam",
+  "entries": [
+    {"method":"POST","path":"/","effect":"read","form":["Action","Version","RoleName"],
+     "fixed":{"Action":"ListAttachedRolePolicies","Version":"2010-05-08"},
+     "values":{"RoleName":["mamela-app-example"]}},
+    {"method":"POST","path":"/","effect":"create","form":["Action","Version","RoleName","PolicyArn"],
+     "fixed":{"Action":"AttachRolePolicy","Version":"2010-05-08"},
+     "bind":["RoleName","PolicyArn"],
+     "values":{"RoleName":["mamela-app-example"],"PolicyArn":["arn:aws:iam::111122223333:policy/mamela-app-example"]}}
+  ]
+}

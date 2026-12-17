@@ -1,0 +1,17 @@
+[pome]
+name = "github.com/ieyoukan/mamela/examples/access"
+version = "0.2.0"
+emela = "0.29.0"
+
+[build]
+target = "wasm"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
+"github.com/ieyoukan/mamela/examples/iam/pome" = "v0.2.0"
+"github.com/ieyoukan/mamela/examples/acl/pome" = "v0.2.0"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../pome/mamela" }
+"github.com/ieyoukan/mamela/examples/iam/pome" = { path = "../iam/pome" }
+"github.com/ieyoukan/mamela/examples/acl/pome" = { path = "../acl/pome" }

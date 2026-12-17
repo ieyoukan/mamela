@@ -1,0 +1,7 @@
+provider = "iam-grant"
+version = "0.1.0"
+program = "provider.wasm"
+sha256 = "bc4e2d1e9d0671a445d19f230992f3b4b3c813a47e09513953d5dad1575ec3ea"
+
+[catalogs]
+iam = "catalogs/iam.json"
