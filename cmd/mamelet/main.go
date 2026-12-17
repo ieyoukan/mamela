@@ -45,6 +45,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("mamelet: %v", err)
 	}
+	if cfg.OnDemand {
+		log.Fatal("MAM-NODE-0106: this registration is for mamela node once. Disable the mamelet service")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	interval := time.Duration(cfg.IntervalSeconds) * time.Second

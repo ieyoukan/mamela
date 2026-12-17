@@ -1,0 +1,11 @@
+{
+  "schema": "mamela-catalog/v1",
+  "api": "pve-access",
+  "entries": [
+    {"method":"GET","path":"/access/acl","effect":"read"},
+    {"method":"PUT","path":"/access/acl","effect":"create","form":["path","users","roles","propagate"],
+     "fixed":{"roles":"PVEAuditor","propagate":"0"},
+     "bind":["path","users"],
+     "values":{"path":["/pool/mamela-example"],"users":["mamela-app-example@pve"]}}
+  ]
+}

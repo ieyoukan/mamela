@@ -82,7 +82,7 @@ func (s *System) StageMamelet(ctx context.Context, data []byte, want string) err
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := s.run(cctx, next, []string{"-version"})
+	out, err := s.Run(cctx, next, []string{"-version"})
 	if err == nil && !strings.HasPrefix(strings.TrimSpace(out), "mamelet ") {
 		err = fmt.Errorf("-version printed %q", strings.TrimSpace(out))
 	}

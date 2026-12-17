@@ -851,6 +851,8 @@ type Requirement struct {
 // Fill replaces facts in the conditions: a value that is exactly "{name}" becomes all the values
 // of that fact (a list, such as the allowed origins); "{name}" inside a value becomes its first.
 func (q *Requirement) Fill(facts map[string][]string) {
+	// Match spec.expand even when a field contains another placeholder.
+	keys := slices.Sorted(maps.Keys(facts))
 	fill := func(cs []Condition) []Condition {
 		out := slices.Clone(cs)
 		for i := range out {
@@ -862,8 +864,8 @@ func (q *Requirement) Fill(facts map[string][]string) {
 						continue
 					}
 				}
-				for k, f := range facts {
-					if len(f) > 0 {
+				for _, k := range keys {
+					if f := facts[k]; len(f) > 0 {
 						v = strings.ReplaceAll(v, "{"+k+"}", f[0])
 					}
 				}

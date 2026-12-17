@@ -298,7 +298,7 @@ Mamela が入れていない既存の k3s クラスタ（upstream の install �
 - **行を足せない:** 値は狭い形だけを通す。空白・改行・制御文字・`#`・`$`・`[` を含められないので、どの値も、ソースのファイルに行やオプション（別の `Signed-By`、`trusted=yes`）を足せない。それぞれの配列で同じ値を 2 度書けない。
 - **同じソースを 2 度宣言しない:** 同じノードの 2 つの NodeAptRepo が同じ URI（末尾の `/` は区別しない）と suite を持つと MAM-GRAPH-0110。apt は 1 つのソースに 2 つの鍵を認めず、すべてのソースを読まなくなるため。`NodeFile` は apt のソースのファイルを書かないので、宣言のファイルと衝突することはない（ノードにあるソースのファイルとの衝突は、mamelet が見つける。下の「ほかのソースとの衝突」）。
 - **ディストリビューション自身のソースは宣言できない（この版の制限）:** ミラーを変える、`non-free-firmware` などの component を足す、のように、ディストリビューションのソース（`/etc/apt/sources.list`、`/etc/apt/sources.list.d/debian.sources`・`ubuntu.sources`）を変えることは、今は手で行う。`NodeFile` はそれを書かず、同じ URI と suite の NodeAptRepo は、ディストリビューションのファイルと衝突する（mamelet が断る。apt は 1 つのソースに 2 つの鍵を認めない）。ADR 0016 の残り。
-- **書くもの:** 鍵は `/etc/apt/keyrings/mamela-<name>.asc`（ASCII armor の鍵）か `/etc/apt/keyrings/mamela-<name>.gpg`（バイナリの鍵）、ソースは `/etc/apt/sources.list.d/mamela-<name>.sources`（deb822）。どちらも 0644、root の所有で、`/etc/apt/keyrings` がなければ 0755 で作る。`mamela-*` の名前は NodeAptRepo のもので、`NodeFile` は書けない。ファイルは Go の 1 つの関数（`AptSources`）が描き、Control Plane（plan の表示と、比べる sha256）と mamelet（書き込み）が同じものを使う:
+- **書くもの:** 鍵は `/etc/apt/keyrings/mamela-<name>.asc`（ASCII armor の鍵）か `/etc/apt/keyrings/mamela-<name>.gpg`（バイナリの鍵）、ソースは `/etc/apt/sources.list.d/mamela-<name>.sources`（deb822）。どちらも 0644、root の所有で、`/etc/apt/keyrings` がなければ 0755 で作る。`mamela-*` の名前は NodeAptRepo のもので、`NodeFile` は書けない。[Emela の書式](../pome/apt/src/deb822.emel)から生成した固定のひな形に、Go の `AptSources` が検証済みの値を入れる。Control Plane（plan の表示と比較用の sha256）と mamelet（書き込み）が同じ関数を使う。次はその出力例。
 
   ```
   # Mamela's APT source docker (NodeAptRepo): change the declaration, not this file.

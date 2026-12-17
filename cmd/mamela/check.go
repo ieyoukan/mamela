@@ -54,11 +54,15 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs := flag.NewFlagSet("mamela check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print a mamela-check/v1 JSON document (for editors and tools); with --diff, "+CapsDiffSchema)
+	review := fs.Bool("review", false, "group operations and permissions by resource, requiring an exact mamela.caps")
+	resource := fs.String("resource", "", "with --review, show one full resource ID and the declaration's observation and order")
+	same := fs.String("same-as", "", "require the same stack name, graph and capabilities as at a directory or git revision")
 	base := fs.String("diff", "", "compare the declaration's capabilities with those at `base`: a directory of the declaration, or a git\n"+
 		"revision of its repository (exits 1 when they differ)")
 	tf := addToolFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: mamela check [--json] [--diff <base>] [flags] <pome-dir>\n\n"+
+		fmt.Fprint(stderr, "Usage: mamela check [--json] [--diff <base>] [flags] <pome-dir>\n"+
+			"       mamela check {--review [--resource 'KIND NAME'] | --same-as <base>} [flags] <pome-dir>\n\n"+
 			"Evaluates the declaration and lists, for every resource, every operation it can lead to and the\n"+
 			"capabilities each needs (provider, permission, target), the orders the plans keep, whether its\n"+
 			"mamela.caps lists them (ADR 0021), and any problems. Read-only and offline.\n\n"+
@@ -70,16 +74,27 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 1 {
+	empty := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "same-as", "diff", "resource":
+			empty = empty || f.Value.String() == ""
+		}
+	})
+	if empty || fs.NArg() != 1 || (*resource != "" && !*review) ||
+		(*review && (*asJSON || *base != "" || *same != "")) || (*same != "" && (*base != "" || *asJSON)) {
 		fs.Usage()
 		return 2
 	}
-	if *base != "" {
+	if *base != "" || *same != "" {
 		t, err := tf.find()
 		if err != nil {
 			return report(stderr, err)
 		}
-		return runCheckDiff(ctx, fs.Arg(0), *base, *asJSON, t, stdout, stderr)
+		if *same != "" {
+			*base = *same
+		}
+		return runCheckDiff(ctx, fs.Arg(0), *base, *asJSON, *same != "", t, stdout, stderr)
 	}
 	var site *sitedef.Site // a provider's targets are templates over its resources' fields
 	out := CheckResult{Schema: CheckSchema, Pome: fs.Arg(0), Diagnostics: []Diagnostic{}}
@@ -111,6 +126,12 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if !*asJSON {
 		if err != nil {
 			return report(stderr, err)
+		}
+		if *review {
+			if err := renderReview(stdout, out, *resource); err != nil {
+				return report(stderr, err)
+			}
+			return 0
 		}
 		fmt.Fprintf(stdout, "%s: %d resources, graph %s\n", out.Pome, len(res.Graph.Resources), out.Graph)
 		renderMayNeed(stdout, site, ps, res.Graph)

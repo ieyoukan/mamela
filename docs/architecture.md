@@ -10,6 +10,8 @@ Mamela は、[Emela](https://github.com/emela-lang/emela) で宣言したイン�
 
 最大の目標は **AI が生成した構成でも、制限された権限と決定的な安全ポリシーの下で自動適用できること**。コードの意味や実世界の副作用を完全に予測できるわけではないため、不明な変更は止める。
 
+実装済みの例は [共通の Compute レシピ](../examples/portable) と [APT・systemd](design/emela-node-recipes.md) を参照。宣言からリソース・操作・権限への対応は `mamela caps --json` で確認できる。入力だけで決まる生成とホストの判断の分担は [ADR 0023](adr/0023-generate-in-emela-decide-in-go.md)、プロバイダーの選択、管理境界とアプリの権限を分ける案は [ADR 0024](adr/0024-portable-capabilities-and-boundaries.md) にまとめた。
+
 ### 設計目標
 
 1. **決定論的 (Deterministic)**: 同じ入力からは、いつ・どこで実行しても同じ Resource Graph と同じ Plan が得られる。実世界の実行結果は決定的にできないので、決定性の境界（§3.1）を明示し、その外側は「再観測して判断する」。
@@ -105,6 +107,10 @@ AI / Human / Git
 ### 実行形態
 
 初期リリースは **単一プロセス/単一アクティブ Control Plane + SQLite**。API と Reconciler は同一バイナリに統合可能。SQLite を複数の独立ノードで共有しない。HA と分散ロックが必要になった場合は、ストレージとリーダー選出を別途再設計する（初期段階から PostgreSQL 移行を前提にはしない）。
+
+[単体で動く Control Plane](standalone.md) に必要な機能だけを追加できる（[ADR 0025](adr/0025-execution-and-standalone-control-plane.md)）。ノード側で常駐させる場合は pull、必要時だけ呼び出す場合は SSH または Local を使う。GitOps を使う場合だけ独立したクライアントを導入する。
+
+CP 自身を別の CP が管理する形（platform stack）と、基盤の資格情報を効果の区分ごとに分けて一回の apply だけ発行する案は [ADR 0026](adr/0026-managing-control-plane-and-ephemeral-runners.md)（提案）にまとめた。管理する CP は権限を作らず、運用者が固定したロールを引き受けて、承認した plan に要る分だけに絞る。
 
 プログラムは三つに分ける（ADR 0012）。mamelet はマシンのエージェント、mamela は宣言・plan・承認・apply・明示操作・取り込み（Control Plane のホストでは `mamela serve` と、mamelacd 向けの局所 API `mamela api`）、mamelacd は Git の宣言に揃え続ける。mamelacd は GitHub のトークンと自分の DB だけを持ち、plan・承認・apply は `mamela api` に頼む。
 
@@ -330,6 +336,8 @@ plan とは別に、資源ごとの健康（`ok`・`degraded`・`unhealthy`・`u
 
 ### APT の計画
 
+[apt の Pome](../pome/apt/src/lib.emel) はパッケージ群、配布元と署名鍵、更新対象の origin を Emela で組み立て、既存の `NodePackage`、`NodeAptRepo`、`NodeAptUpgrades` を宣言する。配布元ファイルの書式も Emela で定義し、Control Plane と mamelet が同じひな形を組み込む。[Emela と Go の分担](design/emela-node-recipes.md) に、ひな形の更新手順とほかの機能への適用範囲を記す。
+
 パッケージ名だけでは実際の変更を決められない（依存・Recommends・削除が起き得る）。
 
 1. Agent が `apt-get -s`（シミュレーション）で実際の変更集合（導入/更新/削除されるパッケージとバージョン）を計算して報告する。
@@ -522,6 +530,7 @@ mamela/                   # 2026-11-11 の構成（ADR 0006 の後）
 │   ├── evaluate/         # emela build / wasmtime sandbox / decode
 │   ├── state/            # observation snapshots
 │   ├── policy/           # Auto / ApprovalRequired / Denied
+│   ├── apt/              # APT simulations, origins, version pins and change set digests
 │   ├── plan/             # pure planner + human rendering
 │   ├── store/            # SQLite
 │   ├── reconcile/        # apply with journal, leases, re-observation
@@ -535,9 +544,11 @@ mamela/                   # 2026-11-11 の構成（ADR 0006 の後）
 │   └── ...
 ├── provider/             # public: protocol, sdk, providertest, catalogs
 ├── pome/mamela/          # Mamela 用 Emela Pome（capability で宣言し、Graph を出力する）
-├── scripts/            # install-toolchain.sh / check.sh
+├── pome/apt/             # APT の宣言と deb822 の書式
+├── pome/k3s/             # k3s の宣言
+├── scripts/              # install-toolchain.sh / check.sh
 ├── lab/local/            # 検証用の宣言（サイト固有値。gitignore）
-├── examples/homelab/ ec2/ kv/ kv-demo/
+├── examples/apt/ homelab/ ec2/ kv/ kv-demo/
 ├── docs/
 └── README.md
 ~~~

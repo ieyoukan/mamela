@@ -109,6 +109,11 @@ func declarationHealth(ctx context.Context, st *store.Store, dir string, o healt
 	if err := site.Resolve(res.Stack, res.Graph); err != nil {
 		return health.Report{}, err
 	}
+	if site != nil && site.Boundaries != nil {
+		if _, err := site.CheckBoundary(res.Stack, capsOf(res.Graph, rt.Manifests())); err != nil {
+			return health.Report{}, err
+		}
+	}
 	snap, err := (&node.Provider{Store: st, Clock: wallClock}).Observe(ctx)
 	if err != nil {
 		return health.Report{}, err

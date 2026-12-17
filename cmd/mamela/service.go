@@ -16,6 +16,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/caps"
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/health"
+	"github.com/ieyoukan/mamela/internal/noderev"
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/provider/external"
@@ -146,6 +147,10 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	// What the declaration can do, computed here from the evaluated tree, is held to what its
 	// mamela.caps lists (ADR 0021), before anything is observed.
 	capabilities := capsOf(res.Graph, rt.Manifests())
+	boundary, err := site.CheckBoundary(res.Stack, capabilities)
+	if err != nil {
+		return nil, err
+	}
 	capsWarnings, err := enforceLock(dir, capabilities)
 	if err != nil {
 		return nil, err
@@ -172,6 +177,11 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	if err != nil {
 		return nil, err
 	}
+	routes, err := checkRoutes(ctx, st, site, res.Graph, pol)
+	if err != nil {
+		return nil, err
+	}
+	capsWarnings = append(capsWarnings, routes...)
 	rt.SetLimits(siteLimits(site))
 	provided, err := rt.Observe(ctx, res.Graph, snap.AsOf)
 	if err != nil {
@@ -181,6 +191,9 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	snap.BindingDigest = site.BindingDigest(res.Stack)
 	snap.AddProvided(provided)
 	p := plan.BuildFor(res.Graph, snap, pol, site.Providers().DigestWith(rt.Refs()))
+	if err := boundary.CheckPlan(p, rt.Verify); err != nil {
+		return nil, err
+	}
 	if site != nil {
 		// A machine the site would refuse to create is refused here, before anyone approves it.
 		if refused := siteRefusals(site, p); len(refused) > 0 {
@@ -319,6 +332,17 @@ func applyPlan(ctx context.Context, st *store.Store, site *sitedef.Site, digest 
 		return applyResult{}, err
 	}
 	nodes := &node.Provider{Store: st, Clock: wallClock}
+	if _, err := checkRoutes(ctx, st, site, in.Revision, in.Policy); err != nil {
+		return applyResult{}, err
+	}
+	if site != nil && len(site.Executors) > 0 {
+		nodes.Dispatch = make(map[string]node.Trigger, len(site.Executors))
+		for _, e := range site.Executors {
+			nodes.Dispatch[e.Node] = func(ctx context.Context, d noderev.Dispatch) error {
+				return dispatch(ctx, e, d)
+			}
+		}
+	}
 	var rt *external.Runtime
 	var prov reconcile.Provider = nodes
 	if len(programs) > 0 {
@@ -363,6 +387,15 @@ func applyPlan(ctx context.Context, st *store.Store, site *sitedef.Site, digest 
 		}
 		rt.SetArtifacts(made)
 		rt.SetLimits(siteLimits(site))
+	}
+	if site != nil && site.Boundaries != nil {
+		boundary, err := site.CheckBoundary(in.Snapshot.Stack, capsOf(in.Revision, rt.Manifests()))
+		if err != nil {
+			return applyResult{}, err
+		}
+		if err := boundary.CheckPlan(p, rt.Verify); err != nil {
+			return applyResult{}, err
+		}
 	}
 	providers := site.Providers().DigestWith(rt.Refs())
 	if rt != nil {

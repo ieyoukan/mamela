@@ -1,0 +1,52 @@
+## What a recipe can require of a machine. The caller selects a provider
+## handler and its site or image. Only the provider declares a node.
+import Mamela
+
+pub enum Image {
+  Ubuntu2404
+  Debian13
+}
+
+## The root disk is in GiB and memory in MiB. A handler must reject an
+## unsupported combination before using the provider's capability.
+pub type RootDisk(size_gib: Int)
+pub type Machine(
+  name: String,
+  cpu: Int,
+  memory_mib: Int,
+  disk: RootDisk,
+  network: Mamela.Network,
+  image: Image,
+)
+
+## A disk and an interface belong to the machine in these profiles.
+## No standalone volume, firewall rule or public endpoint is implied.
+pub effect Storage {
+  fn root_disk(size_gib: Int) -> RootDisk
+}
+
+pub effect Network {
+  fn address(request: Mamela.Network) -> Mamela.Network
+}
+
+pub fn disk(size_gib: Int, minimum_gib: Int) -> RootDisk uses {} {
+  if size_gib < minimum_gib || minimum_gib < 1 {
+    panic("This placement needs a root disk of at least #{minimum_gib} GiB.")
+  }
+  RootDisk(size_gib:)
+}
+
+pub effect Machines {
+  fn machine(request: Machine) -> Mamela.Node
+}
+
+pub fn validate(request: Machine) -> () uses {} {
+  if (
+    request.name.trim() == ""
+      || request.cpu < 1
+      || request.memory_mib < 1
+      || request.disk.size_gib < 1
+  ) {
+    panic("Compute.machine requires a name and positive cpu, memory_mib and disk.size_gib.")
+  }
+}

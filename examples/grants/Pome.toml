@@ -1,0 +1,15 @@
+[pome]
+name = "github.com/ieyoukan/mamela/examples/grants"
+version = "0.1.0"
+emela = "0.29.0"
+
+[build]
+target = "wasm"
+
+[dependencies]
+"github.com/emela-lang/x/dynamic" = "v0.5.1"
+"github.com/emela-lang/x/json" = "v0.3.1"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../pome/mamela" }

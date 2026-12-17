@@ -47,6 +47,8 @@ type Site struct {
 	// When configured, accept only these stacks, even if the author removes
 	// the checks from the declaration or changes its Pome name.
 	Declarations []Declaration `toml:"declaration"`
+	Executors    []Executor    `toml:"executor"`
+	Boundaries   []Boundary    `toml:"boundary"`
 }
 
 // Declaration is the operator's minimum graph for a stack.
@@ -154,8 +156,8 @@ func Load(path string) (*Site, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for _, key := range md.Keys() {
-		if strings.EqualFold(key[0], "declaration") && !graph.ValidRequirementKey(key) {
-			return nil, fmt.Errorf("%s: invalid declaration key %q: use lowercase ASCII letters and underscores", path, key)
+		if (strings.EqualFold(key[0], "declaration") || strings.EqualFold(key[0], "executor") || strings.EqualFold(key[0], "boundary")) && !graph.ValidRequirementKey(key) {
+			return nil, fmt.Errorf("%s: invalid %s key %q: use lowercase ASCII letters and underscores", path, strings.ToLower(key[0]), key)
 		}
 	}
 	if und := md.Undecoded(); len(und) > 0 {
@@ -181,6 +183,12 @@ func (s *Site) Validate() error {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	if s.Schema != Schema {
 		bad("schema must be %q", Schema)
+	}
+	if err := s.validateExecutors(); err != nil {
+		return err
+	}
+	if err := s.validateBoundaries(); err != nil {
+		bad("%v", err)
 	}
 	if s.Declarations != nil && len(s.Declarations) == 0 {
 		bad("declaration must list at least one stack")
@@ -241,8 +249,8 @@ func (s *Site) Validate() error {
 		if cp.Host != "" && !nameRe.MatchString(cp.Host) {
 			bad("controlplane.host %q is not a machine name", cp.Host)
 		}
-		if cp.StateDir == "" || cp.MameletBinary == "" {
-			bad("controlplane.state_dir and controlplane.mamelet_binary are required")
+		if cp.StateDir == "" {
+			bad("controlplane.state_dir is required")
 		}
 	}
 	if err := policy.CheckNames("observe_only", s.ObserveOnly); err != nil {
@@ -255,7 +263,7 @@ func (s *Site) Validate() error {
 }
 
 func isLoopback(host string) bool {
-	if host == "localhost" {
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)

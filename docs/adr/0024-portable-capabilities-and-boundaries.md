@@ -3,15 +3,13 @@
 - 状態　Proposed（2026-12-16）
 - 関係　ADR 0006、0007、0008、0012、0013、0015、0017、0018、0021、0022、[0023](0023-generate-in-emela-decide-in-go.md)
 
-ここでは提案する振る舞いと受け入れ条件を示す。コードのパス、コマンド、設定例は対応する実装 PR で検証する。
-
 ## 動機
 
 同じアプリを別の基盤に置いても、パッケージとサービスの宣言は再利用したい。一方、VM を作る権限と、アプリがバケットに書き込む権限は別である。前者を持つ Mamela が自分の権限まで広げてはならない。また、宣言を変更できる人は同じ変更で `mamela.caps` も更新できる。運用者が独立に固定する上限が要る。
 
 ## 1. レシピの型と実際のリソース
 
-共通のレシピ（`examples/portable/src/recipe.emel`） が受け取るのは Compute.Machines + Compute.Storage + Compute.Network（`pome/compute/src/lib.emel`）。マシン名、vCPU 数、メモリ（MiB）、ルートディスク（GiB）、OS を指定して `Mamela.Node` を得る。ハンドラー（`examples/portable/src/adapters.emel`） がプロバイダーの限定された effect を受け取り、既存の宣言へ変換する。root capability を扱う Pome は引き続き ADR 0018 の対象である。
+[共通のレシピ](../../examples/portable/src/recipe.emel) が受け取るのは [Compute.Machines + Compute.Storage + Compute.Network](../../pome/compute/src/lib.emel)。マシン名、vCPU 数、メモリ（MiB）、ルートディスク（GiB）、OS を指定して `Mamela.Node` を得る。[ハンドラー](../../examples/portable/src/adapters.emel) がプロバイダーの限定された effect を受け取り、既存の宣言へ変換する。root capability を扱う Pome は引き続き ADR 0018 の対象である。
 
 | 同じレシピの要求 | Proxmox の例 | EC2 の例 |
 |---|---|---|
@@ -29,7 +27,7 @@ Graph の ABI は v1 / v2 のままである。VM とテンプレートの順序
 |---|---|---|
 | Capability | レシピの effect とプロバイダーのハンドラー | コンパイラが渡せる能力を制限する。Go が実際の Graph と宣言の制約を検証する |
 | Boundary | Control Plane の管理者が管理するサイトの `[[boundary]]` | スタックごとの capability の上限、作成・変更・削除を許す範囲。設定のない従来サイトは挙動を維持する |
-| Grant | アプリの主体、対象オブジェクト、許す操作の関係 | 生成例（`examples/grants`） はレビュー用のデータに限定する。Graph の `grants`（ADR 0022）や mamelet の期限付き操作許可には変換しない |
+| Grant | アプリの主体、対象オブジェクト、許す操作の関係 | [生成例](../../examples/grants) はレビュー用のデータに限定する。Graph の `grants`（ADR 0022）や mamelet の期限付き操作許可には変換しない |
 
 Identity は主体と実際の認証主体の対応を与え、Authorization は対象で許す操作を決める。Network、AuthenticatedHttp、RemoteAccess、Secrets は別に扱う。複数のクラウドをまたぐときも信頼関係、資格情報の供給と接続経路をそれぞれ明示する。今回の例は同じ名前の二つのバケットの中身を同期しない。
 
@@ -57,7 +55,7 @@ Identity は主体と実際の認証主体の対応を与え、Authorization は
 
 以下は初期案の範囲である。SSH・Local、CP の定義、既存 IAM ポリシーの付与と pool の監査権限、起動ディスクとアドレスの共通化については [ADR 0025](0025-execution-and-standalone-control-plane.md) を参照。
 
-- ノードの承認済み操作から 操作許可（`internal/provider/node/ext.go`） を作り、mamelet への配送（`internal/provider/node/executor.go`） で登録、マシン ID、試行、期限を結び付ける。応答がないときに別経路で再実行しない。常駐しない運用でも `mamelet --once` には既存の登録・検証・記録が必要である。
+- ノードの承認済み操作から [操作許可](../../internal/provider/node/ext.go) を作り、[mamelet への配送](../../internal/provider/node/executor.go) で登録、マシン ID、試行、期限を結び付ける。応答がないときに別経路で再実行しない。常駐しない運用でも `mamelet --once` には既存の登録・検証・記録が必要である。
 - SSH と Local を独立の実行経路にするには、運用者による対象ホストと鍵の固定、登録の照合、同じ署名・期限・操作 ID の検証、オフライン時の拒否、二重実行防止と中断後の再観測を実装する。今回の構成で宣言に SSH 宛先や shell を書く機能は提供しない。
-- S3 と Cloud Storage の例（`examples/grants`） は pure function で JSON を生成し、`go run ./examples/grants` は固定した WASM サンドボックスで実行し、Go が独立した期待値との完全一致を確認した場合だけ書き出す。実際に Grant を管理する場合はプロバイダー側で主体と対象の参照、許可する操作の完全な集合、既存ポリシーとの競合、拡大と失効を観測できる kind とカタログが必要である。制御用の認証主体への付与は独立して拒否する。現行の例に IAM を変更する経路はない。
+- [S3 と Cloud Storage の例](../../examples/grants) は pure function で JSON を生成し、`go run ./examples/grants` は固定した WASM サンドボックスで実行し、Go が独立した期待値との完全一致を確認した場合だけ書き出す。実際に Grant を管理する場合はプロバイダー側で主体と対象の参照、許可する操作の完全な集合、既存ポリシーとの競合、拡大と失効を観測できる kind とカタログが必要である。制御用の認証主体への付与は独立して拒否する。現行の例に IAM を変更する経路はない。
 - GCP の実行プロバイダー、Storage の作成と移行、Identity と各アクセス経路の共通 effect は、具体的な provider 契約と拒否・再試行テストが揃った単位で追加する。Planner の移行条件は ADR 0023 §4 に従う。

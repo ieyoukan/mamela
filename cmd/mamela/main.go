@@ -36,9 +36,10 @@ Usage:
   mamela check --diff <base> <pome-dir>
                                       what the declaration can do that it could not at base (a git revision
                                       or a directory), and the other way round (ADR 0021)
-  mamela caps [--write|--check] <pome-dir>
+  mamela caps [--write|--check|--json|--boundary] [--site FILE] <pome-dir>
                                       print what the declaration can do; --write writes mamela.caps, which
-                                      mamela plan holds it to (ADR 0021)
+                                      mamela plan holds it to (ADR 0021). --json traces operations and permissions.
+                                      --boundary drafts a site ceiling and --site compares it (ADR 0024).
   mamela pin [--check|--verify] <pome-dir>
                                       download what the declaration leaves to mamela.sum and write its sha256 there
   mamela plan [flags] <pome-dir>      show and save what would change, and what needs approval
@@ -55,10 +56,12 @@ Usage:
                                       it recorded which declaration did, so that removing it deletes it (ADR 0013)
   mamela import terraform <pome-dir>  move what Terraform/OpenTofu manages to Mamela: declarations of the
                                       resources of a state (terraform show -json), to adopt (ADR 0009)
+  mamela controlplane render <pome-dir>  render the operator's Control Plane settings for review
   mamela controlplane bundle --url <u> pack the Control Plane for its own host (ADR 0003)
   mamela controlplane enroll --node <n> --vmid <id> --out <file>
-                                      write a script that installs and enrolls mamelet on an adopted
-                                      machine, for a person to read and run there as root
+                                      write a pull enrollment script or SSH/Local enrollment JSON for a managed node
+  mamela node observe --node <name>  request one observation via the site SSH or local executor
+  mamela node enroll|once           register or run an on-demand node on its own host
   mamela serve                        serve mamelet (the agent on the machines): enrollment, revisions, reports
   mamela backup --out <file>          save the database and the Control Plane's keys (secret: they hold the CA key)
   mamela restore --in <file>          put a backup back, on a host that has none of it (docs/recovery.md)
@@ -119,6 +122,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runRestore(ctx, args[1:], stdout, stderr)
 	case "api":
 		return runAPI(ctx, args[1:], stdout, stderr)
+	case "node":
+		return runNode(ctx, args[1:], stdout, stderr)
 	case "controlplane":
 		return runControlPlane(ctx, args[1:], stdout, stderr)
 	case "provider":

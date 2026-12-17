@@ -44,19 +44,18 @@ type GuardFindings struct {
 //     silent, a service declared running that does not run, a guard that warns or blocks.
 func Health(g *graph.Graph, snap state.Snapshot, pol policy.Policy, in HealthInputs) health.Report {
 	b := builder{snap: snap, pol: pol, g: g}
-	k := newKit(b)
+	kits := b.kits()
 	var hb health.Builder
 	nodes := map[string]bool{}
 	for _, r := range g.Sorted() {
-		switch {
-		case r.Provided != nil:
+		if r.Provided != nil {
 			b.providedHealth(&hb, r, in.Provided)
-		case r.NodeService != nil:
-			hb.Add(r.ID(), string(r.Kind), r.Name, "", health.SourceCore, b.serviceHealth(r))
-		default:
-			if pl, ok := planners[r.Kind]; ok && pl.Health != nil {
-				hb.Add(r.ID(), string(r.Kind), r.Name, "", "extension:"+pl.extension, pl.Health(k, r))
+		} else if pl, ok := planners[r.Kind]; ok && pl.Health != nil {
+			source := health.SourceCore
+			if pl.extension != "" {
+				source = "extension:" + pl.extension
 			}
+			hb.Add(r.ID(), string(r.Kind), r.Name, "", source, pl.Health(kits.forPlanner(pl), r))
 		}
 		if r.Provided == nil && r.Node() != "" {
 			nodes[r.Node()] = true
@@ -97,25 +96,6 @@ func (b builder) providedHealth(hb *health.Builder, r graph.Resource, reported m
 		}
 		add(health.FromProvider(r.Provided.Provider, h))
 	}
-}
-
-// serviceHealth: a service declared running that is observed not running is unhealthy; one not
-// installed yet, or not observed freshly, is unknown. A service declared stopped is not judged:
-// whether it should run is the declaration's, and a difference is the plan's business.
-func (b builder) serviceHealth(r graph.Resource) *health.Health {
-	want := r.NodeService
-	got, observed := b.snap.Services[r.Name]
-	switch {
-	case !want.Running:
-		return nil
-	case !observed || b.stale(got.ObservedAt):
-		return health.New(health.Unknown, health.CodeNotObserved, "service %s on %s is not observed freshly", want.Service, want.Node)
-	case !got.Exists:
-		return health.New(health.Unknown, health.CodeServiceMissing, "service %s on %s is not installed yet", want.Service, want.Node)
-	case !got.Running:
-		return health.New(health.Unhealthy, health.CodeServiceDown, "service %s on %s is declared running and does not run", want.Service, want.Node)
-	}
-	return health.New(health.OK, "", "")
 }
 
 // agentHealth is whether the mamelet of a machine Mamela manages reports: the newest of its reports

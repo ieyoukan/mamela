@@ -42,14 +42,15 @@
 //	                   Observed); artifact_mamelet.go keeps mamelet's record of what it installed
 //	download.go        downloads over https pinned by sha256, and a member of a .tar.gz: no type of
 //	                   the extension, so that another (k3s) can use them
-//	aptrepo.go         NodeAptRepo: spec, decoding, validation, the source's file (AptSources)
+//	aptrepo.go         NodeAptRepo: spec, decoding, validation
+//	aptrepo_sources.go AptSources: the fixed template generated from pome/apt/src/deb822.emel
 //	aptrepo_wire.go    NodeAptRepo: its members of Part and Observed, their grants and checks
 //	aptrepo_plan.go    NodeAptRepo: plan, the gate of the packages of its node, sources kept
 //	aptrepo_node.go    NodeAptRepo: the node's revision (publish, prune, protect, grant)
 //	aptrepo_mamelet.go NodeAptRepo: what mamelet observes (its files, apt's lists, other sources)
 //	                   and does (the key's download with download.go, the files, apt-get update)
 //	upgrades.go        NodeAptUpgrades: spec, decoding, validation (graph)
-//	upgrades_wire.go   NodeAptUpgrades: its members of Part and Observed, the change set's digest
+//	upgrades_wire.go   NodeAptUpgrades: its members of Part and Observed, digest checks via internal/apt
 //	upgrades_plan.go   NodeAptUpgrades: plan, the lists' age
 //	upgrades_node.go   NodeAptUpgrades: the node's revision (publish, prune, protect, grant)
 //	upgrades_mamelet.go NodeAptUpgrades: what mamelet works out (apt-get -s), the upgrade it carries

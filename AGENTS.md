@@ -6,6 +6,7 @@ Mamela is an early-stage, safety-first infrastructure controller, not the upstre
 
 - Source code and technical identifiers in English; discussion can be in Japanese.
 - Emela is used for Desired State generation only. NEVER make user-supplied Emela code directly execute Proxmox, SSH, apt, arbitrary shell, or other infrastructure-changing host functions.
+- Pure Emela generators may derive desired configuration, documents, types and dependencies from declaration inputs (ADR 0023). Route infrastructure changes through existing effects and validated kinds. Go must check the result independently and retain diffing, planning, policy and execution.
 - All real changes run through Go-validated resource schemas, ownership, operation intent, explicit policy decisions and a reconciler/agent adapter.
 - Default-deny destructive changes. Removing a resource from a declaration deletes its object only when that declaration made it (the stack, its Pome's name, is in the creation record) and the provider's kind has a removing operation (ADR 0013). The deletion is shown in the plan, runs last, and is approved only on the Control Plane's host: the local API refuses to approve a plan that deletes. Objects of another declaration, from before stacks, Foreign ones, packages and services are kept.
 - Treat WASM as a sandbox, NOT as proof that an infrastructure operation is safe.

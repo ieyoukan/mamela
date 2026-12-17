@@ -1,0 +1,28 @@
+import Mamela
+import Lib
+import Std.Cause
+import Std.Exit
+
+@test
+fn invalid_sizes_are_rejected() {
+  request = Lib.Machine(
+    name: "web",
+    cpu: 2,
+    memory_mib: 4096,
+    disk: Lib.RootDisk(size_gib: 32),
+    network: Mamela.Dhcp,
+    image: Lib.Ubuntu2404,
+  )
+  Lib.validate(request)
+  [
+    Lib.Machine(cpu: 0, ..request),
+    Lib.Machine(memory_mib: -1, ..request),
+    Lib.Machine(disk: Lib.RootDisk(size_gib: 0), ..request),
+  ].each(|bad| {
+    message = Exit.attempt(|| Lib.validate(bad)) match {
+      Exit.Success(_)     -> ""
+      Exit.Failure(cause) -> Cause.to_string(cause)
+    }
+    assert message.contains("positive")
+  })
+}

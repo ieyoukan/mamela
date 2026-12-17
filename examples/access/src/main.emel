@@ -1,0 +1,26 @@
+import Mamela
+import Iam
+import Acl
+
+fn main() {
+  Mamela.run(|_nodes, providers| {
+    Iam.provider(providers, |identity| {
+      identity.iam_attachment(
+        Iam.IamAttachment(
+          name: "upload",
+          principal: "mamela-app-example",
+          target: "arn:aws:iam::111122223333:policy/mamela-app-example",
+        ),
+      )
+    })
+    Acl.provider(providers, |identity| {
+      identity.pool_auditor(
+        Acl.PoolAuditor(
+          name: "observe",
+          principal: "mamela-app-example@pve",
+          target: "/pool/mamela-example",
+        ),
+      )
+    })
+  })
+}

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ieyoukan/mamela/internal/apt"
 	"github.com/ieyoukan/mamela/internal/mamelet"
 	"github.com/ieyoukan/mamela/internal/noderev"
 )
@@ -73,13 +73,6 @@ func loadRefresh(dir string) refreshRecord {
 	return rec
 }
 
-// aptSimArgs are the simulation's options: apt-get -s without apt's lock (it changes nothing), with the
-// core's options (the installation uses the same ones, so that both compute the same change set).
-var aptSimArgs = []string{"-s", "-o", "Debug::NoLocking=1", "-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
-
-// aptUpgradeArgs are the upgrade's options: dpkg's lock is waited for, as the core's installation does.
-var aptUpgradeArgs = []string{"-o", "DPkg::Lock::Timeout=300", "-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
-
 // observeAptUpgrades reports how old the package lists are, whether dpkg was interrupted and the node
 // needs a reboot, and for each set of origins of the part, the pending upgrades and their change set.
 func observeAptUpgrades(ctx context.Context, s *mamelet.System, p Part, o *Observed) {
@@ -106,7 +99,9 @@ func observeAptUpgrades(ctx context.Context, s *mamelet.System, p Part, o *Obser
 	if len(u.Sets) == 0 {
 		return
 	}
-	pending, err := simulate(ctx, s, "dist-upgrade")
+	sctx, cancel := context.WithTimeout(ctx, AptSimulateTimeout)
+	pending, err := s.PendingUpgrades(sctx)
+	cancel()
 	if err != nil {
 		st.Error = "apt-get -s dist-upgrade: " + bounded(err.Error(), maxAptDetail)
 		return
@@ -121,7 +116,7 @@ func observeAptUpgrades(ctx context.Context, s *mamelet.System, p Part, o *Obser
 				set.Error = "mamelet refuses the origins: " + m
 				break
 			}
-			pins := upgradesFrom(pending, origins)
+			pins := apt.UpgradesFrom(pending, origins)
 			if len(pins) > MaxAptUpgrades {
 				set.Error = fmt.Sprintf("%d packages are to be upgraded from these origins; mamelet upgrades at most %d at once (that many is a release upgrade: do it by hand)", len(pins), MaxAptUpgrades)
 				break
@@ -129,105 +124,23 @@ func observeAptUpgrades(ctx context.Context, s *mamelet.System, p Part, o *Obser
 			if len(pins) == 0 {
 				break
 			}
-			changes, err := simulate(ctx, s, "install", slices.Concat([]string{"--only-upgrade"}, pins)...)
+			changes, err := simulateUpgrade(ctx, s, pins)
 			if err != nil {
 				set.Error = "apt-get -s install --only-upgrade: " + bounded(err.Error(), maxAptDetail)
 				break
 			}
 			set.Packages = pins
-			set.Changes, set.Digest = aptChangeSet(changes)
+			sorted, digest := apt.Canonical(changes)
+			set.Changes, set.Digest = upgradeChanges(sorted), digest
 		}
 		st.Sets = append(st.Sets, set)
 	}
 }
 
-// upgradesFrom are the packages of a simulation's upgrades whose candidate comes from one of origins,
-// each pinned to it ("<package>=<version>"), sorted.
-func upgradesFrom(sim []AptChange, origins []string) []string {
-	var out []string
-	for _, c := range sim {
-		if c.Action != noderev.ChangeUpgrade || !slices.ContainsFunc(c.Origins, func(o string) bool { return matchesOrigin(origins, o) }) {
-			continue
-		}
-		if pin := c.Package + "=" + c.Version; !slices.Contains(out, pin) {
-			out = append(out, pin)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// simulate runs apt-get -s <command> [args] and reads its lines (parseAptSimulation).
-func simulate(ctx context.Context, s *mamelet.System, command string, args ...string) ([]AptChange, error) {
-	for _, a := range args {
-		if _, _, ok := splitPin(a); !ok && a != "--only-upgrade" {
-			return nil, fmt.Errorf("%q is not a package and version mamelet passes to apt-get", a)
-		}
-	}
+func simulateUpgrade(ctx context.Context, s *mamelet.System, pins []string) ([]apt.Change, error) {
 	sctx, cancel := context.WithTimeout(ctx, AptSimulateTimeout)
 	defer cancel()
-	out, err := s.Run(sctx, progAptGet, slices.Concat(aptSimArgs, []string{command}, args), "DEBIAN_FRONTEND=noninteractive")
-	if err != nil {
-		return nil, err
-	}
-	return parseAptSimulation(out)
-}
-
-// simLineRe is a line of apt-get -s that changes a package (pkgSimulate): "Inst <package> [<installed>]
-// (<candidate> <origin>, <origin> [<arch>])", the [installed] left out for a new package, "Remv
-// <package> [<installed>]" or "Purg ...", each followed by the packages the simulation finds broken at
-// that step ("[libc6:i386 ]", "[a on b]"), which say nothing of the change.
-var simLineRe = regexp.MustCompile(`^(Inst|Remv|Purg) (\S+)(?: \[([^\]]*)\])?(?: \(([^()]*)\))?((?: \[[^\]]*\])*)$`)
-
-// parseAptSimulation reads the Inst, Remv and Purg lines of apt-get -s (Conf lines and everything else
-// say nothing more). A line of that kind it cannot read is an error: a change set is complete or it is
-// not one.
-func parseAptSimulation(out string) ([]AptChange, error) {
-	var changes []AptChange
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "Inst ") && !strings.HasPrefix(line, "Remv ") && !strings.HasPrefix(line, "Purg ") {
-			continue
-		}
-		m := simLineRe.FindStringSubmatch(line)
-		if m == nil || !aptQualifiedRe.MatchString(m[2]) {
-			return nil, fmt.Errorf("unexpected apt-get -s line: %q", bounded(line, 200))
-		}
-		c := AptChange{Package: m[2], From: m[3]}
-		switch {
-		case m[1] != "Inst":
-			c.Action = noderev.ChangeRemove
-			if m[4] != "" {
-				return nil, fmt.Errorf("unexpected apt-get -s line: %q", bounded(line, 200))
-			}
-		case m[4] == "":
-			return nil, fmt.Errorf("apt-get -s line without the version it installs: %q", bounded(line, 200))
-		case m[3] != "":
-			c.Action = noderev.ChangeUpgrade
-		default:
-			c.Action = noderev.ChangeInstall
-		}
-		if m[4] != "" {
-			inside := m[4]
-			if i := strings.LastIndex(inside, " ["); i >= 0 && strings.HasSuffix(inside, "]") {
-				inside = inside[:i] // the architecture
-			}
-			ver, rest, _ := strings.Cut(inside, " ")
-			c.Version = ver
-			for _, o := range strings.Split(rest, ",") {
-				if o = strings.TrimSpace(o); o != "" && !slices.Contains(c.Origins, o) {
-					c.Origins = append(c.Origins, o)
-				}
-			}
-		}
-		for _, v := range []string{c.From, c.Version} {
-			if v != "" && !aptVersionRe.MatchString(v) {
-				return nil, fmt.Errorf("apt-get -s line with a version mamelet does not read: %q", bounded(line, 200))
-			}
-		}
-		changes = append(changes, c)
-	}
-	return changes, nil
+	return s.SimulateUpgrade(sctx, pins)
 }
 
 // newestRelease is when the newest release file of apt's lists was last modified (zero: none).
@@ -282,7 +195,7 @@ func rebootRequired(r *os.Root) (bool, []string) {
 	var pkgs []string
 	if b, err := readRegular(r, "/run/reboot-required.pkgs", 16<<10); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); aptQualifiedRe.MatchString(l) && !slices.Contains(pkgs, l) {
+			if l = strings.TrimSpace(l); apt.QualifiedPackage(l) && !slices.Contains(pkgs, l) {
 				pkgs = append(pkgs, l)
 			}
 		}
@@ -323,11 +236,11 @@ func upgradePackages(ctx context.Context, s *mamelet.System, up AptUpgrade) (out
 	if err := checkAptUpgrade(up); err != nil {
 		return refused(err.Error())
 	}
-	fresh, err := simulate(ctx, s, "install", slices.Concat([]string{"--only-upgrade"}, up.Packages)...)
+	fresh, err := simulateUpgrade(ctx, s, up.Packages)
 	if err != nil {
 		return refused("the approved upgrade cannot be simulated again: " + bounded(err.Error(), maxAptDetail) + "; nothing was upgraded (plan again)")
 	}
-	changes, digest := aptChangeSet(fresh)
+	changes, digest := apt.Canonical(fresh)
 	switch {
 	case len(changes) == 0:
 		return noderev.OutcomeDone, fmt.Sprintf("the %d packages are at the approved versions already (an attempt that was cut short, or an upgrade by hand)", len(up.Packages)), false
@@ -335,10 +248,7 @@ func upgradePackages(ctx context.Context, s *mamelet.System, up AptUpgrade) (out
 		return refused(fmt.Sprintf("upgrading would now change %s, not the approved %s (the package lists or the installed packages changed since the plan); nothing was upgraded (plan again)",
 			digest, up.ChangeSet))
 	}
-	cs := noderev.ChangeSet{}
-	for _, c := range changes {
-		cs.Changes = append(cs.Changes, noderev.Change{Action: c.Action, Package: c.Package, Version: c.Version, Origins: c.Origins})
-	}
+	cs := noderev.ChangeSet{Changes: noderev.InstallChanges(changes)}
 	if why := s.Refusal(cs); why != "" {
 		return refused(why + "; nothing was upgraded")
 	}
@@ -346,7 +256,7 @@ func upgradePackages(ctx context.Context, s *mamelet.System, up AptUpgrade) (out
 	// person to repair. It ends by itself, or at AptUpgradeTimeout.
 	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AptUpgradeTimeout)
 	defer cancel()
-	_, err = s.Run(uctx, progAptGet, slices.Concat(aptUpgradeArgs, []string{"install", "--only-upgrade"}, up.Packages), "DEBIAN_FRONTEND=noninteractive")
+	err = s.Upgrade(uctx, up.Packages)
 	if err != nil {
 		return noderev.OutcomeFailed, "apt-get install --only-upgrade failed: " + bounded(err.Error(), maxAptDetail) +
 			"; what it upgraded stays (the next plan shows what is left)", true
@@ -381,7 +291,7 @@ func refreshLists(ctx context.Context, s *mamelet.System) bool {
 	}
 	uctx, cancel := context.WithTimeout(ctx, AptUpdateTimeout)
 	defer cancel()
-	said, err := runSaid(uctx, s, progAptGet, []string{"-o", "DPkg::Lock::Timeout=300", "update"}, "DEBIAN_FRONTEND=noninteractive")
+	said, err := s.UpdateLists(uctx)
 	switch {
 	case ctx.Err() != nil:
 		return true // cut short: the next round tries again

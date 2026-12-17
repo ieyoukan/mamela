@@ -1,0 +1,68 @@
+import Access
+import Dynamic.{Dynamic, Items, Text}
+
+pub type Account(node: String, project: String, name: String)
+
+## Binding fragment and the required definition of a project-local custom role.
+## The operator must check the actual role and uniform bucket-level access.
+pub fn binding(g: Access.Grant, id: Account) -> Dynamic uses {} {
+  Access.check(g, id.node)
+  if (
+    !Access.label(id.project)
+      || !Access.label(id.name)
+      || !letter_first(id.name)
+      || !letter_first(id.project)
+      || id.name.byte_size() < 6
+      || id.name.byte_size() > 30
+      || id.project.byte_size() < 6
+      || id.project.byte_size() > 30
+  ) {
+    panic("GCS requires a literal project id and service account name.")
+  }
+  permission = g.permission match {
+    Access.Read -> "storage.objects.get"
+    Access.PutOrReplace -> panic(
+      "GCS example cannot grant replacement without additional rights. Choose read access.",
+    )
+  }
+  object = "projects/_/buckets/#{g.target.bucket}/objects/#{g.target.key}"
+  condition = Dynamic.object(
+    [("title", Text("one-object")), ("expression", Text("resource.name == '#{object}'"))],
+  )
+  binding = Dynamic.object(
+    [
+      ("role", Text("projects/#{id.project}/roles/mamelaObjectReader")),
+      ("members", Items([Text("serviceAccount:#{id.name}@#{id.project}.iam.gserviceaccount.com")])),
+      ("condition", condition),
+    ],
+  )
+  Dynamic.object(
+    [
+      ("bucket", Text(g.target.bucket)),
+      ("requiredRolePermissions", Items([Text(permission)])),
+      ("binding", binding),
+    ],
+  )
+}
+
+fn letter_first(s: String) -> Bool uses {} {
+  !s.chars().is_empty()
+    && !s.starts_with("-")
+    && !["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].any(|digit| s.starts_with(digit))
+}
+
+handler Bound(identity: Account): Access.Authorization {
+  init(identity: Account) {
+    Self(identity:)
+  }
+
+  fn grant(request) {
+    binding(request, self.identity)
+  }
+}
+
+pub fn authorize[A](identity: Account, body: fn(use Access.Authorization) -> A) -> A {
+  with auth = Bound(identity) {
+    body(auth)
+  }
+}

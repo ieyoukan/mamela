@@ -67,13 +67,35 @@ func (s *Site) bindings(stack string) []Binding {
 
 // BindingDigest identifies the exact bindings that contributed to the saved
 // revision. The resolved graph alone cannot distinguish a removed binding
-// from a literal. Unbound stacks keep their original snapshot encoding.
+// from a literal. Include any operator ceiling so omitting it at apply
+// cannot expand a saved plan. Pin the routes too, preserving the original
+// encoding on sites with neither a boundary nor any executor overrides.
 func (s *Site) BindingDigest(stack string) string {
 	bindings := s.bindings(stack)
-	if len(bindings) == 0 {
+	var input any = bindings
+	if s != nil && s.Boundaries != nil {
+		for _, b := range s.Boundaries {
+			if b.Stack == stack {
+				b.Capabilities = slices.Sorted(slices.Values(b.Capabilities))
+				input = struct {
+					Bindings []Binding
+					Boundary Boundary
+				}{bindings, b}
+				break
+			}
+		}
+	} else if len(bindings) == 0 && (s == nil || len(s.Executors) == 0) {
 		return ""
 	}
-	data, err := json.Marshal(bindings, json.Deterministic(true))
+	if s != nil && len(s.Executors) > 0 {
+		routes := slices.Clone(s.Executors)
+		slices.SortFunc(routes, func(a, b Executor) int { return cmp.Compare(a.Node, b.Node) })
+		input = struct {
+			Site      any
+			Executors []Executor
+		}{input, routes}
+	}
+	data, err := json.Marshal(input, json.Deterministic(true))
 	if err != nil {
 		panic("site: encoding bindings: " + err.Error())
 	}
@@ -88,7 +110,7 @@ func (s *Site) Resolve(stack string, g *graph.Graph) error { return s.bind(stack
 // Never rewrite an approved graph.
 func (s *Site) CheckResolved(stack string, g *graph.Graph, savedDigest string) error {
 	if s.BindingDigest(stack) != savedDigest {
-		return fmt.Errorf("MAM-SITE-0307: site bindings for stack %q changed since planning; check the site's [[declaration.bind]] entries and plan again", stack)
+		return fmt.Errorf("MAM-SITE-0307: site bindings, executor or boundary for stack %q changed since planning. Review [[declaration.bind]] and [[boundary]] and [[executor]] and plan again", stack)
 	}
 	return s.bind(stack, g, true)
 }

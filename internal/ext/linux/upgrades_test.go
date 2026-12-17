@@ -8,6 +8,10 @@ import (
 
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/noderev"
+	"github.com/ieyoukan/mamela/internal/plan"
+	"github.com/ieyoukan/mamela/internal/policy"
+	"github.com/ieyoukan/mamela/internal/provider/node"
+	"github.com/ieyoukan/mamela/internal/reconcile"
 )
 
 func upgradesRes(spec string) string {
@@ -102,140 +106,6 @@ func TestAptUpgradesFromThePome(t *testing.T) {
 	}
 }
 
-// apt-get -s dist-upgrade on a Debian 13 machine some security updates and a point release behind
-// (apt 3.0, as root: no simulation note). Many security updates are in the main archive too after a
-// point release: the candidate has both origins.
-const trixieDistUpgrade = `Reading package lists...
-Building dependency tree...
-Reading state information...
-Calculating upgrade...
-The following packages will be upgraded:
-  base-files bind9-dnsutils bind9-host bind9-libs libc6:i386 libssl3t64 openssl
-  openssl-provider-legacy
-8 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
-Inst base-files [13.8+deb13u6] (13.8+deb13u8 Debian:13.6/stable [amd64])
-Conf base-files (13.8+deb13u8 Debian:13.6/stable [amd64])
-Inst bind9-dnsutils [1:9.20.23-1~deb13u1] (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64]) []
-Inst bind9-host [1:9.20.23-1~deb13u1] (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64]) []
-Inst bind9-libs [1:9.20.23-1~deb13u1] (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64])
-Inst libc6:i386 [2.41-12] (2.41-12+deb13u1 Debian:13.6/stable [i386])
-Inst openssl-provider-legacy [3.5.1-1] (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64]) [openssl:amd64 libssl3t64:amd64 ]
-Inst openssl [3.5.1-1] (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64]) [libssl3t64:amd64 ]
-Inst libssl3t64 [3.5.1-1] (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])
-Conf bind9-libs (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64])
-Conf bind9-host (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64])
-Conf bind9-dnsutils (1:9.20.30-1~deb13u1 Debian:13.6/stable, Debian-Security:13/stable-security [amd64])
-Conf libc6:i386 (2.41-12+deb13u1 Debian:13.6/stable [i386])
-Conf libssl3t64 (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])
-Conf openssl (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])
-Conf openssl-provider-legacy (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])
-`
-
-func TestParseAptSimulation(t *testing.T) {
-	got, err := parseAptSimulation(trixieDistUpgrade)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 8 {
-		t.Fatalf("%d changes: %+v", len(got), got)
-	}
-	want := AptChange{Action: noderev.ChangeUpgrade, Package: "bind9-dnsutils", From: "1:9.20.23-1~deb13u1", Version: "1:9.20.30-1~deb13u1",
-		Origins: []string{"Debian:13.6/stable", "Debian-Security:13/stable-security"}}
-	if c := got[1]; c.Action != want.Action || c.Package != want.Package || c.From != want.From || c.Version != want.Version || !slices.Equal(c.Origins, want.Origins) {
-		t.Errorf("bind9-dnsutils: %+v", c)
-	}
-	if c := got[4]; c.Package != "libc6:i386" || c.Version != "2.41-12+deb13u1" || !slices.Equal(c.Origins, []string{"Debian:13.6/stable"}) {
-		t.Errorf("a foreign architecture's package: %+v", c)
-	}
-	if c := got[5]; c.Package != "openssl-provider-legacy" || c.Version != "3.5.1-1+deb13u1" {
-		t.Errorf("a line with the packages it breaks: %+v", c)
-	}
-
-	// The task's own example, with a new dependency and a removal.
-	one, err := parseAptSimulation(`NOTE: This is only a simulation!
-      apt-get needs root privileges for real execution.
-Inst bind9-libs [1:9.20.11-4] (1:9.20.15-1~deb13u1 Debian-Security:13/stable-security [amd64])
-Inst linux-image-6.12.57+deb13-amd64 (6.12.57-1 Debian-Security:13/stable-security [amd64])
-Remv libfoo1 [1.0-1]
-Purg libbar2 [2.0-1] [libbaz:amd64 ]
-Conf bind9-libs (1:9.20.15-1~deb13u1 Debian-Security:13/stable-security [amd64])
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := []string{}
-	for _, c := range one {
-		lines = append(lines, c.Line())
-	}
-	if got := strings.Join(lines, "\n"); got != `upgrade bind9-libs 1:9.20.11-4 -> 1:9.20.15-1~deb13u1 (Debian-Security:13/stable-security)
-install linux-image-6.12.57+deb13-amd64 6.12.57-1 (Debian-Security:13/stable-security)
-remove libfoo1 1.0-1
-remove libbar2 2.0-1` {
-		t.Errorf("lines:\n%s", got)
-	}
-
-	for _, bad := range []string{
-		"Inst bind9-libs [1:9.20.11-4]",                       // no candidate
-		"Inst Bind9 [1] (2 Debian:13/stable [amd64])",         // not a package name
-		"Inst bind9-libs [1] (2;rm Debian:13/stable [amd64])", // not a version
-		"Inst bind9-libs [1] (2 (Debian:13/stable [amd64])",   // a parenthesis inside
-		"Remv libfoo1 [1.0-1] (2.0 Debian:13/stable [amd64])", // a removal that installs
-	} {
-		if _, err := parseAptSimulation(bad + "\n"); err == nil {
-			t.Errorf("read %q", bad)
-		}
-	}
-}
-
-// The packages to upgrade are those whose candidate comes from one of the origins, pinned to it: the
-// security archive's alone, or with the point release's too.
-func TestUpgradesFromTheDeclaredOrigins(t *testing.T) {
-	sim, err := parseAptSimulation(trixieDistUpgrade)
-	if err != nil {
-		t.Fatal(err)
-	}
-	security := upgradesFrom(sim, []string{"Debian-Security:"})
-	if want := []string{"bind9-dnsutils=1:9.20.30-1~deb13u1", "bind9-host=1:9.20.30-1~deb13u1", "bind9-libs=1:9.20.30-1~deb13u1",
-		"libssl3t64=3.5.1-1+deb13u1", "openssl-provider-legacy=3.5.1-1+deb13u1", "openssl=3.5.1-1+deb13u1"}; !slices.Equal(security, want) {
-		t.Errorf("security:\n got %v\nwant %v", security, want)
-	}
-	both := upgradesFrom(sim, []string{"Debian-Security:", "Debian:"})
-	if len(both) != 8 || !slices.Contains(both, "base-files=13.8+deb13u8") || !slices.Contains(both, "libc6:i386=2.41-12+deb13u1") {
-		t.Errorf("security and point release: %v", both)
-	}
-	// "Debian:" is not a beginning of "Debian-Security:...".
-	if point := upgradesFrom(sim, []string{"Debian:"}); len(point) != 5 || slices.Contains(point, "openssl=3.5.1-1+deb13u1") {
-		t.Errorf("point release: %v", point)
-	}
-	if none := upgradesFrom(sim, []string{"Ubuntu:"}); len(none) != 0 {
-		t.Errorf("another distribution's: %v", none)
-	}
-	for _, pin := range both {
-		if _, _, ok := splitPin(pin); !ok {
-			t.Errorf("%q is not a pin mamelet passes", pin)
-		}
-	}
-}
-
-// The change set's digest is of its lines whatever their order, and changes with any of them.
-func TestAptChangeSetDigest(t *testing.T) {
-	a := []AptChange{{Action: "upgrade", Package: "b", From: "1", Version: "2", Origins: []string{"Y:1/s", "X:1/s"}}, {Action: "install", Package: "a", Version: "1"}}
-	b := []AptChange{{Action: "install", Package: "a", Version: "1"}, {Action: "upgrade", Package: "b", From: "1", Version: "2", Origins: []string{"X:1/s", "Y:1/s"}}}
-	sa, da := aptChangeSet(a)
-	_, db := aptChangeSet(b)
-	if da != db || sa[0].Package != "a" || sa[1].Origins[0] != "X:1/s" {
-		t.Errorf("%s %s %+v", da, db, sa)
-	}
-	c := slices.Clone(b)
-	c[1].From = "0"
-	if _, dc := aptChangeSet(c); dc == da {
-		t.Error("another installed version, the same digest")
-	}
-	if _, empty := aptChangeSet(nil); !strings.HasPrefix(empty, "sha256:") {
-		t.Errorf("empty %s", empty)
-	}
-}
-
 // What mamelet refuses of an approved upgrade in its revision.
 func TestAptUpgradeChecks(t *testing.T) {
 	good := AptUpgrade{Origins: []string{"Debian-Security:"}, Packages: []string{"bind9-libs=1:9.20.15-1~deb13u1"}, ChangeSet: "sha256:" + sumA,
@@ -260,5 +130,54 @@ func TestAptUpgradeChecks(t *testing.T) {
 		if err := checkAptUpgrade(u); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A valid-looking digest on a different list must never reach approval.
+func TestUpgradesBlockAnInconsistentReport(t *testing.T) {
+	g, err := decodeGraph(securityUpgrades)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tamper := range []func(*AptUpgradeSet){
+		func(s *AptUpgradeSet) { s.Changes[0].Version = "999" },
+		func(s *AptUpgradeSet) { s.Changes = nil },
+		func(s *AptUpgradeSet) { s.Digest = "" },
+	} {
+		set := pendingSet()
+		tamper(&set)
+		st := AptUpgradesState{ListsAt: gt0, Sets: []AptUpgradeSet{set}}
+		w := world{mamelet: Release, accepts: Version, observed: &Observed{AptUpgrades: &st}}
+		c := findChange(t, plan.Build(g, w.snapshot(g), policy.Default), "NodeAptUpgrades web/apt-upgrades")
+		if c.Status != plan.StatusBlocked || c.Note == nil || c.Note.Code != codeUpgradesUnobserved || len(c.Operations) != 0 {
+			t.Fatalf("inconsistent upgrade report: %+v", c)
+		}
+	}
+}
+
+// An unchanged digest in the stored report is insufficient if its lines
+// no longer describe the change set the approved plan showed.
+func TestUpgradeGrantChecksTheApprovedChanges(t *testing.T) {
+	g, err := decodeGraph(securityUpgrades)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := AptUpgradesState{ListsAt: gt0, Sets: []AptUpgradeSet{pendingSet()}}
+	w := world{mamelet: Release, accepts: Version, observed: &Observed{AptUpgrades: &st}}
+	snap := w.snapshot(g)
+	pol := policy.Default
+	pol.AllowedAptOrigins = []string{"Debian-Security:", "Debian:"}
+	c := findChange(t, plan.Build(g, snap, pol), "NodeAptUpgrades web/apt-upgrades")
+	if c.Status != plan.StatusChange || c.Verdict != policy.ApprovalRequired {
+		t.Fatalf("expected an approvable change, got %+v", c)
+	}
+	q := node.GrantRequest{Step: reconcile.Step{Op: OpUpgradePackages, Resource: g.Resources[1], Approved: c}, Observed: snap}
+	if grant, ok, err := grantUpgradePackages(t.Context(), q); err != nil || !ok || grant.Put == nil {
+		t.Fatalf("unchanged report: ok=%v, err=%v", ok, err)
+	}
+	st.Sets[0].Changes[0].From = "999"
+	q.Observed = w.snapshot(g)
+	if grant, _, err := grantUpgradePackages(t.Context(), q); err == nil || grant.Put != nil {
+		t.Fatalf("granted an upgrade after the reported changes were altered: %v", err)
 	}
 }

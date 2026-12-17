@@ -15,6 +15,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/provider/external"
 	"github.com/ieyoukan/mamela/internal/provider/host"
+	"github.com/ieyoukan/mamela/internal/provider/spec"
 	"github.com/ieyoukan/mamela/internal/state"
 	"github.com/ieyoukan/mamela/internal/store"
 	"github.com/ieyoukan/mamela/provider/protocol"
@@ -97,6 +98,11 @@ func runAct(ctx context.Context, args []string, stdout, stderr io.Writer) (code 
 		return recoverExplicit(ctx, st, rt, res.Graph, site.Providers().DigestWith(rt.Refs()), *recoverID, string(op), target, stdout, stderr)
 	}
 
+	boundary, err := site.CheckBoundary(res.Stack, capsOf(res.Graph, rt.Manifests()))
+	if err != nil {
+		return report(stderr, err)
+	}
+
 	// The resource, as observed now (its ownership vouched for by Mamela's records).
 	provided, err := rt.Observe(ctx, res.Graph, wallClock())
 	if err != nil {
@@ -129,15 +135,27 @@ func runAct(ctx context.Context, args []string, stdout, stderr io.Writer) (code 
 	var desired *protocol.Resource
 	for _, r := range res.Graph.Resources {
 		if r.ID() == obs.ID && r.Provided != nil {
+			if boundary != nil {
+				k, ok := s.Manifest().KindOf(r.Kind)
+				if !ok || r.Provided.Provider != pr.Provider || !spec.Reaches(k, o, r) {
+					return report(stderr, fmt.Errorf("MAM-SITE-0309: %s on %s is outside the declaration. Check the provider and operation requirements", op, obs.ID))
+				}
+			}
 			d := external.Resource(r)
 			desired = &d
 		}
+	}
+	if boundary != nil && desired == nil {
+		return report(stderr, fmt.Errorf("MAM-SITE-0309: %s is undeclared. Restore its declaration before an explicit operation under a site boundary", obs.ID))
 	}
 	change, err := s.Prepare(ctx, op, desired, obs)
 	if err != nil {
 		return report(stderr, err)
 	}
 	v := rt.Verify(pr.Provider, change)
+	if err := boundary.CheckExplicit(obs.ID, o, change, v); err != nil {
+		return report(stderr, err)
+	}
 	fmt.Fprintf(stdout, "%s %s  via %s\n", op, obs.ID, pr.Provider)
 	for _, r := range change.Reasons {
 		fmt.Fprintf(stdout, "      %s\n", r)

@@ -99,6 +99,56 @@ func (e *Evaluator) Evaluate(ctx context.Context, dir string) (*Result, error) {
 
 // evaluate builds and runs the Pome in dir and decodes its graph with the sha256 of sums (nil: none).
 func (e *Evaluator) evaluate(ctx context.Context, dir string, sums *sumfile.Sums) (*Result, error) {
+	output, err := e.runPome(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	g, err := e.decode(output.stdout, dir, sums)
+	if err != nil {
+		return nil, err
+	}
+	stack, err := StackOf(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{
+		Stack:      stack,
+		Graph:      g,
+		Digest:     g.Digest(),
+		WasmDigest: output.wasmDigest,
+		Imports:    output.imports,
+		Versions:   output.versions,
+		Stderr:     output.stderr,
+	}, nil
+}
+
+// VerifyGeneration runs a reviewed generator under the declaration sandbox
+// and compares its complete output to an independently supplied reference.
+// It never exposes unchecked stdout or turns a document into a plan.
+func (e *Evaluator) VerifyGeneration(ctx context.Context, dir string, reference []byte) error {
+	output, err := e.runPome(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(output.stdout, reference) {
+		return fmt.Errorf("generated document differs from the reviewed reference. Check the generator, dependencies and intended scope before exporting")
+	}
+	return nil
+}
+
+// sandboxOutput is untrusted. Only evaluate turns it into a validated graph.
+type sandboxOutput struct {
+	stdout     []byte
+	stderr     string
+	wasmDigest string
+	imports    []component.Import
+	versions   Versions
+}
+
+// runPome keeps toolchain verification, the offline build, the import check and
+// the sandbox together. The build-time tests of desired file templates use the
+// same restrictions as declarations.
+func (e *Evaluator) runPome(ctx context.Context, dir string) (*sandboxOutput, error) {
 	versions, err := e.Toolchain.Verify(ctx)
 	if err != nil {
 		return nil, err
@@ -140,22 +190,12 @@ func (e *Evaluator) evaluate(ctx context.Context, dir string, sums *sumfile.Sums
 	if err != nil {
 		return nil, err
 	}
-	g, err := e.decode(stdout, dir, sums)
-	if err != nil {
-		return nil, err
-	}
-	stack, err := StackOf(dir)
-	if err != nil {
-		return nil, err
-	}
-	return &Result{
-		Stack:      stack,
-		Graph:      g,
-		Digest:     g.Digest(),
-		WasmDigest: "sha256:" + hex.EncodeToString(sum[:]),
-		Imports:    imports,
-		Versions:   versions,
-		Stderr:     stderr,
+	return &sandboxOutput{
+		stdout:     stdout,
+		stderr:     stderr,
+		wasmDigest: "sha256:" + hex.EncodeToString(sum[:]),
+		imports:    imports,
+		versions:   versions,
 	}, nil
 }
 

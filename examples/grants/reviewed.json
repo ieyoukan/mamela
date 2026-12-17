@@ -1,0 +1,29 @@
+{
+  "s3": {
+    "subject": "web-remote",
+    "bucketPolicy": {
+      "Version": "2012-10-17",
+      "Statement": [{
+        "Effect": "Allow",
+        "Principal": {"AWS": "arn:aws:iam::111122223333:role/example-uploader"},
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::example-recordings/intro"
+      }]
+    }
+  },
+  "gcs": {
+    "subject": "web-local",
+    "access": {
+      "bucket": "example-recordings",
+      "requiredRolePermissions": ["storage.objects.get"],
+      "binding": {
+        "role": "projects/example-project/roles/mamelaObjectReader",
+        "members": ["serviceAccount:example-reader@example-project.iam.gserviceaccount.com"],
+        "condition": {
+          "title": "one-object",
+          "expression": "resource.name == 'projects/_/buckets/example-recordings/objects/intro'"
+        }
+      }
+    }
+  }
+}

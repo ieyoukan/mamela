@@ -1,0 +1,12 @@
+[pome]
+name = "example.invalid/apt-sources"
+version = "0.1.0"
+emela = "0.29.0"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
+"github.com/ieyoukan/mamela/pome/apt" = "v0.1.0"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../../../pome/mamela" }
+"github.com/ieyoukan/mamela/pome/apt" = { path = "../../../../pome/apt" }

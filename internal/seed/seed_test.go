@@ -303,3 +303,16 @@ func TestMameletsUnitLetsAccountsFinishOnStop(t *testing.T) {
 		t.Errorf("TimeoutStopSec %s: systemd would kill a useradd mamelet waits for (at most %s)", got, linux.AccountsTimeout)
 	}
 }
+
+func TestOnDemandSkipsPullIdentity(t *testing.T) {
+	m := &Maker{User: "mamela", OnDemand: func(node string) bool { return node == "app" }}
+	for _, node := range []string{"app", "other"} {
+		_, data, err := m.NewUserData(context.Background(), node, 7001, graph.Network{Mode: graph.NetworkDHCP}, "")
+		if node == "app" && (err != nil || len(data) == 0 || bytes.Contains(data, []byte("mamelet"))) {
+			t.Fatalf("seed for %s: %v", node, err)
+		}
+		if node != "app" && (err == nil || !strings.Contains(err.Error(), "0107")) {
+			t.Fatalf("silent fallback for %s: %v", node, err)
+		}
+	}
+}

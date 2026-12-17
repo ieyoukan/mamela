@@ -1,0 +1,47 @@
+import Access
+import Dynamic.{Dynamic, Items, Text}
+
+pub type Role(node: String, account: String, name: String)
+
+## A statement to review for an existing bucket. PutOrReplace explicitly
+## includes overwrites. Never generate a wildcard principal or resource.
+pub fn policy(g: Access.Grant, role: Role) -> Dynamic uses {} {
+  Access.check(g, role.node)
+  if (
+    role.account.byte_size() != 12
+      || !role.account.chars().all(|c| c >= "0" && c <= "9")
+      || !Access.label(role.name)
+  ) {
+    panic("S3 requires a 12-digit account and a literal IAM role name.")
+  }
+  action = g.permission match {
+    Access.Read         -> "s3:GetObject"
+    Access.PutOrReplace -> "s3:PutObject"
+  }
+  arn = "arn:aws:iam::#{role.account}:role/#{role.name}"
+  statement = Dynamic.object(
+    [
+      ("Effect", Text("Allow")),
+      ("Principal", Dynamic.object([("AWS", Text(arn))])),
+      ("Action", Text(action)),
+      ("Resource", Text("arn:aws:s3:::#{g.target.bucket}/#{g.target.key}")),
+    ],
+  )
+  Dynamic.object([("Version", Text("2012-10-17")), ("Statement", Items([statement]))])
+}
+
+handler Bound(identity: Role): Access.Authorization {
+  init(identity: Role) {
+    Self(identity:)
+  }
+
+  fn grant(request) {
+    policy(request, self.identity)
+  }
+}
+
+pub fn authorize[A](identity: Role, body: fn(use Access.Authorization) -> A) -> A {
+  with auth = Bound(identity) {
+    body(auth)
+  }
+}

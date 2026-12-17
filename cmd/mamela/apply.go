@@ -149,19 +149,22 @@ func seedMaker(site *sitedef.Site, st *store.Store, keys string) (*seed.Maker, e
 	if err != nil {
 		return nil, err
 	}
-	bin, err := os.ReadFile(site.ControlPlane.MameletBinary)
-	if err != nil {
-		return nil, fmt.Errorf("controlplane.mamelet_binary: %w (build it with scripts/build-mamelet.sh)", err)
-	}
-	// An ELF64 little-endian x86-64 executable: the machines are amd64.
-	if len(bin) < 20 || string(bin[:4]) != "\x7fELF" || bin[4] != 2 || bin[5] != 1 || bin[18] != 0x3e {
-		return nil, fmt.Errorf("%s is not a linux/amd64 executable (build it with scripts/build-mamelet.sh)", site.ControlPlane.MameletBinary)
+	var bin []byte
+	if site.ControlPlane.MameletBinary != "" {
+		bin, err = os.ReadFile(site.ControlPlane.MameletBinary)
+		if err != nil {
+			return nil, fmt.Errorf("controlplane.mamelet_binary: %w (build it with scripts/build-mamelet.sh)", err)
+		}
+		// An ELF64 little-endian x86-64 executable: the machines are amd64.
+		if len(bin) < 20 || string(bin[:4]) != "\x7fELF" || bin[4] != 2 || bin[5] != 1 || bin[18] != 0x3e {
+			return nil, fmt.Errorf("%s is not a linux/amd64 executable (build it with scripts/build-mamelet.sh)", site.ControlPlane.MameletBinary)
+		}
 	}
 	var keyList []string
 	if keys != "" {
 		keyList = strings.Split(keys, "\n")
 	}
-	return &seed.Maker{Store: st, Server: site.ControlPlane.URL, CA: pki.CAPEM(), RevisionKey: pki.RevisionPublicKey(),
+	return &seed.Maker{OnDemand: func(n string) bool { return site.Route(n).Kind != "mamelet" }, Store: st, Server: site.ControlPlane.URL, CA: pki.CAPEM(), RevisionKey: pki.RevisionPublicKey(),
 		User: site.Guest.User, SSHPublicKeys: keyList, AllowedOrigins: policy.Default.AllowedAptOrigins, MameletBinary: bin}, nil
 }
 

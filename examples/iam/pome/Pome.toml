@@ -1,0 +1,12 @@
+[pome]
+name = "github.com/ieyoukan/mamela/examples/iam/pome"
+version = "0.2.0"
+emela = "0.29.0"
+module = "Iam"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"
+"github.com/emela-lang/x/dynamic" = "v0.5.1"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "../../../pome/mamela" }

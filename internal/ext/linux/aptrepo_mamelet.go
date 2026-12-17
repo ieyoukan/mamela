@@ -18,11 +18,6 @@ import (
 	"github.com/ieyoukan/mamela/internal/noderev"
 )
 
-// progAptGet is the core's apt-get, which mamelet runs to install packages: linux runs it to read the
-// package lists again after a source is added (apt-get update), with the core's environment and lock
-// timeout.
-const progAptGet = "/usr/bin/apt-get"
-
 // Bounds of what mamelet waits for.
 var (
 	// AptKeyTimeout bounds the download of a source's key.
@@ -421,7 +416,7 @@ func aptGetUpdate(ctx context.Context, s *mamelet.System) (said string, err erro
 	defer cancel()
 	deadline := time.Now().Add(AptListsLockWait)
 	for {
-		said, err = runSaid(uctx, s, progAptGet, []string{"-o", "DPkg::Lock::Timeout=300", "update"}, "DEBIAN_FRONTEND=noninteractive")
+		said, err = s.UpdateLists(uctx)
 		switch {
 		case err != nil && uctx.Err() != nil && ctx.Err() == nil:
 			return said, fmt.Errorf("apt-get update did not finish within %s", AptUpdateTimeout)
@@ -436,26 +431,6 @@ func aptGetUpdate(ctx context.Context, s *mamelet.System) (said string, err erro
 		case <-time.After(AptListsLockRetry):
 		}
 	}
-}
-
-// runSaid runs program as System.Run does (an exit code other than 0 is an error that says the last
-// lines it wrote), and returns everything it wrote: its output, then its errors.
-func runSaid(ctx context.Context, s *mamelet.System, program string, args []string, env ...string) (string, error) {
-	out, errOut, code, err := s.Runner.Run(ctx, program, args, env)
-	said := string(out) + string(errOut)
-	switch {
-	case err != nil:
-		return said, err
-	case code != 0:
-		msg := strings.TrimSpace(string(errOut))
-		if msg == "" {
-			msg = strings.TrimSpace(string(out))
-		}
-		lines := strings.Split(msg, "\n")
-		lines = lines[max(len(lines)-5, 0):]
-		return said, fmt.Errorf("%s %s: exit %d: %s", program, strings.Join(args, " "), code, strings.Join(lines, " | "))
-	}
-	return said, nil
 }
 
 // removeFile removes the regular file at p, walking to its directory one directory at a time (no

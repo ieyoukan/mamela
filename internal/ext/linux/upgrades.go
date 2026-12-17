@@ -74,13 +74,6 @@ func aptOriginsProblem(origins []string) (message, hint string) {
 	return "", ""
 }
 
-// matchesOrigin reports whether an origin of a version (apt's "Debian-Security:13/stable-security")
-// is one of origins (each the whole origin, or its beginning), as the policy's allowedAptOrigins
-// match.
-func matchesOrigin(origins []string, o string) bool {
-	return slices.ContainsFunc(origins, func(p string) bool { return p != "" && strings.HasPrefix(o, p) })
-}
-
 type wireAptUpgrades struct {
 	Node    *string   `json:"node"`
 	Origins *[]string `json:"origins"`

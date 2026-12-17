@@ -1,6 +1,6 @@
 # Pome の公開（版、タグ、利用側の更新）
 
-このリポジトリが公開する Pome は 2 つ。`pome/mamela`（`github.com/ieyoukan/mamela/pome/mamela`、モジュール `Mamela`）と `pome/k3s`（`K3s`）。利用側（宣言のリポジトリ、プロバイダーの Pome）は、Emela の proxy から**版のタグ**（`pome/<名前>/vX.Y.Z`）で取得する。タグが指す内容は、取得した側の `Pome.lock` の hash と sumdb に残るので、**公開した版の内容は変えられない**。直すときは新しい版を出す。
+公開済みの Pome は `pome/mamela`（`github.com/ieyoukan/mamela/pome/mamela`、モジュール `Mamela`）と `pome/k3s`（`K3s`）。[Apt](../pome/apt)、[Compute](../pome/compute)、[Systemd](../pome/systemd) はそれぞれ初版 0.1.0 の準備中で、`examples/apt` と `examples/portable` は `[replace]` で同じチェックアウトを使う。利用側（宣言のリポジトリ、プロバイダーの Pome）は、Emela の proxy から**版のタグ**（`pome/<名前>/vX.Y.Z`）で取得する。タグが指す内容は、取得した側の `Pome.lock` の hash と sumdb に残るので、**公開した版の内容は変えられない**。直すときは新しい版を出す。
 
 [`scripts/check-pome-versions.sh`](../scripts/check-pome-versions.sh) が、この文書の規則のうち機械で見られるものを `scripts/check.sh` と CI で検査する（ネットワークは使わず、clone のタグと git のオブジェクトを読む。CI の checkout は `fetch-depth: 0`。shallow clone は断る）。ローカルでタグが古いときは `git fetch origin --tags`。
 
@@ -34,9 +34,9 @@
    **付けたタグは動かさない。** 付け替えも、削除して付け直すこともしない（取得済みの `Pome.lock` と sumdb が食い違い、`scripts/check-pome-versions.sh` も `pome/k3s` の lock の commit との食い違いで落ちる）。誤った版は、新しい版（0.5.1）で直す。
 4. **取れることを確かめる。** 空の `EMELA_POME_CACHE` で、その版を依存に書いた作業用の Pome に `emela pome install` を実行する（proxy と sumdb を通って取れること）。
 
-## k3s の Pome が Mamela の Pome に依存する
+## 分野別の Pome が Mamela の Pome に依存する
 
-`pome/k3s` の `[dependencies]` は、Mamela の Pome の**公開済みの版**を名指す（`[replace]` なし。いま `v0.5.0`）。Emela は、依存の中で要求された版のうち**最も高いもの**を選ぶ（k3s 0.1.1 が `v0.3.0` を要求し、宣言が `v0.3.1` を要求すると `v0.3.1` でビルドされる）。だから k3s の要求は、K3s が動く**最低の版**を意味する。
+`pome/k3s`、`pome/apt`、`pome/compute`、`pome/systemd` の `[dependencies]` は、Mamela の Pome の**公開済みの版**を名指す（`[replace]` なし。いずれも `v0.6.0`）。以降は k3s を例にする。Emela は、依存の中で要求された版のうち**最も高いもの**を選ぶ（k3s 0.1.1 が `v0.3.0` を要求し、宣言が `v0.3.1` を要求すると `v0.3.1` でビルドされる）。だから k3s の要求は、K3s が動く**最低の版**を意味する。
 
 - **上げるとき:** (a) K3s が Mamela の Pome の新しい API を使うようになった、(b) Mamela の Pome が互換のない変更（minor）をして、K3s がそれに合わせた。
 - **K3s 0.2.0 は (b):** Mamela 0.5.0 の capability の API（`nodes.Extend` が開く `Mamela.Extension`）で書き直し、`v0.5.0` を要求する（ADR 0017 の 4、9、ADR 0018）。K3s 0.1.x は 0.5.0 にない `Mamela.on_node(graph, ...)` を使うので、`v0.5.0` を要求する宣言とは一緒にビルドできない（Emela は 0.5.0 を選ぶ）。k3s を使う宣言は、Mamela 0.5.0 と K3s 0.2.0 を一緒に上げる。

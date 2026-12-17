@@ -31,6 +31,7 @@ Usage:
                                              (local database only, no approval or apply)
   mamelacd repin --config <mamelacd.toml> --login <login>
                                              trust the GitHub account the login has now (after a rename)
+  mamelacd units --out <new-dir>           prepare optional GitOps service files for review
   mamelacd version
 
 It comments the plan of each pull request of a trusted author. An approver approves a plan by
@@ -55,6 +56,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "units":
+		return runGitopsUnits(args[1:], stdout, stderr)
 	case "run", "once", "status", "caps", "repin":
 	case "version", "--version":
 		fmt.Fprintf(stdout, "mamelacd %s (%s)\n", version.Current(), api.Version)

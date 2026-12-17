@@ -1,0 +1,36 @@
+import Lib
+import Mamela
+import Std.Exit
+import Std.Cause
+
+@test
+fn equivalent_to_the_reviewed_unit() {
+  unit = "[Unit]\nDescription=worker\n\n[Service]\nType=simple\nUser=worker\nExecStart=/opt/worker/bin/worker\nRestart=on-failure\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=multi-user.target\n"
+  d = Lib.Daemon(application: "worker", user: "worker", restart: Lib.OnFailure)
+  assert Lib.unit(d) == unit
+  generated = Mamela.declare(|nodes, _| {
+    with m = nodes.Machine(Mamela.Node(name: "app")) {
+      Lib.service(m, d)
+    }
+  })
+  direct = Mamela.declare(|nodes, _| {
+    with m = nodes.Machine(Mamela.Node(name: "app")) {
+      Mamela.systemd_service(m, "worker", unit)
+    }
+  })
+  assert Mamela.to_json(generated) == Mamela.to_json(direct)
+}
+
+@test
+fn cannot_inject_a_directive_argument_or_path() {
+  ["app\nUser=root", "../shell", "worker --debug", "%i", "a\\", "a$b", "-ignored", "0"].each(
+    |name| {
+      d = Lib.Daemon(application: name, user: "worker", restart: Lib.Never)
+      problem = Exit.attempt(|| Lib.unit(d)) match {
+        Exit.Success(_) -> ""
+        Exit.Failure(c) -> Cause.to_string(c)
+      }
+      assert problem.contains("Systemd.unit")
+    },
+  )
+}

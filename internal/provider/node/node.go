@@ -24,6 +24,7 @@ import (
 
 // Provider implements reconcile.Provider for node resources.
 type Provider struct {
+	Dispatch     map[string]Trigger // on-demand nodes, omitted for pull
 	Store        *store.Store
 	Clock        func() time.Time
 	Sleep        func(context.Context, time.Duration) error // nil: a real sleep
@@ -309,24 +310,6 @@ func declaredOn(g *graph.Graph, node string) declared {
 	return d
 }
 
-func findPackage(r *noderev.Revision, name string) *noderev.Package {
-	for i := range r.Packages {
-		if r.Packages[i].Name == name {
-			return &r.Packages[i]
-		}
-	}
-	return nil
-}
-
-func findService(r *noderev.Revision, name string) *noderev.Service {
-	for i := range r.Services {
-		if r.Services[i].Name == name {
-			return &r.Services[i]
-		}
-	}
-	return nil
-}
-
 // Apply grants one approved operation to the node's mamelet and waits for its result.
 func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 	op, err := p.Store.Operation(ctx, step.OperationID)
@@ -341,131 +324,58 @@ func (p *Provider) Apply(ctx context.Context, step reconcile.Step) error {
 	if err != nil {
 		return err
 	}
-	var node, what string
-	wait := p.timeout() // how long the apply waits for mamelet's result (an extension's grant may say longer)
-	configure := step.Op == policy.OpConfigureService
-	var exp time.Time // when the grant below stops being handed out (set before it is issued)
-	var grant func(r *noderev.Revision) error
-	switch r := step.Resource; {
-	case step.Op == policy.OpInstallPackage && r.NodePackage != nil:
-		node, what = r.NodePackage.Node, "install "+r.NodePackage.Package
-		digest := approvedChangeSet(step.Approved)
-		if digest == "" {
-			return fmt.Errorf("%s: the approved plan has no change set", what)
-		}
-		grant = func(rev *noderev.Revision) error {
-			pk := findPackage(rev, r.NodePackage.Package)
-			if pk == nil {
-				return fmt.Errorf("package %s is not in the revision of %s (plan again)", r.NodePackage.Package, node)
-			}
-			pk.Install = &noderev.Install{Operation: step.OperationID, Attempt: attempt, ChangeSet: digest, Expires: exp}
-			return nil
-		}
-	case step.Op == policy.OpUpdateMamelet && r.NodeMamelet != nil:
-		// Exactly the release the approved plan showed, which is the declared one, or nothing happens.
-		m := *r.NodeMamelet
-		if want := approvedDiff(step.Approved, "sha256"); want != m.SHA256 {
-			return fmt.Errorf("the approved plan updates mamelet to %q, the declaration pins %q (plan again)", want, m.SHA256)
-		}
-		node, what = m.Node, "update mamelet to "+m.SHA256[:12]
-		grant = func(rev *noderev.Revision) error {
-			rev.Mamelet = &noderev.MameletUpdate{SHA256: m.SHA256, Once: noderev.Once{Operation: step.OperationID, Attempt: attempt, Action: noderev.ActionUpdate, Expires: exp}}
-			return nil
-		}
-	case (serviceActions[step.Op] != "" || configure) && r.NodeService != nil:
-		action := serviceActions[step.Op]
-		node, what = r.NodeService.Node, action+" "+r.NodeService.Service
-		grant = func(rev *noderev.Revision) error {
-			sv := findService(rev, r.NodeService.Service)
-			if sv == nil {
-				return fmt.Errorf("service %s is not in the revision of %s (plan again)", r.NodeService.Service, node)
-			}
-			if configure {
-				sv.Repair = nil
-				if r.NodeService.Running && inputs.Policy.Decide(policy.Subject{Op: policy.OpStartService, Service: sv.Name}).Verdict == policy.Auto {
-					sv.Running = true
-					sv.Repair = []string{noderev.ActionStart}
-				}
-				return nil
-			}
-			if action == noderev.ActionStart || action == noderev.ActionStop {
-				sv.Running = action == noderev.ActionStart
-				if !sv.Running {
-					sv.Repair = nil
-				}
-			} else {
-				sv.Enabled = action == noderev.ActionEnable
-			}
-			sv.Once = slices.DeleteFunc(slices.Clone(sv.Once), func(o noderev.Once) bool {
-				return (o.Action == noderev.ActionStart || o.Action == noderev.ActionStop) == (action == noderev.ActionStart || action == noderev.ActionStop)
-			})
-			sv.Once = append(sv.Once, noderev.Once{Operation: step.OperationID, Attempt: attempt, Action: action, Expires: exp})
-			return nil
-		}
-	default:
-		gf, ok := grants[step.Op]
-		if !ok {
-			return fmt.Errorf("mamelet does not carry out %s", step.Op)
-		}
-		if ext := wireOps[step.Op]; ext != "" {
-			// The grant goes into the extension's part: a mamelet that does not take the part would never
-			// see it (the plan blocks such a change: MAM-PLAN-0122).
-			on := r.Node()
-			report, err := taken(ctx, p.Store, on)
-			if err != nil {
-				return err
-			}
-			if !noderev.Takes(report, ext) {
-				return fmt.Errorf("MAM-NODE-0104: %s of %s on %s: the mamelet there does not take the %s extension (it is older than it); update mamelet first (docs/mamelet-update.md), then plan again",
-					step.Op, r.ID(), on, ext)
-			}
-		}
-		// An extension's operation: it says on which node, what, and what the grant puts in the
-		// revision; the core gives the grant its operation, attempt and deadline, and waits.
-		g, ok, err := gf(ctx, GrantRequest{Store: p.Store, Step: step, Declaration: inputs.Revision, Observed: inputs.Snapshot})
+	gf := grants[step.Op]
+	if gf == nil {
+		return fmt.Errorf("mamelet does not carry out %s", step.Op)
+	}
+	r := step.Resource
+	if ext := wireOps[step.Op]; ext != "" {
+		// The grant goes into the extension's part: a mamelet that does not take the part would never
+		// see it (the plan blocks such a change: MAM-PLAN-0122).
+		on := r.Node()
+		report, err := taken(ctx, p.Store, on)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return fmt.Errorf("mamelet does not carry out %s", step.Op)
+		if !noderev.Takes(report, ext) {
+			return fmt.Errorf("MAM-NODE-0104: %s of %s on %s: the mamelet there does not take the %s extension (it is older than it); update mamelet first (docs/mamelet-update.md), then plan again",
+				step.Op, r.ID(), on, ext)
 		}
-		once := func(action string) noderev.Once {
-			return noderev.Once{Operation: step.OperationID, Attempt: attempt, Action: action, Expires: exp}
-		}
-		if wireOps[step.Op] != "" && g.Node != r.Node() {
-			// The node whose mamelet was found to take the part above.
-			return fmt.Errorf("%s: the grant is for node %s, the resource is on %s", step.Op, g.Node, r.Node())
-		}
-		if wait, err = grantWait(wait, g.Wait); err != nil {
-			return fmt.Errorf("%s: %w", step.Op, err)
-		}
-		node, what = g.Node, g.What
-		grant = func(rev *noderev.Revision) error { return g.Put(rev, once) }
 	}
-
+	// Each operation supplies its revision edit. Binding it to a registration,
+	// attempt, approval and deadline stays here for every node kind.
+	g, ok, err := gf(ctx, GrantRequest{
+		Store: p.Store, Step: step, Declaration: inputs.Revision,
+		Observed: inputs.Snapshot, policy: inputs.Policy,
+	})
+	if err != nil {
+		return err
+	}
+	if !ok || g.Put == nil {
+		return fmt.Errorf("mamelet does not carry out %s", step.Op)
+	}
+	if (graph.CoreKind(r.Kind) || wireOps[step.Op] != "") && g.Node != r.Node() {
+		return fmt.Errorf("%s: the grant is for node %s, the resource is on %s", step.Op, g.Node, r.Node())
+	}
+	wait, err := grantWait(p.timeout(), g.Wait)
+	if err != nil {
+		return fmt.Errorf("%s: %w", step.Op, err)
+	}
+	node, what := g.Node, g.What
+	// Configuring standing service repair is the only operation without
+	// a one-time grant and a result to wait for.
+	configure := step.Op == policy.OpConfigureService
+	var exp time.Time
 	if !configure {
 		if exp, err = p.deadline(ctx, step, wait); err != nil {
 			return fmt.Errorf("%s on %s: %w", what, node, err)
 		}
 	}
-	if _, err := p.Store.PublishNodeRevisionForAgent(ctx, node, inputs.Snapshot.AgentRegistrations[node], func(prev *noderev.Revision) (noderev.Revision, error) {
-		if prev == nil {
-			return noderev.Revision{}, fmt.Errorf("node %s has no revision yet (plan with --site first)", node)
-		}
-		if expected := inputs.Snapshot.Nodes[node].ID; expected > 0 && int64(prev.VMID) != expected {
-			return noderev.Revision{}, fmt.Errorf("MAM-NODE-0101: node %s is a different machine; plan again", node)
-		}
-		r := *prev
-		r.Packages = slices.Clone(prev.Packages)
-		r.Services = slices.Clone(prev.Services)
-		return r, grant(&r)
-	}); err != nil {
-		return fmt.Errorf("%s on %s: %w", what, node, err)
-	}
-	if configure {
-		return nil
-	}
-	return p.await(ctx, node, what, step.OperationID, attempt, wait)
+	return p.executeMamelet(ctx, execution{
+		grant: g, operation: step.OperationID, attempt: attempt, expires: exp,
+		registration: inputs.Snapshot.AgentRegistrations[node],
+		machineID:    inputs.Snapshot.Nodes[node].ID, standing: configure, wait: wait,
+	})
 }
 
 // MaxGrantWait is the longest an extension's grant may ask the apply to wait for mamelet's result
@@ -504,17 +414,6 @@ func (p *Provider) deadline(ctx context.Context, step reconcile.Step, wait time.
 	}
 	return end.UTC(), nil
 }
-
-// serviceActions are the service operations mamelet carries out, as one-time grants.
-var serviceActions = map[policy.Op]string{
-	policy.OpEnableService:  noderev.ActionEnable,
-	policy.OpStartService:   noderev.ActionStart,
-	policy.OpDisableService: noderev.ActionDisable,
-	policy.OpStopService:    noderev.ActionStop,
-}
-
-// approvedChangeSet is the change set digest in the approved change's diffs.
-func approvedChangeSet(c plan.Change) string { return approvedDiff(c, "changeSet") }
 
 // approvedDiff is the value a field gets in the approved change ("" when it has no such diff).
 func approvedDiff(c plan.Change, field string) string {

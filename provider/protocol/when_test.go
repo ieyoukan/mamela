@@ -165,3 +165,11 @@ func TestWithoutWhen(t *testing.T) {
 		t.Error("WithoutWhen changed the manifest it was given")
 	}
 }
+
+func TestFillInFieldOrder(t *testing.T) {
+	q := Requirement{Conditions: []Condition{{Values: []string{"path/{a}/{b}", "{b}"}}}}
+	q.Fill(map[string][]string{"a": {"{b}"}, "b": {"web", "db"}})
+	if got := strings.Join(q.Conditions[0].Values, ","); got != "path/web/web,web,db" {
+		t.Fatal(got)
+	}
+}

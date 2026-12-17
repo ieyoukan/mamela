@@ -155,6 +155,9 @@ func grantUpgradePackages(_ context.Context, q node.GrantRequest) (node.Grant, b
 		return node.Grant{}, true, fmt.Errorf("the upgrades of %s: the change set the approved plan showed (%s) is not the one its observation has (%s) (plan again)",
 			s.Node, digest, set.Digest)
 	}
+	if err := set.checkDigest(); err != nil {
+		return node.Grant{}, true, fmt.Errorf("the upgrades of %s: %w (plan again)", s.Node, err)
+	}
 	up := &AptUpgrade{Origins: slices.Clone(s.Origins), Packages: slices.Clone(set.Packages), ChangeSet: digest}
 	if err := checkUpgradeOf(*up); err != nil {
 		return node.Grant{}, true, fmt.Errorf("the upgrades of %s: %w (plan again)", s.Node, err)

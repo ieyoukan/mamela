@@ -122,9 +122,15 @@ K3s Pome 0.3.1 は追加だけ（patch）。Graph の形は変わらず、Mamela
 - **YAML を Go で生成する kind を足す（`NodeK3sHelmChart`）:** 型で検証できる利点はあるが、HelmChart のフィールドが増えるたびに Go とバイナリの版を上げることになる。k3s が適用する manifest は、もとから Go が解釈しない本文として扱っている。採らない。
 - **planner を今 Emela に移す:** 4 の入力の経路がない。
 
+## 実装の追加（2026-12-17）
+
+- [Apt と Systemd](../design/emela-node-recipes.md) は入力から設定を生成し、既存の effect を通して宣言する。APT の deb822 ひな形はレビュー済みの出力だけを Go のバイナリに含める。systemd の unit は手書きのリソースと同様に plan で確認する。
+- [アプリの権限案](../../examples/grants) は S3 のバケットポリシーと Cloud Storage の binding を生成する。検証用の出力は Graph から分離し、固定した期待値に一致した場合だけ書き出す。IAM 操作を許可する kind や権限を追加しない。
+- [ADR 0024](0024-portable-capabilities-and-boundaries.md) で共通の Compute レシピ、プロバイダーごとの変換、管理者が設定する上限を提案した。
+
 ## 残る課題
 
 - `x/yaml` に複数行の文字列をブロック形式で書く機能を提案する（plan の読みやすさ）。
-- 次に生成を移す候補：systemd の unit と設定、provider の Pome の IAM Policy（mamela-aws）。
+- 実際に IAM Policy を管理する provider の契約。主体と対象、許可の拡大と失効を Go とカタログで検査できる範囲を決める。
 - Emela の WASM で stdin が使えるようになったら、4 を見直す。
-- 分野ごとの Pome（5）は、別の ADR で決める。
+- Compute 以外の共通化の範囲は、実際のレシピで必要な機能と拒否条件から決める。

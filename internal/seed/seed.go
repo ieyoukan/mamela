@@ -292,13 +292,16 @@ func netTag(n graph.Network) string {
 // NewUserData makes a seed as user-data with a fresh one-time token (UserData), for a machine
 // whose mamelet fetches its binary from binaryURL. A Plain maker makes user-data without mamelet.
 func (m *Maker) NewUserData(ctx context.Context, node string, id int, network graph.Network, binaryURL string) (string, []byte, error) {
-	if m.Plain {
+	if m.Plain || m.OnDemand != nil && m.OnDemand(node) {
 		ud, err := PlainUserData(Params{Node: node, VMID: id, User: m.User, SSHPublicKeys: m.SSHPublicKeys, Network: network})
 		if err != nil {
 			return "", nil, err
 		}
 		sum := sha256.Sum256(ud)
 		return fmt.Sprintf("mamela-seed-%s-%d-%s.user-data", node, id, hex.EncodeToString(sum[:8])), ud, nil
+	}
+	if len(m.MameletBinary) == 0 {
+		return "", nil, errors.New("MAM-NODE-0107: pull mode needs controlplane.mamelet_binary. Configure it or select an on-demand executor")
 	}
 	ttl := m.TokenTTL
 	if ttl == 0 {
@@ -327,6 +330,7 @@ type Store interface {
 
 // Maker makes seeds for the Proxmox provider.
 type Maker struct {
+	OnDemand       func(string) bool // omit the daemon and enrollment token on SSH/local nodes
 	Store          Store
 	Server         string // how mamelet reaches the Control Plane
 	CA             []byte // PEM
@@ -350,6 +354,9 @@ func (m *Maker) config(node string, vmid int) mamelet.Config {
 // Reusable returns the file name of a seed already made for this VM whose token is unused and
 // valid for a while longer: a retried create attaches the same seed.
 func (m *Maker) Reusable(ctx context.Context, node string, vmid int, network graph.Network) (string, bool, error) {
+	if m.OnDemand != nil && m.OnDemand(node) {
+		return "", false, nil
+	}
 	file, ok, err := m.Store.ReusableSeed(ctx, node, vmid, time.Hour)
 	if err != nil || !ok || !strings.Contains(file, "-"+netTag(network)+"-") {
 		return "", false, err
@@ -359,7 +366,7 @@ func (m *Maker) Reusable(ctx context.Context, node string, vmid int, network gra
 
 // New makes a seed with a fresh one-time token. The file name contains the image's checksum.
 func (m *Maker) New(ctx context.Context, node string, vmid int, network graph.Network) (string, []byte, error) {
-	if m.Plain {
+	if m.Plain || m.OnDemand != nil && m.OnDemand(node) {
 		files, err := PlainFiles(Params{Node: node, VMID: vmid, User: m.User, SSHPublicKeys: m.SSHPublicKeys, Network: network})
 		if err != nil {
 			return "", nil, err
@@ -370,6 +377,9 @@ func (m *Maker) New(ctx context.Context, node string, vmid int, network graph.Ne
 		}
 		sum := sha256.Sum256(img)
 		return fmt.Sprintf("mamela-seed-%s-%d-%s-%s.iso", node, vmid, netTag(network), hex.EncodeToString(sum[:8])), img, nil
+	}
+	if len(m.MameletBinary) == 0 {
+		return "", nil, errors.New("MAM-NODE-0107: pull mode needs controlplane.mamelet_binary. Configure it or select an on-demand executor")
 	}
 	ttl := m.TokenTTL
 	if ttl == 0 {

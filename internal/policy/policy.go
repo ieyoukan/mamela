@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ieyoukan/mamela/internal/apt"
 	"github.com/ieyoukan/mamela/internal/names"
 	"github.com/ieyoukan/mamela/provider/protocol"
 )
@@ -248,21 +249,12 @@ func (p Policy) Decide(s Subject) Decision {
 // (denied false when it allows them all).
 func (p Policy) originDenied(origins []string) (Decision, bool) {
 	for _, o := range origins {
-		if !p.allowedOrigin(o) {
+		if !apt.MatchesOrigin(p.AllowedAptOrigins, o) {
 			return Decision{Denied, "MAM-POL-0305", "a package would come from APT origin " + o + ", which the policy does not allow",
 				"install only from allowed origins (allowedAptOrigins), or add this origin to the policy after review"}, true
 		}
 	}
 	return Decision{}, false
-}
-
-func (p Policy) allowedOrigin(o string) bool {
-	for _, a := range p.AllowedAptOrigins {
-		if a != "" && strings.HasPrefix(o, a) {
-			return true
-		}
-	}
-	return false
 }
 
 // Canonical is the deterministic JSON of the policy.

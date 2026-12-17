@@ -1,0 +1,11 @@
+import ControlPlane
+
+fn main() {
+  ControlPlane.render(
+    ControlPlane.Definition(
+      host: "controller",
+      url: "https://127.0.0.1:8443",
+      listen: "127.0.0.1:8443",
+    ),
+  )
+}

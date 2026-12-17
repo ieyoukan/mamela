@@ -117,7 +117,7 @@ func TestEvaluateExampleCopiedOutOfTheCheckout(t *testing.T) {
 // The examples in the checkout have their [replace] paths in place.
 func TestExamplesKeepTheirReplacePaths(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"homelab", "kv-demo", "kv/pome", "ec2/pome"} {
+	for _, name := range []string{"apt", "controlplane", "grants", "homelab", "k3s-helm", "portable", "kv-demo", "kv/pome", "ec2/pome"} {
 		if err := checkReplacements(filepath.Join("..", "..", "examples", filepath.FromSlash(name))); err != nil {
 			t.Errorf("examples/%s: %v", name, err)
 		}

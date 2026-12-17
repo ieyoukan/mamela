@@ -18,7 +18,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    - `mamelacd.service`（ユーザー `mamelacd`）
    - グループ `mamela-api`（ソケットに届くのはこのグループだけ）
 
-   新しいホストでは `mamela controlplane bundle` の install.sh が入れる。Control Plane がすでに動いているホストでは、`mamela controlplane gitops-units --out units` で unit と `install-gitops.sh` を書き、ホストで読んでから root で実行する。unit は `/etc/mamela/site.toml`、`/etc/mamela/providers.toml`、`/var/lib/mamela/state.db` を見る。ホストが別の場所に置いているなら、unit を直す。
+   Control Plane の単体インストールには GitOps のサービスを含めない。別途 `mamelacd units --out units` で unit と `install-gitops.sh` を書き、ホストで読んでから root で実行する。unit は `/etc/mamela/site.toml`、`/etc/mamela/providers.toml`、`/var/lib/mamela/state.db` を見る。ホストが別の場所に置いているなら、unit を直す。
 4. **GitHub のトークン:** そのリポジトリだけの fine-grained token を作る。権限は次のものだけにする。
    - Contents: read
    - Pull requests: read and write

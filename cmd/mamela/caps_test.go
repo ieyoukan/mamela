@@ -171,6 +171,25 @@ func TestCheckDiffAgainstARevision(t *testing.T) {
 	git("init", "-q")
 	git("add", ".")
 	git("commit", "-q", "-m", "one item")
+	if code, _, stderr := runCLI("check", "--same-as", "HEAD", "--toolchain", tools, decl); code != 0 {
+		t.Fatalf("unchanged stack: %s", stderr)
+	}
+	kvDeclaration(t, decl, "web=v2")
+	if code, _, stderr := runCLI("check", "--diff", "HEAD", "--toolchain", tools, decl); code != 0 {
+		t.Fatalf("only the value changed: %s", stderr)
+	}
+	if code, _, stderr := runCLI("check", "--same-as", "HEAD", "--toolchain", tools, decl); code != 1 || !strings.Contains(stderr, "MAM-CAPS-0202") {
+		t.Fatalf("missed graph-only change: %d %s", code, stderr)
+	}
+	kvDeclaration(t, decl, "web=v1")
+	path := filepath.Join(decl, "Pome.toml")
+	renamed := bytes.Replace(mustRead(t, path), []byte("/kv-demo"), []byte("/renamed"), 1)
+	if err := os.WriteFile(path, renamed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI("check", "--same-as", "HEAD", "--toolchain", tools, decl); code != 1 || !strings.Contains(stderr, "stack identity") {
+		t.Fatalf("missed renamed stack: %d %s", code, stderr)
+	}
 	kvDeclaration(t, decl, "web=v1", "db=v1")
 	code, out, stderr := runCLI("check", "--diff", "HEAD", "--toolchain", tools, decl)
 	if code != 1 || !strings.Contains(out, "since HEAD") || !strings.Contains(out, "\n+ resource KVItem db (kv-example)\n") || strings.Contains(out, "\n- ") {

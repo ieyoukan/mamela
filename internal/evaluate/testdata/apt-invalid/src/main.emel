@@ -1,0 +1,26 @@
+import Mamela
+import Apt
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    with p = providers.Provider("test") {
+      p.provided("TestVM", "app", [], [])
+    }
+    with m = nodes.Machine(Mamela.Node(name: "app")) {
+      m.apt_repo(
+        Apt.source(
+          "bad",
+          ["https://example.invalid/\nTrusted: yes"],
+          Apt.Flat(paths: ["./"]),
+          [],
+          Apt.Pinned(
+            url: "https://example.invalid/key",
+            sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          ),
+        ),
+      )
+      Apt.packages(m, ["--allow-unauthenticated"])
+      Apt.upgrades(m, [Apt.Prefix(value: "Deb")])
+    }
+  })
+}

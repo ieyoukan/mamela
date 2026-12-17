@@ -1,0 +1,7 @@
+import Lib
+@test
+fn definition_only_proposes_public_fields() {
+  d = Lib.Definition(host: "controller", url: "https://127.0.0.1:8443", listen: "127.0.0.1:8443")
+  assert Lib.document(d)
+    == "{\"host\":\"controller\",\"listen\":\"127.0.0.1:8443\",\"schema\":\"mamela-controlplane/v1\",\"url\":\"https://127.0.0.1:8443\"}"
+}

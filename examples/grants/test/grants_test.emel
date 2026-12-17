@@ -1,0 +1,70 @@
+import Access
+import BucketPolicy
+import Gcs
+import Mamela
+import Json
+import Std.Cause
+import Std.Exit
+
+fn grant() -> Access.Grant {
+  Access.Grant(
+    subject: Mamela.Node(name: "web-local"),
+    target: Access.Object(bucket: "example-recordings", key: "intro"),
+    permission: Access.Read,
+  )
+}
+
+fn account() -> Gcs.Account {
+  Gcs.Account(node: "web-local", project: "example-project", name: "example-reader")
+}
+
+fn role() -> BucketPolicy.Role {
+  BucketPolicy.Role(node: "web-local", account: "111122223333", name: "example-reader")
+}
+
+@test
+fn two_readers_keep_the_object() {
+  g = grant()
+  s = Json.to_string(BucketPolicy.authorize(role(), |a| Access.reader(a, g.subject, g.target)))
+  assert s == Json.to_string(BucketPolicy.policy(g, role()))
+  assert s.contains("s3:GetObject")
+  assert s.contains("arn:aws:s3:::example-recordings/intro")
+  assert !s.contains("*")
+  assert !s.contains("s3:PutObject")
+  c = Json.to_string(Gcs.authorize(account(), |a| Access.reader(a, g.subject, g.target)))
+  assert c == Json.to_string(Gcs.binding(g, account()))
+  assert c.contains("storage.objects.get")
+  assert c.contains("resource.name == 'projects/_/buckets/example-recordings/objects/intro'")
+  assert !c.contains("storage.objects.list")
+}
+
+@test
+fn no_grant_to_a_different_node_or_pattern() {
+  g = grant()
+  ["*", "foo/bar", "abc?def", "a'b", "bad\nkey", "../etc", "Ｘab"].each(|key| {
+    bad = Access.Grant(target: Access.Object(key:, ..g.target), ..g)
+    rejected = Exit.attempt(|| BucketPolicy.policy(bad, role())) match {
+      Exit.Success(_) -> ""
+      Exit.Failure(c) -> Cause.to_string(c)
+    }
+    assert rejected.contains("literal object")
+  })
+  wrong = BucketPolicy.Role(node: "another-node", ..role())
+  message = Exit.attempt(|| BucketPolicy.policy(g, wrong)) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+  assert message.contains("identity binding")
+}
+
+@test
+fn unsupported_grant_is_never_widened() {
+  write = Access.Grant(permission: Access.PutOrReplace, ..grant())
+  problem = Exit.attempt(
+    || Gcs.authorize(account(), |a| Access.uploader(a, write.subject, write.target)),
+  ) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+  assert problem.contains("cannot grant replacement")
+}

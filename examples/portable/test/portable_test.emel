@@ -1,0 +1,153 @@
+import Adapters
+import Compute
+import Ec2
+import Mamela
+import Proxmox
+import Recipe
+import Std.Exit
+import Std.Cause
+
+fn example_site() -> Proxmox.Site {
+  Proxmox.Site(
+    node: "example-node",
+    pool: "example-pool",
+    disk_storage: "example-disks",
+    image_storage: "example-images",
+    bridge: "vmbr0",
+    tag: "example",
+    vmid_min: 10000,
+    vmid_max: 10099,
+  )
+}
+
+fn placement() -> Adapters.Placement {
+  Adapters.Placement(
+    ami: "ami-0123456789abcdef0",
+    subnet: "subnet-0123456789abcdef0",
+    security_group: "sg-0123456789abcdef0",
+  )
+}
+
+@test
+fn proxmox_keeps_its_template_and_site() {
+  generated = Mamela.declare(|_, providers| {
+    Proxmox.site(providers, example_site(), |px| {
+      Adapters.on_proxmox(px, |cloud| Recipe.web_server(cloud, "web"))
+    })
+  })
+  direct = Mamela.declare(|_, providers| {
+    Proxmox.site(providers, example_site(), |px| {
+      px.vm(
+        Proxmox.Vm(
+          name: "web",
+          cpu: 2,
+          memory_mib: 4096,
+          disk_gib: 32,
+          image: "ubuntu-24.04",
+          network: Mamela.Dhcp,
+        ),
+      )
+    })
+  })
+  assert Mamela.to_json(generated) == Mamela.to_json(direct)
+}
+
+@test
+fn ec2_keeps_its_placement() {
+  p = placement()
+  generated = Mamela.declare(|_, providers| {
+    Ec2.provider(providers, |ec2| {
+      Adapters.on_ec2(ec2, p, |cloud| Recipe.web_server(cloud, "web"))
+    })
+  })
+  direct = Mamela.declare(|_, providers| {
+    Ec2.provider(providers, |ec2| {
+      ec2.launch(
+        Ec2.Instance(
+          name: "web",
+          image_id: p.ami,
+          instance_type: "t3.medium",
+          subnet_id: p.subnet,
+          security_group_id: p.security_group,
+          root_device: "/dev/sda1",
+          disk_gib: 32,
+        ),
+      )
+    })
+  })
+  assert Mamela.to_json(generated) == Mamela.to_json(direct)
+}
+
+fn refused(f: fn() -> Mamela.Graph uses {}) -> String {
+  Exit.attempt(f) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+}
+
+@test
+fn no_silent_substitutions() {
+  req = Compute.Machine(
+    name: "web",
+    cpu: 2,
+    memory_mib: 4096,
+    disk: Compute.RootDisk(size_gib: 32),
+    network: Mamela.Dhcp,
+    image: Compute.Debian13,
+  )
+  px_error = refused(
+    || Mamela.declare(|_, providers| {
+      Proxmox.site(providers, example_site(), |px| {
+        Adapters.on_proxmox(px, |cloud| cloud.machine(req))
+      })
+    }),
+  )
+  assert px_error.contains("no Debian 13 image")
+  [req, Compute.Machine(cpu: 4, image: Compute.Ubuntu2404, ..req)].each(|bad| {
+    ec2_error = refused(
+      || Mamela.declare(|_, providers| {
+        Ec2.provider(providers, |ec2| {
+          Adapters.on_ec2(ec2, placement(), |cloud| cloud.machine(bad))
+        })
+      }),
+    )
+    assert ec2_error.contains("supports only Ubuntu 24.04 on t3.medium")
+  })
+}
+
+@test
+fn no_implicit_network_or_disk_fallback() {
+  p = placement()
+  fixed = Mamela.Static(address: "192.0.2.4/24", gateway: "192.0.2.1", dns: [])
+  req = Compute.Machine(
+    name: "app",
+    cpu: 2,
+    memory_mib: 4096,
+    disk: Compute.RootDisk(size_gib: 32),
+    network: fixed,
+    image: Compute.Ubuntu2404,
+  )
+  msg = refused(
+    || Mamela.declare(|_, providers| {
+      Ec2.provider(providers, |ec2| Adapters.on_ec2(ec2, p, |a| a.machine(req)))
+    }),
+  )
+  assert msg.contains("DHCP")
+  small = refused(
+    || Mamela.declare(|_, providers| {
+      Ec2.provider(providers, |ec2| Adapters.on_ec2(ec2, p, |a| a.root_disk(7)))
+    }),
+  )
+  assert small.contains("8 GiB")
+  local = Mamela.declare(|_, providers| {
+    Proxmox.site(
+      providers,
+      example_site(),
+      |px| Adapters.on_proxmox(
+        px,
+        |a| a.machine(Compute.Machine(network: a.address(fixed), ..req)),
+      ),
+    )
+  })
+  assert Mamela.to_json(local).contains("192.0.2.4/24")
+}

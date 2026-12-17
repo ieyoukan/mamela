@@ -1,0 +1,27 @@
+## A proposal for the operator. No credentials, local paths, trust settings,
+## executor destinations or network activity are available here.
+import Json
+import Dynamic.{Text}
+import Std.Console.{Console, SystemConsole}
+
+pub type Definition(host: String, url: String, listen: String)
+
+pub fn document(d: Definition) -> String uses {} {
+  Json.to_string(
+    Dynamic.object(
+      [
+        ("schema", Text("mamela-controlplane/v1")),
+        ("host", Text(d.host)),
+        ("url", Text(d.url)),
+        ("listen", Text(d.listen)),
+      ],
+    ),
+  )
+}
+
+pub fn render(d: Definition) {
+  with SystemConsole {
+    console <- Console
+    console.print_line(document(d))
+  }
+}

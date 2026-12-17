@@ -1,0 +1,7 @@
+provider = "pool-grant"
+version = "0.1.0"
+program = "provider.wasm"
+sha256 = "1faab36cd1be8444847bbab652976fbb4c0ebd0456f9a08e040bf6ab9930668e"
+
+[catalogs]
+acl = "catalogs/acl.json"

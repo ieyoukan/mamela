@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 // Config is mamelet's configuration (/etc/mamelet/config.json), written by the machine's seed
 // (cloud-init), or by the enrollment script of a machine Mamela did not make (internal/seed).
 type Config struct {
+	OnDemand        bool     `json:"onDemand,omitzero"`
 	Node            string   `json:"node"`
 	VMID            int      `json:"vmid"`
 	Server          string   `json:"server"`          // the Control Plane, e.g. https://127.0.0.1:8443
@@ -144,11 +144,20 @@ type Agent struct {
 // Round fetches the revision, observes, makes the allowed changes and reports. The returned
 // report is the one sent (or that would have been sent, if the Control Plane is unreachable).
 func (a *Agent) Round(ctx context.Context) (noderev.Report, error) {
+	if a.Config.OnDemand {
+		return noderev.Report{}, fmt.Errorf("MAM-NODE-0106: on-demand node requires a dispatch")
+	}
+	return a.round(ctx, nil)
+}
+
+func (a *Agent) round(ctx context.Context, ticket *noderev.Dispatch) (noderev.Report, error) {
 	if a.System.StateDir == "" {
 		a.System.StateDir = a.Config.StateDir
 	}
 	// What an extension left half done when mamelet stopped is finished first, whatever the revision.
-	recoverExtensions(ctx, a.System)
+	if ticket == nil {
+		recoverExtensions(ctx, a.System)
+	}
 	st, err := a.State.Load()
 	if err != nil {
 		return noderev.Report{}, err
@@ -189,6 +198,14 @@ func (a *Agent) Round(ctx context.Context) (noderev.Report, error) {
 			}
 		}
 	}
+	if ticket != nil {
+		if fetchErr != nil {
+			return rep, fmt.Errorf("fetch fresh revision: %w", fetchErr)
+		}
+		if err := checkDispatch(ticket, rev, st); err != nil {
+			return rep, err
+		}
+	}
 	if rev == nil && st.Revision != nil {
 		// Offline, or the new revision was refused: the last accepted one, if still valid, allows
 		// only standing repairs (one-time operations need a fresh revision).
@@ -202,7 +219,7 @@ func (a *Agent) Round(ctx context.Context) (noderev.Report, error) {
 		// The extensions' parts this mamelet does not take are left out of this round (and reported).
 		rev = takeParts(rev, &rep)
 		pkgs, svcs := a.observe(ctx, rev)
-		if a.act(ctx, rev, online, pkgs, svcs, &st, &rep) {
+		if (ticket == nil || ticket.Operation != "") && a.act(ctx, rev, online, pkgs, svcs, &st, &rep) {
 			pkgs, svcs = a.observe(ctx, rev)
 		}
 		rep.Packages, rep.Services = pkgs, svcs
@@ -223,39 +240,14 @@ func (a *Agent) Round(ctx context.Context) (noderev.Report, error) {
 	if err := a.CP.Report(ctx, rep); err != nil {
 		return rep, fmt.Errorf("send report: %w", err)
 	}
-	a.confirmUpdate(&st)
+	if ticket == nil {
+		a.confirmUpdate(&st)
+	}
 	return rep, nil
 }
 
 func (a *Agent) observe(ctx context.Context, rev *noderev.Revision) ([]noderev.PackageState, []noderev.ServiceState) {
-	pkgs := []noderev.PackageState{}
-	for _, p := range rev.Packages {
-		ps := noderev.PackageState{Name: p.Name}
-		installed, ver, err := a.System.Package(ctx, p.Name)
-		switch {
-		case err != nil:
-			ps.Error = err.Error()
-		case installed:
-			ps.Installed, ps.Version = true, ver
-		default:
-			cs, err := a.System.Simulate(ctx, p.Name)
-			if err != nil {
-				ps.Error = "simulate: " + err.Error()
-			} else {
-				ps.ChangeSet = &cs
-			}
-		}
-		pkgs = append(pkgs, ps)
-	}
-	svcs := []noderev.ServiceState{}
-	for _, s := range rev.Services {
-		ss, err := a.System.Service(ctx, s.Name)
-		if err != nil {
-			ss = noderev.ServiceState{Name: s.Name}
-		}
-		svcs = append(svcs, ss)
-	}
-	return pkgs, svcs
+	return a.System.observePackages(ctx, rev.Packages), a.System.observeServices(ctx, rev.Services)
 }
 
 func attemptKey(op string, attempt int) string { return op + "#" + strconv.Itoa(attempt) }
@@ -265,7 +257,6 @@ func attemptKey(op string, attempt int) string { return op + "#" + strconv.Itoa(
 // any command that changes the system.
 func (a *Agent) act(ctx context.Context, rev *noderev.Revision, online bool, pkgs []noderev.PackageState,
 	svcs []noderev.ServiceState, st *State, rep *noderev.Report) bool {
-	changed := false
 	record := func(op string, attempt int, outcome, detail string) {
 		if outcome != noderev.OutcomeDone && ctx.Err() != nil {
 			// mamelet is stopping (SIGTERM): the attempt did not fail, it was cut short. It is not
@@ -277,34 +268,8 @@ func (a *Agent) act(ctx context.Context, rev *noderev.Revision, online bool, pkg
 		st.Attempts[attemptKey(op, attempt)] = r
 	}
 
-	for i, p := range rev.Packages {
-		in := p.Install
-		if in == nil || !online || pkgs[i].Installed || pkgs[i].Error != "" {
-			continue
-		}
-		if _, done := st.Attempts[attemptKey(in.Operation, in.Attempt)]; done {
-			continue
-		}
-		cs := pkgs[i].ChangeSet
-		switch {
-		case cs == nil:
-			record(in.Operation, in.Attempt, noderev.OutcomeFailed, "the installation could not be simulated")
-		case cs.Digest != in.ChangeSet:
-			record(in.Operation, in.Attempt, noderev.OutcomeRefused, fmt.Sprintf(
-				"installing %s would now change %s, not the approved %s; plan again", p.Name, cs.Digest, in.ChangeSet))
-		case a.System.Refusal(*cs) != "":
-			record(in.Operation, in.Attempt, noderev.OutcomeRefused, a.System.Refusal(*cs))
-		default:
-			changed = true
-			if err := a.System.Install(ctx, p.Name); err != nil {
-				record(in.Operation, in.Attempt, noderev.OutcomeFailed, err.Error())
-			} else {
-				record(in.Operation, in.Attempt, noderev.OutcomeDone, "installed "+p.Name)
-			}
-		}
-	}
-
 	x := &Act{System: a.System, Revision: rev, Node: a.Config.Node, StateDir: a.Config.StateDir, Online: online, st: st, record: record}
+	changed := x.actPackages(ctx, pkgs)
 	changed = a.actExtensions(ctx, x, BeforeUpdate) || changed
 
 	if u := rev.Mamelet; u != nil && online {
@@ -316,75 +281,7 @@ func (a *Agent) act(ctx context.Context, rev *noderev.Revision, online bool, pkg
 
 	changed = a.actExtensions(ctx, x, AfterUpdate) || changed
 
-	for i, s := range rev.Services {
-		obs := svcs[i]
-		if !obs.Exists {
-			continue // not installed yet: nothing to enable or start
-		}
-		if s.Enabled && !obs.Enabled {
-			if o, ok := a.pendingOnce(s, noderev.ActionEnable, online, st); ok {
-				changed = true
-				if err := a.System.Enable(ctx, s.Name); err != nil {
-					record(o.Operation, o.Attempt, noderev.OutcomeFailed, err.Error())
-				} else {
-					record(o.Operation, o.Attempt, noderev.OutcomeDone, "enabled "+s.Name)
-				}
-			}
-		}
-		if !s.Enabled && obs.Enabled {
-			if o, ok := a.pendingOnce(s, noderev.ActionDisable, online, st); ok {
-				changed = true
-				if err := a.System.Disable(ctx, s.Name); err != nil {
-					record(o.Operation, o.Attempt, noderev.OutcomeFailed, err.Error())
-				} else {
-					record(o.Operation, o.Attempt, noderev.OutcomeDone, "disabled "+s.Name)
-				}
-			}
-		}
-		if !s.Running && obs.Running {
-			if o, ok := a.pendingOnce(s, noderev.ActionStop, online, st); ok {
-				changed = true
-				if err := a.System.Stop(ctx, s.Name); err != nil {
-					record(o.Operation, o.Attempt, noderev.OutcomeFailed, err.Error())
-				} else {
-					record(o.Operation, o.Attempt, noderev.OutcomeDone, "stopped "+s.Name)
-				}
-			}
-		}
-		if s.Running && !obs.Running {
-			if slices.Contains(s.Repair, noderev.ActionStart) {
-				changed = true
-				r := noderev.Result{Operation: "repair", Outcome: noderev.OutcomeDone, Detail: "started " + s.Name + " (drift repair)"}
-				if err := a.System.Start(ctx, s.Name); err != nil {
-					r.Outcome, r.Detail = noderev.OutcomeFailed, "start "+s.Name+": "+err.Error()
-				}
-				rep.Results = append(rep.Results, r)
-			} else if o, ok := a.pendingOnce(s, noderev.ActionStart, online, st); ok {
-				changed = true
-				if err := a.System.Start(ctx, s.Name); err != nil {
-					record(o.Operation, o.Attempt, noderev.OutcomeFailed, err.Error())
-				} else {
-					record(o.Operation, o.Attempt, noderev.OutcomeDone, "started "+s.Name)
-				}
-			}
-		}
-	}
-	return changed
-}
-
-func (a *Agent) pendingOnce(s noderev.Service, action string, online bool, st *State) (noderev.Once, bool) {
-	if !online {
-		return noderev.Once{}, false
-	}
-	for _, o := range s.Once {
-		if o.Action != action {
-			continue
-		}
-		if _, done := st.Attempts[attemptKey(o.Operation, o.Attempt)]; !done {
-			return o, true
-		}
-	}
-	return noderev.Once{}, false
+	return x.actServices(ctx, svcs, rep) || changed
 }
 
 // knownResults are the recorded outcomes of the one-time operations in the revision, so the

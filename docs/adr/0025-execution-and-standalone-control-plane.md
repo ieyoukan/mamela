@@ -2,9 +2,7 @@
 
 - 状態　Proposed（2026-12-17）
 - 関係　ADR 0003、0004、0006、0008、0012、0013、0018、0021、[0023](0023-generate-in-emela-decide-in-go.md)、[0024](0024-portable-capabilities-and-boundaries.md)
-- 運用例　単体運用とノード登録（`docs/standalone.md`）、権限の付与（`examples/access/README.md`）
-
-ここでは提案する振る舞いと受け入れ条件を示す。コードのパス、コマンド、設定例は対応する実装 PR で検証する。
+- 運用例　[単体運用とノード登録](../standalone.md)、[権限の付与](../../examples/access/README.md)
 
 ## 決定
 
@@ -18,7 +16,7 @@
 
 ### 移植性の単位
 
-実行可能な基準は Recipe.web_server（`examples/portable/src/recipe.emel`） と そのテスト（`examples/portable/test/portable_test.emel`） とする。レシピは `use Compute.Machines + Compute.Storage + Compute.Network` を受け取る。呼び出し側が placement と handler を選ぶ。ルートディスクの容量とアドレスはマシンの一部として各 provider の既存の Graph へ下げる。ハンドラーは `machine` に型を直接渡された場合も全制約を再検査する。
+実行可能な基準は [Recipe.web_server](../../examples/portable/src/recipe.emel) と [そのテスト](../../examples/portable/test/portable_test.emel) とする。レシピは `use Compute.Machines + Compute.Storage + Compute.Network` を受け取る。呼び出し側が placement と handler を選ぶ。ルートディスクの容量とアドレスはマシンの一部として各 provider の既存の Graph へ下げる。ハンドラーは `machine` に型を直接渡された場合も全制約を再検査する。
 
 | 契約 | Proxmox の例 | EC2 の例 | 将来の GCP 実装の受け入れ条件 |
 |---|---|---|---|

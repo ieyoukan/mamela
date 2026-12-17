@@ -1,0 +1,11 @@
+{
+  "stack": "github.com/ieyoukan/mamela/examples/portable",
+  "pool": "example-pool",
+  "imageStorage": "example-images",
+  "effective": {
+    "/pool/example-pool": ["VM.Audit", "Pool.Audit", "VM.Migrate"],
+    "/storage/example-disks": [],
+    "/storage/example-images": ["Datastore.Audit"],
+    "/sdn/zones/localnetwork/vmbr0": []
+  }
+}

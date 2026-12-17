@@ -145,7 +145,7 @@ func Build(g *graph.Graph, snap state.Snapshot, pol policy.Policy) *Plan {
 // BuildFor computes the plan for the providers whose contracts have the given digest.
 func BuildFor(g *graph.Graph, snap state.Snapshot, pol policy.Policy, providers string) *Plan {
 	b := builder{snap: snap, pol: pol, g: g}
-	kit := newKit(b)
+	kits := b.kits()
 	p := &Plan{Inputs: Inputs{
 		RevisionDigest:  g.Digest(),
 		SnapshotDigest:  snap.Digest(),
@@ -159,23 +159,13 @@ func BuildFor(g *graph.Graph, snap state.Snapshot, pol policy.Policy, providers 
 		warned[w.Resource] = append(warned[w.Resource], Note{Code: string(w.Code), Message: w.Message, Hint: w.Hint})
 	}
 	for _, r := range g.Sorted() {
-		switch r.Kind {
-		case graph.KindNodePackage:
-			p.Changes = append(p.Changes, b.onNode(r.NodePackage.Node, b.pkg(r)))
-		case graph.KindNodeService:
-			p.Changes = append(p.Changes, b.onNode(r.NodeService.Node, b.service(r)))
-		case graph.KindNodeMamelet:
-			p.Changes = append(p.Changes, b.onNode(r.NodeMamelet.Node, b.mamelet(r)))
-		default:
-			if pl, ok := planners[r.Kind]; ok {
-				// A kind of a node extension: its planner says what changes; the core still decides
-				// whether the node can be changed at all (onNode), and adds the declaration's warnings.
-				c := b.onNode(r.Node(), pl.Plan(kit, r))
-				c.Warnings = slices.Concat(warned[r.ID()], c.Warnings)
-				p.Changes = append(p.Changes, c)
-			} else if r.Provided != nil {
-				p.Changes = append(p.Changes, b.guard(r.Name, b.provided(r)))
-			}
+		if pl, ok := planners[r.Kind]; ok {
+			// Every node kind goes through the same policy and node protections.
+			c := b.onNode(r.Node(), pl.Plan(kits.forPlanner(pl), r))
+			c.Warnings = slices.Concat(warned[r.ID()], c.Warnings)
+			p.Changes = append(p.Changes, c)
+		} else if r.Provided != nil {
+			p.Changes = append(p.Changes, b.guard(r.Name, b.provided(r)))
 		}
 	}
 	declared := map[string]bool{}
@@ -478,21 +468,13 @@ func (b builder) nodeReported(node string) bool {
 	if b.g == nil {
 		return false
 	}
+	kits := b.kits()
 	for _, r := range b.g.Resources {
-		var seen bool
-		switch {
-		case r.NodePackage != nil && r.NodePackage.Node == node:
-			_, seen = b.snap.Packages[r.Name]
-		case r.NodeService != nil && r.NodeService.Node == node:
-			_, seen = b.snap.Services[r.Name]
-		case r.NodeMamelet != nil && r.NodeMamelet.Node == node:
-			_, seen = b.snap.Mamelets[r.Name]
-		default:
-			if pl, ok := planners[r.Kind]; ok && pl.Reported != nil && r.Node() == node {
-				seen = pl.Reported(newKit(b), r)
-			}
+		pl, ok := planners[r.Kind]
+		if !ok || pl.Reported == nil || r.Node() != node {
+			continue
 		}
-		if seen {
+		if pl.Reported(kits.forPlanner(pl), r) {
 			return true
 		}
 	}
@@ -524,115 +506,6 @@ func (b builder) awaitAgent(node string, waiting *Note) (Status, *Note) {
 			node, m.uptime.Truncate(time.Minute)),
 		Hint: fmt.Sprintf("if Mamela adopted %s, install mamelet on it: on the Control Plane's host, mamela controlplane enroll --node %s --vmid <its id> writes a script to read and run there as root; "+
 			"otherwise look at its console, and if it is stuck, restart it with its provider's explicit operation (mamela act, for example reboot-vm or reset-vm of Proxmox)", node, node)}
-}
-
-func (b builder) pkg(r graph.Resource) Change {
-	want := r.NodePackage
-	c := NewChange(r)
-	if ok, note := b.nodeReady(want.Node); !ok {
-		c.Status, c.Note = StatusWaiting, note
-		return c
-	}
-	got, observed := b.snap.Packages[r.Name]
-	if !observed {
-		c.Status, c.Note = b.awaitAgent(want.Node, &Note{Code: "MAM-PLAN-0103",
-			Message: fmt.Sprintf("waits for the agent on %s to report packages", want.Node)})
-		return c
-	}
-	if b.stale(got.ObservedAt) {
-		c.Status, c.Note = StatusBlocked, b.staleNote(got.ObservedAt)
-		return c
-	}
-	if got.Installed {
-		return b.withOps(c)
-	}
-	// What an installation waits for is the node extensions' to say (an APT source it comes from).
-	if note := b.packageGate(want.Node, want.Package); note != nil {
-		c.Status, c.Note = StatusWaiting, note
-		return c
-	}
-	if got.Error != "" {
-		c.Status, c.Note = StatusBlocked, &Note{Code: "MAM-PLAN-0202",
-			Message: fmt.Sprintf("the agent on %s cannot observe %s: %s", want.Node, want.Package, got.Error),
-			Hint:    "fix the cause on the node (for example apt sources), then plan again"}
-		return c
-	}
-	cs := got.ChangeSet
-	if cs == nil {
-		c.Status, c.Note = StatusWaiting, &Note{Code: "MAM-PLAN-0105",
-			Message: fmt.Sprintf("waits for the agent on %s to work out what installing %s would change", want.Node, want.Package)}
-		return c
-	}
-	// The diff names every package apt would touch, and the change set digest: approving the plan
-	// approves exactly this set, and the agent refuses to install anything else.
-	c.Diffs = []Diff{{"installed", "false", "true"}, {"changeSet", "", cs.Digest}}
-	var origins []string
-	for _, ch := range cs.Changes {
-		line := ch.Action + " " + ch.Package
-		if ch.Version != "" {
-			line += " " + ch.Version
-		}
-		if len(ch.Origins) > 0 {
-			line += " (" + strings.Join(ch.Origins, ", ") + ")"
-		}
-		c.Diffs = append(c.Diffs, Diff{"apt", "", line})
-		origins = append(origins, ch.Origins...)
-	}
-	return b.withOps(c, policy.Subject{Op: policy.OpInstallPackage, Removes: cs.Removes(), Origins: origins})
-}
-
-func (b builder) service(r graph.Resource) Change {
-	want := r.NodeService
-	c := NewChange(r)
-	if ok, note := b.nodeReady(want.Node); !ok {
-		c.Status, c.Note = StatusWaiting, note
-		return c
-	}
-	got, observed := b.snap.Services[r.Name]
-	if !observed {
-		c.Status, c.Note = b.awaitAgent(want.Node, &Note{Code: "MAM-PLAN-0104",
-			Message: fmt.Sprintf("waits for the agent on %s to report services", want.Node)})
-		return c
-	}
-	if b.stale(got.ObservedAt) {
-		c.Status, c.Note = StatusBlocked, b.staleNote(got.ObservedAt)
-		return c
-	}
-	if !got.Exists {
-		c.Status, c.Note = StatusWaiting, &Note{Code: "MAM-PLAN-0106",
-			Message: fmt.Sprintf("waits for service %s to exist on %s (what provides it, a package or k3s, is not installed yet)", want.Service, want.Node)}
-		return c
-	}
-	var subjects []policy.Subject
-	if got.Enabled != want.Enabled {
-		c.Diffs = append(c.Diffs, Diff{"enabled", btoa(got.Enabled), btoa(want.Enabled)})
-		op := policy.OpEnableService
-		if !want.Enabled {
-			op = policy.OpDisableService
-		}
-		subjects = append(subjects, policy.Subject{Op: op, Service: want.Service})
-	}
-	if got.Running != want.Running && want.Running {
-		// What a start waits for is the node extensions' to say (a k3s agent's waits for its server).
-		if note := b.serviceStartGate(want.Node, want.Service); note != nil {
-			c.Status, c.Note = StatusWaiting, note
-			return c
-		}
-	}
-	if got.Running != want.Running {
-		c.Diffs = append(c.Diffs, Diff{"running", btoa(got.Running), btoa(want.Running)})
-		op := policy.OpStartService
-		if !want.Running {
-			op = policy.OpStopService
-		}
-		subjects = append(subjects, policy.Subject{Op: op, Service: want.Service})
-	}
-	repair := want.Running && b.pol.Decide(policy.Subject{Op: policy.OpStartService, Service: want.Service}).Verdict == policy.Auto
-	if got.RepairStart != repair {
-		c.Diffs = append(c.Diffs, Diff{"automaticStartRepair", btoa(got.RepairStart), btoa(repair)})
-		subjects = append(subjects, policy.Subject{Op: policy.OpConfigureService, Service: want.Service})
-	}
-	return b.withOps(c, subjects...)
 }
 
 // machineLeaves is whether this plan deletes the machine called name (ADR 0013).
@@ -761,11 +634,4 @@ func (p *Plan) Canonical() []byte {
 		panic("plan: encoding failed: " + err.Error())
 	}
 	return out
-}
-
-func btoa(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }
