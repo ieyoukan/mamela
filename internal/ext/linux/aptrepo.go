@@ -66,26 +66,6 @@ func AptKeyPath(name string, armored bool) string {
 	return "/etc/apt/keyrings/mamela-" + name + ".gpg"
 }
 
-// AptSources is the deb822 file of the source, its key at keyPath: the one rendering the Control
-// Plane shows in the plan (and compares with what mamelet reports) and mamelet writes. Every value
-// was checked with aptRepoProblems first: none has a space, a newline or a control character, so
-// none can add a line or a field.
-func AptSources(s AptRepoSpec, keyPath string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Mamela's APT source %s (NodeAptRepo): change the declaration, not this file.\n", s.Name)
-	b.WriteString("Types: deb\n")
-	b.WriteString("URIs: " + strings.Join(s.URIs, " ") + "\n")
-	b.WriteString("Suites: " + strings.Join(s.Suites, " ") + "\n")
-	if len(s.Components) > 0 {
-		b.WriteString("Components: " + strings.Join(s.Components, " ") + "\n")
-	}
-	if len(s.Architectures) > 0 {
-		b.WriteString("Architectures: " + strings.Join(s.Architectures, " ") + "\n")
-	}
-	b.WriteString("Signed-By: " + keyPath + "\n")
-	return b.String()
-}
-
 // aptSourcesSHA256 are the sha256 of the source's file with an ASCII-armored key and with a binary
 // one: the key, pinned by its sha256, decides which mamelet writes (Signed-By names its file).
 func aptSourcesSHA256(s AptRepoSpec) (armored, binary string) {

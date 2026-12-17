@@ -89,7 +89,7 @@ func (f *fakeApt) Run(_ context.Context, program string, args []string, env []st
 		return nil, nil, 0, nil
 	case "/usr/bin/dpkg-query":
 		return nil, []byte("dpkg-query: no packages found matching " + args[len(args)-1]), 1, nil
-	case progAptGet:
+	case "/usr/bin/apt-get":
 	default:
 		return nil, nil, -1, fmt.Errorf("mamelet ran %s", program)
 	}

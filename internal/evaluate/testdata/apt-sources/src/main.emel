@@ -1,0 +1,10 @@
+# Emit the release template in the test sandbox. This is not a declaration.
+import Apt.Deb822
+import Std.Console.{Console, SystemConsole}
+
+fn main() {
+  with SystemConsole {
+    console <- Console
+    console.print_line(Deb822.template())
+  }
+}

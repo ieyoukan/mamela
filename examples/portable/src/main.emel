@@ -1,0 +1,38 @@
+# Evaluation only. Both placements and all identifiers are examples.
+import Mamela
+import Adapters
+import Recipe
+import Ec2
+import Proxmox
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    site = Proxmox.Site(
+      node: "example-node",
+      pool: "example-pool",
+      disk_storage: "example-disks",
+      image_storage: "example-images",
+      bridge: "vmbr0",
+      tag: "example",
+      vmid_min: 10000,
+      vmid_max: 10099,
+    )
+    local = Proxmox.site(providers, site, |px| {
+      Adapters.on_proxmox(px, |cloud| Recipe.web_server(cloud, "web-local"))
+    })
+    placement = Adapters.Placement(
+      ami: "ami-0123456789abcdef0",
+      subnet: "subnet-0123456789abcdef0",
+      security_group: "sg-0123456789abcdef0",
+    )
+    remote = Ec2.provider(providers, |ec2| {
+      Adapters.on_ec2(ec2, placement, |cloud| Recipe.web_server(cloud, "web-remote"))
+    })
+    with m = nodes.Machine(local) {
+      Recipe.setup(m)
+    }
+    with m = nodes.Machine(remote) {
+      Recipe.setup(m)
+    }
+  })
+}

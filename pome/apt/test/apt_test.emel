@@ -1,0 +1,106 @@
+import Lib
+import Deb822
+import Mamela
+import Std.Exit
+import Std.Cause
+
+fn source_error(layout: Lib.Layout, key: Lib.Key) -> String {
+  Exit.attempt(|| Lib.source("test", ["https://repo.example"], layout, [], key)) match {
+    Exit.Success(_) -> ""
+    Exit.Failure(c) -> Cause.to_string(c)
+  }
+}
+
+@test
+fn missing_values_do_not_select_a_different_recipe() {
+  url = "https://repo.example/key.asc"
+  assert source_error(Lib.Flat(paths: ["./"]), Lib.Pinned(url:, sha256: "")).contains("Apt.FromSum")
+  assert source_error(Lib.Archive(suites: ["./"], components: []), Lib.FromSum(url:)).contains(
+    "Apt.Flat",
+  )
+}
+
+@test
+fn recipes_emit_the_same_graph_as_direct_declarations() {
+  uri = "https://packages.example.invalid/debian"
+  url = "https://packages.example.invalid/key.asc"
+  sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  json = Mamela.to_json(
+    Mamela.declare(|nodes, _| {
+      with m = nodes.Machine(Mamela.Node(name: "app")) {
+        m.apt_repo(
+          Lib.source(
+            "vendor",
+            [uri],
+            Lib.Archive(suites: ["trixie"], components: ["main"]),
+            [],
+            Lib.Pinned(url:, sha256:),
+          ),
+        )
+        Lib.packages(m, ["nginx", "curl", "nginx"])
+        Lib.upgrades(m, [Lib.Debian, Lib.DebianSecurity, Lib.Prefix(value: "Debian:")])
+      }
+    }),
+  )
+  direct = Mamela.to_json(
+    Mamela.declare(|nodes, _| {
+      with m = nodes.Machine(Mamela.Node(name: "app")) {
+        m.apt_repo(Mamela.apt_repo_of("vendor", uri, "trixie", ["main"], url, sha256))
+        m.package("curl")
+        m.package("nginx")
+        m.apt_upgrades(["Debian-Security:", "Debian:"])
+      }
+    }),
+  )
+  assert json == direct
+}
+
+@test
+fn ubuntu_security_only() {
+  json = Mamela.to_json(
+    Mamela.declare(|nodes, _| {
+      with m = nodes.Machine(Mamela.Node(name: "app")) {
+        Lib.upgrades(m, [Lib.UbuntuSecurity(version: "24.04", codename: "noble")])
+      }
+    }),
+  )
+  assert json.contains("\"origins\":[\"Ubuntu:24.04/noble-security\"]")
+}
+
+@test
+fn flat_source_leaves_the_key_to_mamela_sum() {
+  repo = Lib.source(
+    "flat",
+    ["http://deb.example.org/repo"],
+    Lib.Flat(paths: ["./"]),
+    [],
+    Lib.FromSum(url: "https://deb.example.org/key.asc"),
+  )
+  json = Mamela.to_json(
+    Mamela.declare(|nodes, _| {
+      with m = nodes.Machine(Mamela.Node(name: "web")) {
+        m.apt_repo(repo)
+      }
+    }),
+  )
+  assert !json.contains("keySha256")
+  assert !json.contains("architectures")
+  assert json.contains("\"components\":[]")
+  assert Deb822.render(repo, "/etc/apt/keyrings/mamela-flat.asc")
+    == "# Mamela's APT source flat (NodeAptRepo): change the declaration, not this file.\nTypes: deb\nURIs: http://deb.example.org/repo\nSuites: ./\nSigned-By: /etc/apt/keyrings/mamela-flat.asc\n"
+}
+
+@test
+fn archives_keep_mirror_preference() {
+  repo = Lib.source(
+    "vendor",
+    ["https://z.example", "https://a.example"],
+    Lib.Archive(suites: ["stable", "updates"], components: ["main", "extra"]),
+    ["amd64", "arm64"],
+    Lib.Pinned(url: "https://a.example/key", sha256: "abc"),
+  )
+  assert repo.key_sha256 == "abc"
+  assert Deb822.render(repo, "/etc/apt/keyrings/mamela-vendor.gpg").contains(
+    "URIs: https://z.example https://a.example\nSuites: stable updates\nComponents: main extra\nArchitectures: amd64 arm64\nSigned-By: /etc/apt/keyrings/mamela-vendor.gpg\n",
+  )
+}

@@ -1,0 +1,29 @@
+# Offline review data for the two machines in examples/portable.
+# No Graph output, credentials, network access or policy installation.
+import Access
+import BucketPolicy
+import Gcs
+import Mamela
+import Json
+import Dynamic.{Text}
+import Std.Console.{Console, SystemConsole}
+
+fn main() {
+  local = Mamela.Node(name: "web-local")
+  remote = Mamela.Node(name: "web-remote")
+  object = Access.Object(bucket: "example-recordings", key: "intro")
+  role = BucketPolicy.Role(node: "web-remote", account: "111122223333", name: "example-uploader")
+  id = Gcs.Account(node: "web-local", project: "example-project", name: "example-reader")
+  write = BucketPolicy.authorize(role, |a| Access.uploader(a, remote, object))
+  read = Gcs.authorize(id, |a| Access.reader(a, local, object))
+  drafts = Dynamic.object(
+    [
+      ("s3", Dynamic.object([("subject", Text(remote.name)), ("bucketPolicy", write)])),
+      ("gcs", Dynamic.object([("subject", Text(local.name)), ("access", read)])),
+    ],
+  )
+  with SystemConsole {
+    console <- Console
+    console.print_line(Json.to_string(drafts))
+  }
+}

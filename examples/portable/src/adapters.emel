@@ -1,0 +1,103 @@
+## Provider-specific translation stays at the edge. Neither handler receives
+## the root provider capability, a credential, or any control over execution.
+import Mamela
+import Compute
+import Ec2
+import Proxmox
+
+## An operator-selected Ubuntu 24.04 AMI for the chosen region. This adapter
+## supports exactly one shape. Never choose a nearby instance size.
+pub type Placement(ami: String, subnet: String, security_group: String)
+
+fn ec2_network(network: Mamela.Network) -> Mamela.Network uses {} {
+  network match {
+    Mamela.Dhcp -> Mamela.Dhcp
+    Mamela.Static(..) -> panic(
+      "EC2 example only supports DHCP. Select an adapter with static addresses.",
+    )
+  }
+}
+
+handler OnEc2(
+  ec2: use Ec2.Instances,
+  placement: Placement,
+): Compute.Machines + Compute.Storage + Compute.Network {
+  init(ec2: use Ec2.Instances, placement: Placement) {
+    Self(ec2:, placement:)
+  }
+
+  fn root_disk(size_gib) { Compute.disk(size_gib, 8) }
+  fn address(request) { ec2_network(request) }
+  fn machine(request) {
+    Compute.validate(request)
+    _ = ec2_network(request.network)
+    _ = Compute.disk(request.disk.size_gib, 8)
+    supported = request.image match {
+      Compute.Ubuntu2404 -> True
+      Compute.Debian13   -> False
+    }
+    if !supported || request.cpu != 2 || request.memory_mib != 4096 {
+      panic(
+        "EC2 example supports only Ubuntu 24.04 on t3.medium (2 vCPUs, 4096 MiB). Choose a matching profile.",
+      )
+    }
+    self.ec2.launch(
+      Ec2.Instance(
+        name: request.name,
+        image_id: self.placement.ami,
+        instance_type: "t3.medium",
+        subnet_id: self.placement.subnet,
+        security_group_id: self.placement.security_group,
+        root_device: "/dev/sda1",
+        disk_gib: request.disk.size_gib,
+      ),
+    )
+  }
+}
+
+pub fn on_ec2[A](
+  ec2: use Ec2.Instances,
+  placement: Placement,
+  body: fn(use Compute.Machines + Compute.Storage + Compute.Network) -> A,
+) -> A {
+  with compute = OnEc2(ec2, placement) {
+    body(compute)
+  }
+}
+
+handler OnProxmox(px: use Proxmox.Vms): Compute.Machines + Compute.Storage + Compute.Network {
+  init(px: use Proxmox.Vms) {
+    Self(px:)
+  }
+
+  fn root_disk(size_gib) { Compute.disk(size_gib, 1) }
+  fn address(request) { request }
+  fn machine(request) {
+    Compute.validate(request)
+    image = request.image match {
+      Compute.Ubuntu2404 -> "ubuntu-24.04"
+      Compute.Debian13 -> panic(
+        "This Proxmox profile has no Debian 13 image. Select a configured image.",
+      )
+    }
+    self.px.vm(
+      Proxmox.Vm(
+        name: request.name,
+        cpu: request.cpu,
+        memory_mib: request.memory_mib,
+        disk_gib: request.disk.size_gib,
+        image:,
+        network: request.network,
+      ),
+    )
+  }
+}
+
+pub fn on_proxmox[A](
+  px: use Proxmox.Vms,
+  body: fn(use Compute.Machines + Compute.Storage + Compute.Network) -> A,
+) -> A {
+  with compute = OnProxmox(px) {
+    body(compute)
+  }
+}

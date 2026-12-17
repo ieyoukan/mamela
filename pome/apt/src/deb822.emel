@@ -1,0 +1,55 @@
+## The desired .sources file. The Control Plane and mamelet embed the
+## template generated from this layout. No declaration supplies a template.
+
+import Mamela
+
+fn stanza(
+  name: String,
+  uris: String,
+  suites: String,
+  components: String,
+  architectures: String,
+  key_path: String,
+  optional: fn(String, String) -> String,
+) -> String {
+  List.join(
+    [
+      "# Mamela's APT source #{name} (NodeAptRepo): change the declaration, not this file.\n",
+      "Types: deb\n",
+      "URIs: #{uris}\n",
+      "Suites: #{suites}\n",
+      optional("Components", components),
+      optional("Architectures", architectures),
+      "Signed-By: #{key_path}",
+    ],
+    "",
+  )
+}
+
+## Preview for a known key path. The node determines the key's format
+## from the pinned download. Go validates every field before use.
+pub fn render(repo: Mamela.AptRepo, key_path: String) -> String uses {} {
+  text = stanza(
+    repo.name,
+    List.join(repo.uris, " "),
+    List.join(repo.suites, " "),
+    List.join(repo.components, " "),
+    List.join(repo.architectures, " "),
+    key_path,
+    |label, value| if value == "" { "" } else { "#{label}: #{value}\n" },
+  )
+  "#{text}\n"
+}
+
+## Render once with symbolic fields for Go's text/template.
+pub fn template() -> String uses {} {
+  stanza(
+    "{{.Name}}",
+    "{{.URIs}}",
+    "{{.Suites}}",
+    ".Components",
+    ".Architectures",
+    "{{.KeyPath}}",
+    |label, field| "{{with #{field}}}#{label}: {{.}}\n{{end}}",
+  )
+}

@@ -1,0 +1,25 @@
+import Compute
+import Mamela
+import Apt
+
+pub fn web_server(
+  cloud: use Compute.Machines + Compute.Storage + Compute.Network,
+  name: String,
+) -> Mamela.Node {
+  cloud.machine(
+    Compute.Machine(
+      name:,
+      cpu: 2,
+      memory_mib: 4096,
+      disk: cloud.root_disk(32),
+      network: cloud.address(Mamela.Dhcp),
+      image: Compute.Ubuntu2404,
+    ),
+  )
+}
+
+pub fn setup(m: use Mamela.Packages + Mamela.Services) {
+  Apt.packages(m, ["nginx"])
+  Mamela.running(m, "nginx")
+  ()
+}

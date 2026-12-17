@@ -1,0 +1,8 @@
+[pome]
+name = "github.com/ieyoukan/mamela/pome/systemd"
+version = "0.1.0"
+emela = "0.29.0"
+module = "Systemd"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.6.0"

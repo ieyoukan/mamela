@@ -1,15 +1,12 @@
 package linux
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ieyoukan/mamela/internal/apt"
 	"github.com/ieyoukan/mamela/internal/names"
 	"github.com/ieyoukan/mamela/internal/noderev"
 )
@@ -87,56 +84,41 @@ type AptUpgradeSet struct {
 	Error    string      `json:"error,omitempty"`
 }
 
-// AptChange is one line of an upgrade's change set: a package upgraded (From the installed version
-// to Version), installed (a new dependency) or removed.
-type AptChange struct {
-	Action  string   `json:"action"` // noderev.ChangeUpgrade, ChangeInstall, ChangeRemove
-	Package string   `json:"package"`
-	From    string   `json:"from,omitempty"`
-	Version string   `json:"version,omitempty"`
-	Origins []string `json:"origins,omitempty"`
+// AptChange carries both versions for an upgrade. The original NodePackage
+// wire format (noderev.Change) carries just one.
+type AptChange apt.Change
+
+func (c AptChange) Line() string { return apt.Change(c).Line() }
+
+// Keep the versioned report separate from the parser's working data.
+func upgradeChanges(rows []apt.Change) []AptChange {
+	changes := make([]AptChange, len(rows))
+	for i, c := range rows {
+		changes[i] = AptChange(c)
+	}
+	return changes
 }
 
-// Line is the change for a person: "upgrade bind9-libs 1:9.20.11-4 -> 1:9.20.15-1~deb13u1
-// (Debian-Security:13/stable-security)".
-func (c AptChange) Line() string {
-	line := c.Action + " " + c.Package
-	switch {
-	case c.From != "" && c.Version != "":
-		line += " " + c.From + " -> " + c.Version
-	case c.Version != "":
-		line += " " + c.Version
-	case c.From != "":
-		line += " " + c.From
-	}
-	if len(c.Origins) > 0 {
-		line += " (" + strings.Join(c.Origins, ", ") + ")"
-	}
-	return line
-}
-
-// aptChangeSet sorts the changes (by package, then action; each one's origins sorted) and their digest:
-// the sha256 of their deterministic JSON. The Control Plane and mamelet compute it alike.
 func aptChangeSet(changes []AptChange) ([]AptChange, string) {
-	out := slices.Clone(changes)
-	if out == nil {
-		out = []AptChange{}
+	rows := make([]apt.Change, len(changes))
+	for i, c := range changes {
+		rows[i] = apt.Change(c)
 	}
-	for i := range out {
-		out[i].Origins = slices.Sorted(slices.Values(out[i].Origins))
+	sorted, digest := apt.Canonical(rows)
+	return upgradeChanges(sorted), digest
+}
+
+// A node with no candidates reports neither changes nor a digest. Otherwise
+// verify the exact set a person is shown before planning or issuing a grant.
+func (s AptUpgradeSet) checkDigest() error {
+	if len(s.Packages) == 0 && len(s.Changes) == 0 && s.Digest == "" {
+		return nil
 	}
-	slices.SortFunc(out, func(a, b AptChange) int {
-		if c := strings.Compare(a.Package, b.Package); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Action, b.Action)
-	})
-	data, err := json.Marshal(out, json.Deterministic(true))
-	if err != nil {
-		panic("linux: encoding failed: " + err.Error())
+	_, digest := aptChangeSet(s.Changes)
+	if s.Digest != digest {
+		return fmt.Errorf("the reported APT change set digest does not match its package changes (computed %s)", digest)
 	}
-	sum := sha256.Sum256(data)
-	return out, "sha256:" + hex.EncodeToString(sum[:])
+	return nil
 }
 
 // Removes reports whether the set removes a package.
@@ -152,20 +134,6 @@ func (s AptUpgradesState) set(origins []string) *AptUpgradeSet {
 		}
 	}
 	return nil
-}
-
-// The shapes of an upgrade's packages: a Debian package name with its architecture, if apt names one
-// ("libc6:i386"), and a Debian version ("1:9.20.15-1~deb13u1").
-var (
-	aptQualifiedRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{1,127}(:[a-z0-9][a-z0-9-]{0,31})?$`)
-	aptVersionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+~:-]{0,127}$`)
-)
-
-// splitPin is the package and version of "<package>=<version>", if it is one mamelet passes to
-// apt-get (ok false otherwise).
-func splitPin(s string) (pkg, version string, ok bool) {
-	pkg, version, ok = strings.Cut(s, "=")
-	return pkg, version, ok && aptQualifiedRe.MatchString(pkg) && aptVersionRe.MatchString(version)
 }
 
 // MaxAptUpgrades bounds the packages of one upgrade (more is a release upgrade, done by hand).
@@ -247,7 +215,7 @@ func checkUpgradeOf(up AptUpgrade) error {
 	}
 	seen := map[string]bool{}
 	for _, pin := range up.Packages {
-		pkg, _, ok := splitPin(pin)
+		pkg, _, ok := apt.SplitPin(pin)
 		switch {
 		case !ok:
 			return fmt.Errorf("%q is not a package and version mamelet upgrades", pin)

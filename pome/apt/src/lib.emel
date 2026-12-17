@@ -1,0 +1,88 @@
+## APT desired state for one machine. Each recipe takes only the effect it uses.
+## Declaring a source changes which packages APT may find. It never restricts
+## a package to that source or grants permission to install it.
+
+import Mamela
+import Std.Set
+
+## Package groups and origin lists are values first. These generators
+## require no node. Only the two recipes at the end declare resources.
+pub fn package_names(names: List[String]) -> List[String] uses {} {
+  Set.to_list(Set.from_list(names))
+}
+
+## A flat repository uses exact paths (ending in "/") and has no components.
+pub enum Layout {
+  Archive(suites: List[String], components: List[String])
+  Flat(paths: List[String])
+}
+
+## The key is always pinned, either here or by URL in the declaration's mamela.sum.
+pub enum Key {
+  Pinned(url: String, sha256: String)
+  FromSum(url: String)
+}
+
+## Build the source for m.apt_repo. URI and suite order matter to APT.
+## An empty list of architectures means all architectures of the machine.
+pub fn source(
+  name: String,
+  uris: List[String],
+  layout: Layout,
+  architectures: List[String],
+  key: Key,
+) -> Mamela.AptRepo uses {} {
+  (suites, components) = layout match {
+    Archive(suites: ss, components: cs) -> {
+      if List.is_empty(cs) {
+        panic("Apt.Archive needs a component. For exact paths use Apt.Flat.")
+      }
+      (ss, cs)
+    }
+    Flat(paths: paths) -> (paths, [])
+  }
+  (key_url, key_sha256) = key match {
+    Pinned(url: url, sha256: hash) -> {
+      if hash == "" {
+        panic("Apt.Pinned needs a SHA-256 digest. To read it from mamela.sum use Apt.FromSum.")
+      }
+      (url, hash)
+    }
+    FromSum(url: url) -> (url, "")
+  }
+  Mamela.AptRepo(name:, uris:, suites:, components:, architectures:, key_url:, key_sha256:)
+}
+
+## The archives to consider for upgrades, independent of the policy and
+## mamelet's allowed origins. Prefix takes the spelling printed by APT.
+pub enum Origin {
+  DebianSecurity
+  Debian
+  UbuntuSecurity(version: String, codename: String)
+  Prefix(value: String)
+}
+
+fn prefix(origin: Origin) -> String {
+  origin match {
+    DebianSecurity                          -> "Debian-Security:"
+    Debian                                  -> "Debian:"
+    UbuntuSecurity(version: v, codename: c) -> "Ubuntu:#{v}/#{c}-security"
+    Prefix(value: value)                    -> value
+  }
+}
+
+## Convert the requested archives to the strings the Graph carries.
+pub fn origin_prefixes(origins: List[Origin]) -> List[String] uses {} {
+  Set.to_list(Set.from_list(origins.map(prefix)))
+}
+
+## A package may occur in several groups. Declare each name once.
+pub fn packages(m: use Mamela.Packages, names: List[String]) {
+  package_names(names).each(|name| m.package(name))
+}
+
+## One set of origins per node. An upgrade still needs an approval for
+## the exact versions and dependencies the node reports.
+pub fn upgrades(m: use Mamela.AptUpgrades, origins: List[Origin]) {
+  m.apt_upgrades(origin_prefixes(origins))
+}

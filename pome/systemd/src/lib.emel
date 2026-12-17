@@ -1,0 +1,54 @@
+## A small systemd service for an application installed under /opt.
+## No command strings, arguments, environment or shell. A unit is still
+## privileged content. The operator reviews its entire text in the plan.
+import Mamela
+
+pub enum Restart {
+  Never
+  OnFailure
+}
+
+pub type Daemon(application: String, user: String, restart: Restart)
+
+fn plain(s: String) -> Bool {
+  s != ""
+    && s.byte_size() <= 31
+    && s.chars().all(|c| {
+      c.byte_size() == 1 && (c >= "a" && c <= "z" || c >= "0" && c <= "9" || c == "-" || c == "_")
+    })
+    && !s.starts_with("-")
+    && !s.chars().all(|c| c >= "0" && c <= "9")
+}
+
+## Fixed layout /opt/<application>/bin/<application> and a named user.
+## Files, the service account and its executable are separate resources.
+pub fn unit(d: Daemon) -> String uses {} {
+  if !plain(d.application) || !plain(d.user) || d.user == "root" {
+    panic(
+      "Systemd.unit needs a plain application name and a non-root user name. Use lowercase letters, digits, hyphens or underscores.",
+    )
+  }
+  restart = d.restart match {
+    Never     -> "no"
+    OnFailure -> "on-failure"
+  }
+  [
+    "[Unit]",
+    "Description=#{d.application}",
+    "",
+    "[Service]",
+    "Type=simple",
+    "User=#{d.user}",
+    "ExecStart=/opt/#{d.application}/bin/#{d.application}",
+    "Restart=#{restart}",
+    "NoNewPrivileges=yes",
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+    "",
+  ].join("\n")
+}
+
+pub fn service(m: use Mamela.Files + Mamela.Services, d: Daemon) -> Mamela.Service {
+  Mamela.systemd_service(m, d.application, unit(d))
+}

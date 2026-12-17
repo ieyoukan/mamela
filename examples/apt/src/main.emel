@@ -1,0 +1,42 @@
+# Evaluation only. The vendor, its key digest and the machine are fictitious.
+import Apt
+import Ec2.{Instance}
+import Mamela
+
+fn main() {
+  Mamela.run(|nodes, providers| {
+    Ec2.provider(providers, |ec2| {
+      app = ec2.launch(
+        Instance(
+          name: "app",
+          image_id: "ami-0123456789abcdef0",
+          instance_type: "t3.small",
+          subnet_id: "subnet-0123456789abcdef0",
+          security_group_id: "sg-0123456789abcdef0",
+          root_device: "/dev/sda1",
+          disk_gib: 10,
+        ),
+      )
+      with m = nodes.Machine(app) {
+        vendor(m)
+        Apt.upgrades(m, [Apt.DebianSecurity])
+      }
+    })
+  })
+}
+
+fn vendor(m: use Mamela.AptRepos + Mamela.Packages) {
+  m.apt_repo(
+    Apt.source(
+      "vendor",
+      ["https://packages.example.invalid/debian"],
+      Apt.Archive(suites: ["trixie"], components: ["main"]),
+      ["amd64"],
+      Apt.Pinned(
+        url: "https://packages.example.invalid/key.asc",
+        sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ),
+    ),
+  )
+  Apt.packages(m, ["vendor-client", "ca-certificates"])
+}

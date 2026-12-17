@@ -78,7 +78,7 @@ func (a *upgradeApt) inst(pkg, version string) string {
 }
 
 func (a *upgradeApt) Run(_ context.Context, program string, args []string, env []string) ([]byte, []byte, int, error) {
-	if program != progAptGet {
+	if program != "/usr/bin/apt-get" {
 		return nil, nil, -1, fmt.Errorf("mamelet ran %s %v", program, args)
 	}
 	if !slices.Contains(env, "DEBIAN_FRONTEND=noninteractive") {

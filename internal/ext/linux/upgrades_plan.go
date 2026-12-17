@@ -177,6 +177,11 @@ func aptUpgradesChange(k *plan.Kit, r graph.Resource) plan.Change {
 			"fix the cause on the node (apt-get -s install --only-upgrade of the packages shows what apt says: a held package, a dependency it cannot install), then plan again")
 	}
 
+	if err := set.checkDigest(); err != nil {
+		return blocked(codeUpgradesUnobserved, fmt.Sprintf("on %s, %s", want.Node, err),
+			"check the node's mamelet and plan again after a fresh report")
+	}
+
 	info := &plan.Note{Code: codeUpgradesLists, Message: lists}
 	if f := got.refreshFailed(); f != "" {
 		info.Message += fmt.Sprintf("; mamelet's last apt-get update, at %s, did not read every source: %s", got.RefreshFailedAt.UTC().Format(time.RFC3339), f)

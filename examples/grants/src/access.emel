@@ -1,0 +1,57 @@
+## Application access to a single object in an existing bucket. The identity
+## is a separate operator binding. No network or machine access is implied.
+import Mamela
+import Dynamic.{Dynamic}
+
+pub type Object(bucket: String, key: String)
+
+pub enum Permission {
+  Read
+  PutOrReplace
+}
+
+pub type Grant(subject: Mamela.Node, target: Object, permission: Permission)
+
+## This effect can only return review data for the bound identity.
+pub effect Authorization {
+  fn grant(request: Grant) -> Dynamic
+}
+
+pub fn reader(auth: use Authorization, subject: Mamela.Node, target: Object) -> Dynamic {
+  auth.grant(Grant(subject:, target:, permission: Read))
+}
+
+pub fn uploader(auth: use Authorization, subject: Mamela.Node, target: Object) -> Dynamic {
+  auth.grant(Grant(subject:, target:, permission: PutOrReplace))
+}
+
+## Intentionally small subset shared by both providers. No wildcards, path
+## interpolation, policy variables or user-provided condition expressions.
+pub fn label(s: String) -> Bool uses {} {
+  s.byte_size() >= 3
+    && s.byte_size() <= 63
+    && !s.starts_with("-")
+    && !s.ends_with("-")
+    && s.chars().all(
+      |c| c.byte_size() == 1 && (c >= "a" && c <= "z" || c >= "0" && c <= "9" || c == "-"),
+    )
+}
+
+pub fn check(g: Grant, bound_node: String) -> () uses {} {
+  if g.subject.name != bound_node || !label(bound_node) {
+    panic("Grant requires the subject's explicit identity binding.")
+  }
+  bucket = g.target.bucket
+  if (
+    !label(bucket)
+      || bucket.contains("--")
+      || bucket.starts_with("goog")
+      || bucket.contains("google")
+      || bucket.contains("g00gle")
+  ) {
+    panic("Grant requires a supported literal bucket name.")
+  }
+  if !label(g.target.key) {
+    panic("Grant requires one literal object key.")
+  }
+}
