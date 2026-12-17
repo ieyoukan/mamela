@@ -49,6 +49,27 @@ func newKit(b builder) *Kit {
 	return &Kit{b: b, snap: s}
 }
 
+// Built-in planners use the original snapshot. Extensions see a separate
+// copy, created only if this pass reaches an extension planner.
+type plannerKits struct {
+	core       Kit
+	extensions *Kit
+}
+
+func (b builder) kits() plannerKits {
+	return plannerKits{core: Kit{b: b, snap: b.snap}}
+}
+
+func (kits *plannerKits) forPlanner(p Planner) *Kit {
+	if p.extension == "" {
+		return &kits.core
+	}
+	if kits.extensions == nil {
+		kits.extensions = newKit(kits.core.b)
+	}
+	return kits.extensions
+}
+
 // Resources are the declared resources, in canonical order.
 func (k *Kit) Resources() []graph.Resource {
 	if k.b.g == nil {
@@ -160,7 +181,7 @@ func (k *Kit) mameletUpdate(node, atLeast string) (to string, ok bool) {
 		if m == nil || m.Node != node || releaseOlder(m.Version, atLeast) {
 			continue
 		}
-		c := k.b.onNode(node, k.b.mamelet(r))
+		c := k.b.onNode(node, planMamelet(k, r))
 		pending := c.Status == StatusChange && c.Verdict != policy.Denied ||
 			c.Status == StatusWaiting && c.Note != nil && c.Note.Code == "MAM-PLAN-0120"
 		if !pending {
@@ -276,7 +297,7 @@ func (k *Kit) MachineRestarts(name string) bool {
 	return false
 }
 
-// Planner plans the resources of one kind of a node extension.
+// Planner describes one node kind, built in or contributed by an extension.
 type Planner struct {
 	// Plan is the change of a resource of the kind. Its warnings come after the declaration's.
 	Plan func(k *Kit, r graph.Resource) Change
@@ -307,6 +328,23 @@ var (
 		return m
 	}()
 )
+
+// Core node kinds share the same dispatcher as extensions. The registry
+// is complete before importing packages can register their own planners.
+func init() {
+	planners[graph.KindNodePackage] = Planner{Plan: planPackage, Reported: func(k *Kit, r graph.Resource) bool {
+		_, ok := k.snap.Packages[r.Name]
+		return ok
+	}}
+	planners[graph.KindNodeService] = Planner{Plan: planService, Health: serviceHealth, Reported: func(k *Kit, r graph.Resource) bool {
+		_, ok := k.snap.Services[r.Name]
+		return ok
+	}}
+	planners[graph.KindNodeMamelet] = Planner{Plan: planMamelet, Reported: func(k *Kit, r graph.Resource) bool {
+		_, ok := k.snap.Mamelets[r.Name]
+		return ok
+	}}
+}
 
 // coreCodes are the codes of the core's notes (with the reasons the providers' runtime keeps an
 // object for, MAM-PLAN-0302 to 0308). A note's code is in the plan's JSON, so it never changes

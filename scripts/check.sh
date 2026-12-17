@@ -37,7 +37,7 @@ step "go: vet"
 go vet ./...
 
 step "emela: the dependency cache matches every Pome.lock"
-git ls-files '*Pome.lock' ':!:internal/evaluate/testdata/**' | while read -r lock; do
+git ls-files --cached --others --exclude-standard '*Pome.lock' ':!:internal/evaluate/testdata/**' | while read -r lock; do
   if grep -q '^\[\[pome\]\]' "$lock"; then
     (cd "$(dirname "$lock")" && emela pome verify >/dev/null) || {
       echo "$lock: the cache differs (run scripts/install-toolchain.sh)"; exit 1; }
@@ -52,7 +52,8 @@ step "go: test (race detector on)"
 go test -race -count=1 ./...
 
 step "emela: Mamela's Pomes (fmt, check, test on JS and WASM)"
-for dir in pome/mamela pome/k3s; do
+for dir in pome/*/; do
+  [[ -f "$dir/Pome.toml" ]] || continue
   (cd "$dir" && emela pome verify >/dev/null && emela fmt --check && emela check && emela test && emela test --target wasm)
 done
 
@@ -70,7 +71,17 @@ for dir in examples/*/ examples/*/pome/; do
   (cd "$dir" && emela check)
 done
 
+step "emela: portable recipe and grant generators (JS and WASM)"
+for dir in examples/portable examples/grants examples/controlplane; do
+  (cd "$dir" && emela test && emela test --target wasm)
+done
+
 step "mamela: evaluate the examples twice (determinism)"
+go run ./cmd/mamela controlplane render examples/controlplane
+go run ./cmd/mamela eval --twice examples/access
+go run ./cmd/mamela caps --check examples/access
+go run ./cmd/mamela eval --twice examples/apt
+go run ./cmd/mamela eval --twice examples/portable
 go run ./cmd/mamela eval --twice examples/homelab
 go run ./cmd/mamela eval --twice examples/k3s-helm
 

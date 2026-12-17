@@ -1,0 +1,13 @@
+[pome]
+name = "github.com/ieyoukan/mamela/examples/controlplane"
+version = "0.1.0"
+emela = "0.29.0"
+
+[build]
+target = "wasm"
+
+[dependencies]
+"github.com/ieyoukan/mamela/pome/controlplane" = "v0.1.0"
+
+[replace]
+"github.com/ieyoukan/mamela/pome/controlplane" = { path = "../../pome/controlplane" }

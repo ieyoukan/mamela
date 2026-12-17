@@ -65,6 +65,8 @@ type GrantRequest struct {
 	// Observed is the observation the approved plan was made from: what the approver saw of the node
 	// before it changes (a grant's precondition comes from it).
 	Observed state.Snapshot
+	// Used only to compute standing service repair from the approved policy.
+	policy policy.Policy
 }
 
 // Approved is the value a field gets in the approved change ("" when it has no such diff): what the
@@ -86,8 +88,18 @@ type Grant struct {
 
 var (
 	extensions []Extension
-	grants     = map[policy.Op]GrantFunc{}
+	grants     = map[policy.Op]GrantFunc{
+		policy.OpInstallPackage:   grantPackage,
+		policy.OpUpdateMamelet:    grantMamelet,
+		policy.OpConfigureService: grantService,
+	}
 )
+
+func init() {
+	for op := range serviceActions {
+		grants[op] = grantService
+	}
+}
 
 // Register adds a node extension. It panics when its name, a kind or an operation is taken: a
 // programming error, found when the program starts.
@@ -103,7 +115,7 @@ func Register(e Extension) {
 		}
 	}
 	for op := range e.Grants {
-		if _, taken := grants[op]; taken || slices.Contains([]policy.Op{policy.OpInstallPackage, policy.OpConfigureService, policy.OpUpdateMamelet}, op) || serviceActions[op] != "" {
+		if _, taken := grants[op]; taken {
 			panic(fmt.Sprintf("node: extension %s: operation %s is taken", e.Name, op))
 		}
 	}

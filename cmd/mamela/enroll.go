@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ieyoukan/mamela/internal/cp"
+	"github.com/ieyoukan/mamela/internal/mamelet"
 	"github.com/ieyoukan/mamela/internal/noderev"
 )
 
@@ -28,15 +30,15 @@ func runEnroll(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	policyFile := fs.String("policy", "", "policy JSON file in force, as for mamela plan: mamelet installs packages only from its allowedAptOrigins")
 	node := fs.String("node", "", "the machine's name in the declaration (required)")
 	vmid := fs.Int("vmid", 0, "the machine's ID at its provider (a Proxmox VMID), as the plan observed it (required)")
-	out := fs.String("out", "", "the script to write (required; mode 0600, never over a file that exists)")
+	out := fs.String("out", "", "the script or on-demand enrollment JSON to write (required; mode 0600, never over a file that exists)")
 	hostname := fs.String("hostname", "", "the machine's hostname (uname -n), when it is not the node's name: the script runs only on it")
 	ttl := fs.Duration("ttl", time.Hour, "how long the token stays good (at most 24h)")
 	again := fs.Bool("reenroll", false, "also for a node that has a mamelet registered: enrolling replaces the registration")
 	fs.Usage = func() {
 		fmt.Fprint(stderr, "Usage: mamela controlplane enroll --node <name> --vmid <id> --out <file> [--hostname <h>] [--ttl 1h] [flags]\n\n"+
-			"Writes a script that installs mamelet on a machine that exists already (one Mamela did not make, adopted)\n"+
-			"and enrolls it, with a one-time token for that node and VMID. Read the script, then run it as root on the\n"+
-			"machine; the Control Plane never logs into it. Only for a machine Mamela manages (made or adopted, and planned).\n\nFlags:\n")
+			"Writes an enrollment secret for a managed machine already seen by a plan. For pull, review and run the\n"+
+			"generated script as root there. For SSH or Local, use mamela node enroll < FILE on that machine.\n"+
+			"Stop any previous agent before replacing its registration. Remove the secret after use.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -109,6 +111,40 @@ func runEnroll(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if len(pol.AllowedAptOrigins) == 0 {
 		return report(stderr, told{"the policy allows no APT origin (allowedAptOrigins), and mamelet needs at least one; nothing was issued\n  hint: name the origins packages may come from in the policy (--policy)"})
+	}
+	if site.Route(*node).Kind != "mamelet" {
+		if *again {
+			fmt.Fprintln(stderr, "Stop the previous agent before enrollment. The new certificate replaces the previous registration.")
+		}
+		pki, err := loadPKI(ctx, site, st)
+		if err != nil {
+			return report(stderr, err)
+		}
+		f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return report(stderr, err)
+		}
+		token, err := st.IssueEnrollToken(ctx, *node, *vmid, "", *ttl)
+		if err == nil {
+			cfg := mamelet.Config{
+				OnDemand: true, Node: *node, VMID: *vmid, StateDir: onceState,
+				Server: site.ControlPlane.Advertised(), CA: string(pki.CAPEM()),
+				RevisionKey: pki.RevisionPublicKey(), AllowedOrigins: pol.AllowedAptOrigins,
+			}
+			err = json.MarshalWrite(f, enrollment{Hostname: *hostname, Token: token, Config: cfg})
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(*out)
+			return report(stderr, err)
+		}
+		fmt.Fprintf(stdout, "wrote a one-time enrollment secret for %s. Transfer it securely, run mamela node enroll < %s as root there, then remove both copies. No daemon is installed.\n", *node, filepath.Base(*out))
+		return 0
+	}
+	if site.ControlPlane.MameletBinary == "" {
+		return report(stderr, fmt.Errorf("MAM-NODE-0107: pull enrollment needs controlplane.mamelet_binary. Configure the agent binary or select an on-demand executor"))
 	}
 	maker, err := seedMaker(site, st, "")
 	if err != nil {

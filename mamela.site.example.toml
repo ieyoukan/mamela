@@ -48,6 +48,21 @@ host = ""
 # from then on (ADR 0003).
 move_to = ""
 
+# Optional transports for registered nodes (docs/standalone.md).
+# Omit an entry to keep pull mode. Sites using only on-demand nodes
+# can omit mamelet_binary. Executor settings belong only on the host.
+# [[executor]]
+# node = "worker"
+# kind = "ssh"
+# host = "worker.example.invalid"
+# user = "mamela"
+# identity_file = "/etc/mamela/secrets/worker"
+# known_hosts_file = "/etc/mamela/known_hosts"
+#
+# [[executor]]
+# node = "local-worker"
+# kind = "local"
+
 # Optional minimum declarations. Adding the first entry limits plan and apply to
 # the listed stacks. Include every stack of this Control Plane before enabling.
 # The same checks apply to an approved plan saved before the rules changed.
@@ -58,3 +73,15 @@ move_to = ""
 # kind = "KVItem"
 # names = ["web", "db"]
 # fields = ["value"]
+
+# Optional maximum capabilities for each stack (ADR 0024). Before enabling
+# this, review the output of 'mamela caps --boundary <dir>' independently
+# for EVERY stack. Keep the site outside the declaration writer's control.
+# Unlisted stacks are refused. Use 'mamela caps --site FILE <dir>' to compare.
+# A missing boolean is false. An empty capability list permits no resources.
+# [[boundary]]
+# stack = "example.invalid/app"
+# allow_create = true
+# allow_update = true
+# allow_delete = false
+# capabilities = []

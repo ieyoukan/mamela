@@ -202,6 +202,9 @@ func NewClient(c Config) (*Client, error) {
 	return &Client{cfg: c, http: httpClient(tlsCfg), cert: cert, leaf: leaf}, nil
 }
 
+// Certificate returns the enrolled public certificate for the registration check.
+func (c *Client) Certificate() *x509.Certificate { return c.leaf }
+
 // CertNotAfter is when the client certificate ends.
 func (c *Client) CertNotAfter() time.Time { return c.leaf.NotAfter }
 

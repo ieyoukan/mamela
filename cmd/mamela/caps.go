@@ -19,6 +19,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/graph"
 	"github.com/ieyoukan/mamela/internal/provider/spec"
 	sitedef "github.com/ieyoukan/mamela/internal/site"
+	"github.com/ieyoukan/mamela/provider/protocol"
 )
 
 // The reason codes of the capability lock (ADR 0021; docs/reason-codes.md).
@@ -104,40 +105,63 @@ func enforceLock(dir string, s caps.Set) (warnings []string, err error) {
 // capabilitiesIn evaluates the declaration in dir and computes its capabilities with the providers
 // it imports (started isolated, contacting nothing).
 func capabilitiesIn(ctx context.Context, dir string, t tools) (*evaluate.Result, caps.Set, error) {
-	res, err := t.evaluator().Evaluate(ctx, dir)
+	res, ps, err := capabilityInputs(ctx, dir, t, nil)
 	if err != nil {
-		return nil, caps.Set{}, err
-	}
-	var site *sitedef.Site
-	ps, err := declaredProviders(ctx, site, dir, t)
-	if err != nil {
-		return nil, caps.Set{}, err
-	}
-	if err := checkProviderNames(ps, res.Graph); err != nil {
 		return nil, caps.Set{}, err
 	}
 	return res, caps.Of(res.Graph, ps), nil
 }
 
+func capabilityInputs(ctx context.Context, dir string, t tools, site *sitedef.Site) (*evaluate.Result, spec.Providers, error) {
+	res, err := t.evaluator().Evaluate(ctx, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if site != nil {
+		if err := site.Resolve(res.Stack, res.Graph); err != nil {
+			return nil, nil, err
+		}
+	}
+	ps, err := declaredProviders(ctx, site, dir, t)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkProviderNames(ps, res.Graph); err != nil {
+		return nil, nil, err
+	}
+	return res, ps, nil
+}
+
 func runCaps(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mamela caps", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	var catalogPaths stringList
+	fs.Var(&catalogPaths, "catalog", "preview API effects in --json with this catalog file (once per API)")
+	asJSON := fs.Bool("json", false, "show resource dependencies, executors, API call templates and typed permission requirements")
+	boundary := fs.Bool("boundary", false, "print a candidate [[boundary]] for independent site review")
+	sitePath := fs.String("site", "", "resolve host bindings and compare with this site's boundary, offline")
 	write := fs.Bool("write", false, "write "+caps.Name+" next to Pome.toml")
 	check := fs.Bool("check", false, "write nothing; fail unless "+caps.Name+" is exactly the declaration's capabilities (for CI)")
 	tf := addToolFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: mamela caps [--write | --check] [flags] <pome-dir>\n\n"+
+		fmt.Fprint(stderr, "Usage: mamela caps [--write | --check | --json | --boundary] [--site FILE] [flags] <pome-dir>\n\n"+
 			"Evaluates the declaration and prints what it can do (ADR 0021): the resources it declares, the operations\n"+
 			"they can lead to, each provider's permissions with where, mamelet's actions with their conditions, and the\n"+
 			"orders the extensions keep. --write writes them to "+caps.Name+", which you commit: `mamela plan` then refuses\n"+
 			"the declaration while it can do what the file does not list, and `git diff "+caps.Name+"` shows what a change\n"+
-			"lets it do. Offline and deterministic: no site, policy, observation or clock.\n\nFlags:\n")
+			"lets it do. Offline. Only --site reads a site. No API calls, policy decisions or approvals.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 1 || (*write && *check) {
+	modes := 0
+	for _, enabled := range []bool{*write, *check, *asJSON, *boundary} {
+		if enabled {
+			modes++
+		}
+	}
+	if fs.NArg() != 1 || modes > 1 || *write && *sitePath != "" || len(catalogPaths) > 0 && !*asJSON {
 		fs.Usage()
 		return 2
 	}
@@ -146,11 +170,69 @@ func runCaps(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stderr, err)
 	}
-	_, s, err := capabilitiesIn(ctx, dir, t)
+	var site *sitedef.Site
+	if *sitePath != "" {
+		site, err = sitedef.Load(*sitePath)
+		if err != nil {
+			return report(stderr, err)
+		}
+	}
+	res, ps, err := capabilityInputs(ctx, dir, t, site)
 	if err != nil {
 		return report(stderr, err)
 	}
+	s := caps.Of(res.Graph, ps)
+	if *boundary {
+		if err := printBoundary(stdout, res.Stack, s); err != nil {
+			return report(stderr, err)
+		}
+		return 0
+	}
+	if site != nil {
+		b, err := site.CheckBoundary(res.Stack, s)
+		for _, existing := range site.Boundaries {
+			if existing.Stack == res.Stack {
+				writeDiff(stderr, caps.Compare(caps.SetOfLines(existing.Capabilities), s))
+			}
+		}
+		if err != nil {
+			return report(stderr, err)
+		}
+		if b == nil && !*asJSON {
+			return report(stderr, fmt.Errorf("MAM-SITE-0308: no site boundary is configured. Review mamela caps --boundary before adding one"))
+		}
+	}
 	switch {
+	case *asJSON:
+		catalogs := map[string]protocol.Catalog{}
+		for _, path := range catalogPaths {
+			c, err := loadCatalog(path)
+			if err != nil {
+				return report(stderr, err)
+			}
+			if _, exists := catalogs[c.API]; exists {
+				return report(stderr, fmt.Errorf("more than one catalog for API %q. Choose just one file per API", c.API))
+			}
+			catalogs[c.API] = c
+		}
+		trace, err := caps.Explain(res.Stack, res.Graph, ps, catalogs)
+		if err != nil {
+			return report(stderr, err)
+		}
+		for i, r := range trace.Resources {
+			if r.Executor == "mamelet" {
+				trace.Resources[i].Executor = site.Route(r.Node).Kind
+			}
+		}
+		data, err := json.Marshal(trace, json.Deterministic(true))
+		if err != nil {
+			return report(stderr, err)
+		}
+		_, err = fmt.Fprintln(stdout, string(data))
+		if err != nil {
+			return report(stderr, err)
+		}
+		return 0
 	case *write:
 		before, _, rerr := caps.Read(dir) // a lock that cannot be read is replaced
 		if err := caps.Write(dir, s); err != nil {
@@ -214,8 +296,8 @@ func writeDiff(w io.Writer, d caps.Diff) {
 // one at base had not, and the other way round. base is a directory, or a revision of the git
 // repository dir is in (the whole tree at that revision is extracted, so that relative [replace]
 // paths reach the same Pomes).
-func runCheckDiff(ctx context.Context, dir, base string, asJSON bool, t tools, stdout, stderr io.Writer) int {
-	_, head, err := capabilitiesIn(ctx, dir, t)
+func runCheckDiff(ctx context.Context, dir, base string, asJSON, same bool, t tools, stdout, stderr io.Writer) int {
+	current, head, err := capabilitiesIn(ctx, dir, t)
 	if err != nil {
 		return report(stderr, err)
 	}
@@ -224,13 +306,26 @@ func runCheckDiff(ctx context.Context, dir, base string, asJSON bool, t tools, s
 		return report(stderr, err)
 	}
 	defer cleanup()
-	_, before, err := capabilitiesIn(ctx, baseDir, t)
+	old, before, err := capabilitiesIn(ctx, baseDir, t)
 	if err != nil {
 		var b strings.Builder
 		report(&b, err)
 		return report(stderr, told{fmt.Sprintf("%s: the declaration at %s cannot be evaluated:\n%s", codeCapsBase, base, indent(strings.TrimSpace(b.String()), "  "))})
 	}
 	d := caps.Compare(before, head)
+	if same {
+		if !d.Empty() {
+			writeDiff(stdout, d)
+		}
+		if current.Stack == "" || old.Stack != current.Stack {
+			return report(stderr, told{fmt.Sprintf("MAM-CAPS-0202: stack identity differs or is missing (%q to %q). Review the creation records before changing the Pome name", old.Stack, current.Stack)})
+		}
+		if old.Digest != current.Digest || !d.Empty() {
+			return report(stderr, told{fmt.Sprintf("MAM-CAPS-0202: graph or capabilities differ from %s (graph %s to %s). Compare mamela eval --json and review a fresh plan", base, old.Digest, current.Digest)})
+		}
+		fmt.Fprintf(stdout, "%s: same stack, graph and capabilities as at %s (%d lines)\n", dir, base, len(head.Items))
+		return 0
+	}
 	if asJSON {
 		data, err := json.Marshal(CapsDiff{Schema: CapsDiffSchema, Pome: dir, Base: base, Added: d.Added, Removed: d.Removed}, json.Deterministic(true))
 		if err != nil {
@@ -266,7 +361,7 @@ func baseDeclaration(ctx context.Context, dir, base string) (string, func(), err
 	}
 	bad := func(format string, a ...any) (string, func(), error) {
 		return "", none, told{fmt.Sprintf("%s: "+format, append([]any{codeCapsBase}, a...)...) +
-			"\n  hint: --diff takes a directory of the declaration as it was, or a git revision (a commit, a branch, a tag) of the repository the declaration is in"}
+			"\n  hint: --diff and --same-as take a directory of the declaration as it was, or a git revision (a commit, a branch, a tag) of the repository the declaration is in"}
 	}
 	if base == "" || strings.HasPrefix(base, "-") {
 		return bad("%q is neither a directory nor a git revision", base)
@@ -420,4 +515,25 @@ func renderCaps(w io.Writer, dir string, s caps.Set) {
 func capsOf(g *graph.Graph, external spec.Providers) caps.Set {
 	var site *sitedef.Site
 	return caps.Of(g, append(site.Providers(), external...))
+}
+
+// printBoundary only emits a candidate. No command writes an operator's
+// site. Use TOML basic strings, with each capability separately reviewable.
+func printBoundary(w io.Writer, stack string, s caps.Set) error {
+	var buf bytes.Buffer
+	quoted, err := json.Marshal(stack)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&buf, "[[boundary]]\nstack = %s\nallow_create = true\nallow_update = true\nallow_delete = false\ncapabilities = [\n", quoted)
+	for _, item := range s.Items {
+		line, err := json.Marshal(item.Line)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&buf, "  %s,\n", line)
+	}
+	fmt.Fprintln(&buf, "]")
+	_, err = buf.WriteTo(w)
+	return err
 }

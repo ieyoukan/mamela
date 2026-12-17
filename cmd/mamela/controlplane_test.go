@@ -91,8 +91,13 @@ max_vms = 3
 		b, _ := io.ReadAll(tr)
 		got[h.Name], modes[h.Name] = string(b), h.Mode
 	}
+	for _, optional := range []string{"mamela-api.service", "mamelacd.service", "install-gitops.sh"} {
+		if _, ok := got[optional]; ok || strings.Contains(got["install.sh"], "mamelacd") {
+			t.Fatal("standalone bundle installs GitOps")
+		}
+	}
 	for _, name := range []string{"etc/site.toml", "etc/providers.toml", "etc/secrets/proxmox-token", "etc/secrets/proxmox-guard-token", "etc/guest-ssh.pub",
-		"var/cp/ca.pem", "var/mamelet-linux-amd64", "var/state.db", "mamela-serve.service", "mamela-api.service", "mamelacd.service", "install.sh"} {
+		"var/cp/ca.pem", "var/mamelet-linux-amd64", "var/state.db", "mamela-serve.service", "install.sh"} {
 		if _, ok := got[name]; !ok {
 			t.Errorf("bundle lacks %s", name)
 		}
@@ -234,34 +239,6 @@ func TestPlainSeedArtifact(t *testing.T) {
 	// Without a seed maker at all, a seed is still refused.
 	if _, err := (&artifacts{Site: site, Nodes: st}).Make(ctx, protocol.Artifact{ID: "seed", Kind: protocol.ArtifactSeed, Node: "web", Network: &protocol.Network{Mode: "dhcp"}}); err == nil {
 		t.Fatal("a seed without a maker")
-	}
-}
-
-// A host that has a Control Plane already gets mamelacd's units and a script that installs them,
-// without the rest of a bundle: the script is valid, and mamelacd's database is private to it.
-func TestGitopsUnits(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "units")
-	var out, errb bytes.Buffer
-	if code := run(context.Background(), []string{"controlplane", "gitops-units", "--out", dir}, &out, &errb); code != 0 {
-		t.Fatalf("%d: %s", code, errb.String())
-	}
-	for _, f := range []string{"mamela-api.service", "mamelacd.service", "install-gitops.sh"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if b, err := exec.Command("bash", "-n", filepath.Join(dir, "install-gitops.sh")).CombinedOutput(); err != nil {
-		t.Fatalf("install-gitops.sh: %v\n%s", err, b)
-	}
-	script, _ := os.ReadFile(filepath.Join(dir, "install-gitops.sh"))
-	if !bytes.Contains(script, []byte("groupadd --system mamela-api")) || bytes.Contains(script, []byte("mamela-cp")) {
-		t.Errorf("the script prepares mamelacd only:\n%s", script)
-	}
-	unit, _ := os.ReadFile(filepath.Join(dir, "mamelacd.service"))
-	for _, want := range []string{"UMask=0077", "InaccessiblePaths=-/etc/mamela -/var/lib/mamela", "NoNewPrivileges=yes"} {
-		if !bytes.Contains(unit, []byte(want)) {
-			t.Errorf("mamelacd.service lacks %q", want)
-		}
 	}
 }
 

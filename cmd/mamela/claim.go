@@ -72,6 +72,18 @@ func runClaim(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return report(stderr, err)
 	}
 	rt.SetStack(res.Stack)
+	if site != nil && site.Boundaries != nil {
+		if err := rt.CheckGraph(res.Graph); err != nil {
+			return report(stderr, err)
+		}
+		b, err := site.CheckBoundary(res.Stack, capsOf(res.Graph, rt.Manifests()))
+		if err != nil {
+			return report(stderr, err)
+		}
+		if *confirm && !b.AllowUpdate {
+			return report(stderr, fmt.Errorf("MAM-SITE-0309: stack %q cannot claim objects under this boundary. Ask the site administrator to review allow_update", res.Stack))
+		}
+	}
 	provided, err := rt.Observe(ctx, res.Graph, wallClock())
 	if err != nil {
 		return report(stderr, err)
