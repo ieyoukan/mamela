@@ -66,6 +66,9 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-CAPS-0103 | `mamela.caps` を読めない（手で直した、順が違う、知らない種類の行、CR、見えない文字、リンク、4 MiB 超）。何も plan しない | 手で直さない。git から戻す（`git checkout -- mamela.caps`）か、`mamela caps --write` で書き直して差分を読む |
 | MAM-CAPS-0104 | 宣言に `mamela.caps` がない。案内（今までどおり plan する） | `mamela caps --write <pome-dir>` で書いてコミットする。以後、宣言ができることの変化がレビューに出て、plan が上限を守る |
 | MAM-CAPS-0201 | `mamela check --diff <base>`: base を読めない（ディレクトリでも、宣言のあるリポジトリのリビジョンでもない。その時点のツリーに宣言のディレクトリがない。評価できない） | 宣言の元のディレクトリか、git のリビジョン（コミット、ブランチ、タグ）を渡す |
+| MAM-CAPS-0202 | `check --same-as` でスタック名、Graph、capability のいずれかが一致しない | Pome 名と作成記録、`eval --json`、`check --diff` の差分を確認する |
+| MAM-CAPS-0203 | `check --review` で capability lock が一致しない | `caps --check` で不足や余分な行を確認し、意図した変更かレビューする |
+| MAM-CAPS-0204 | `check --review --resource` の対象に操作がない | `caps` のリソース ID を種類と名前を含めて指定する |
 
 ## MAM-GRAPH — Graph の形式
 
@@ -239,7 +242,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0217 | mamelet が `NodeArtifact` を観測できない、またはその報告を Control Plane が読めない（Blocked。mamelet が path を断ったときもこれ）。mamelet の linux の報告が 512 KiB を超えるときは、詳しいことを除いて、それぞれに理由だけを書くので、これになる |
 | MAM-PLAN-0218 | `NodeFile`・`NodeArtifact` のファイルは宣言どおりだが、書いたあとの `daemon-reload` か `reload`・`restart` のサービスの reload・再起動が終わっていない（失敗した、または途中で mamelet が止まった）。mamelet は、書いたファイルのあとに残っていることを状態ディレクトリに記録し、ファイルが書いたときのままの間、報告する。plan は in sync とせず、もう一度承認を求める（承認すると、mamelet はファイルを書き直さず、残りを行う）。前の試みの結果に理由がある。mamelet がこの記録を読めなかったとき（壊れたとき）は、それを状態ディレクトリに `linux-pending.json.corrupt` として除けておき、そのとき見つけたファイルごとに「終わったか分からない」と報告する。plan は、unit なら `daemon-reload` と、宣言した `restart` を、もう一度承認するよう求める（除けたファイルは、見たあとで手で消す） |
 | MAM-PLAN-0219 | linux 拡張の資源（`NodeFile`・`NodeUser`・`NodeAptRepo`・`NodeArtifact`）を、mamelet が観測していない。ノードの revision に、その場所がないため（Waiting）。mamelet は 1 つのノードで種類ごとに上限（ファイル 256、ユーザー 64、ソース 32、artifact 64）までしか観測せず、Control Plane は、いま効いている宣言のものと許可のあるもの、plan した宣言のもの（名前の順）、ほかの宣言の plan が足したもの、の順に入れる。(1) 効いている宣言のもので埋まり、plan した宣言の新しいものが入らない: その plan を承認して apply すると、観測はその宣言のものになり、次の plan で計画される（ほかに変更のない plan は push では承認されないので、ホストで `mamela approve <digest>` と `mamela apply`）。(2) 一緒には入らないほかの宣言と交互に plan され、mamelet が報告する前に除かれた: 入れ替わりで場所を取る。どちらかを apply すると、それが場所を持つ。どちらも、宣言の数を減らしてもよい |
-| MAM-PLAN-0225 | mamelet が保留中の更新を計算できない、またはその報告を Control Plane が読めない（Blocked）。`apt-get -s dist-upgrade` か、宣言の origin のパッケージの `apt-get -s install --only-upgrade` が失敗した（保留にしたパッケージ、入れられない依存）、宣言の origin から上げるパッケージが 1000 を超える（リリースの更新は手で）、mamelet が origin を断った。apt の言葉を示す |
+| MAM-PLAN-0225 | mamelet が保留中の更新を計算できない、またはその報告を Control Plane が読めない（Blocked）。`apt-get -s dist-upgrade` か、宣言の origin のパッケージの `apt-get -s install --only-upgrade` が失敗した（保留にしたパッケージ、入れられない依存）、宣言の origin から上げるパッケージが 1000 を超える（リリースの更新は手で）、mamelet が origin を断った。報告の変更行から計算した digest が報告値と異なる場合もここで止める。ノードの mamelet を確認し、新しい報告を受け取ってから再計画する |
 | MAM-PLAN-0226 | ノードの dpkg が途中で止まっている（`/var/lib/dpkg/updates` に記録がある。更新か導入が途中で切れた。apt は `dpkg --configure -a` まで何も入れない。Blocked）。Mamela は直さない（途中のものを何でも動かすことになる）。ノードで `dpkg --configure -a`（求められれば `apt-get -f install`）を手で行い、plan し直す |
 | MAM-PLAN-0230 | `NodeFile` を宣言どおりの内容で書いたが、元に戻した。同じ検査（`check`）の、同じノードで同じ apply が書いたファイルをすべて書いたあと、検査（`nginx -t`）が失敗したため、mamelet はそれらを書く前の内容・mode・所有者に戻し（なかったファイルは消し）、何も reload も再起動もしなかった。plan は、その内容の書き込みをもう一度承認するよう示し、検査が言ったこと（長さを限り、制御文字は書き出す）を出す。宣言を直す（検査が言う誤りを直す）。そのまま承認すると、同じ内容をもう一度書き、ノードの上の検査が読むもの（include するファイル、証明書）が変わっていなければ、また元に戻る。ファイルがその戻した状態の間、報告される |
 | MAM-PLAN-0231 | `NodeFile` を書いたが、その検査がまだ走っていない（書いたあと、検査の前に mamelet が止まった）。Waiting。mamelet は、次に動き始めたとき（どの周でも、revision がなくても）、状態ディレクトリの記録（`linux-checks.json`。書く前に記録する）から検査をやり直し、失敗すればファイルを元に戻す。終わったことにはしない。次の報告を待つ |
@@ -322,7 +325,11 @@ site（`mamela.site.toml`、`mamela-site/v1`）の規則に合わない変更。
 | MAM-SITE-0304 | 作るマシンのネットワーク（seed の `network`）を site が許さない。範囲外の固定アドレス、許されていない DHCP。plan の時点で止め（何も保存しない）、apply でも seed を作る前にもう一度確かめる | site の `network.static_first`–`static_last` の中のアドレスを宣言する。`network.dhcp = true` なら `Dhcp` でもよい |
 | MAM-SITE-0305 | プロバイダーの変更が、site の 1 台あたりの予算（vCPU、メモリ、ディスク）を超える。どのパラメータが大きさを決めるかは、運用者の選んだカタログ（`measures`）が決める。plan の時点で止め、apply でも送る前に確かめる | 宣言の大きさを予算の中にする。予算（`[budget]`）を広げるなら、理由を書いて人がレビューする |
 | MAM-SITE-0306 | サイトに未登録のスタックか、必須の宣言が足りない | Pome 名と [サイトの条件](declaration-requirements.md)を確認して宣言を戻し、再計画する |
-| MAM-SITE-0307 | サイト参照が未解決、または設定と宣言・保存済みの plan が一致しない | [サイトの設定](declaration-requirements.md)と宣言の参照を確認し、再計画する |
+| MAM-SITE-0307 | サイト参照が未解決、または参照値、実行先や管理境界が計画時から変わった | [サイトの設定](declaration-requirements.md)、宣言の参照、指定したサイトファイルを確認し、再計画する |
+| MAM-SITE-0308 | サイトの管理境界にスタックがない、または宣言が上限を超えた | `mamela caps --site FILE DIR` の差分を確認する。必要な拡大は管理者が独立にレビューする |
+| MAM-SITE-0309 | 操作がサイトの管理境界外、または API の作用を分類できない | 対象、操作とカタログを確認する。作成・変更・削除の許可を管理者が見直したら再計画する |
+| MAM-SITE-0310 | CP の定義が不正、または保護ホストを変更する | HTTPS の URL、待受 IP、ポートと保護対象を確認する |
+| MAM-SITE-0311 | 実行先が重複、接続設定が不正、または CP がない | [実行方法の選択](standalone.md)を確認し、ノードごとに一つだけ指定する |
 
 以前の LAB-0304・LAB-0305 と同じ番号にしてある。
 
@@ -439,6 +446,9 @@ CP と mamelet の mTLS の証明書、CP の CA と署名鍵。手順は [recov
 | MAM-NODE-0202 | CP が、登録・更新・報告の要求を断った。本文が大きすぎる（413。登録と更新は 16 KiB、報告は 1 MiB）、または 10 秒以内に届かなかった（408） | mamelet 以外が送っていないか。ネットワークの遅延 |
 
 | MAM-NODE-0104 | 拡張の操作の許可を、その拡張を受け取らない mamelet のノードに出さなかった（plan のあとに mamelet が古いものに戻ったなど）。plan は MAM-PLAN-0122 で止める | mamelet を更新して、もう一度 plan する |
+| MAM-NODE-0105 | 配送後の結果が不明 | ほかの経路で再送せず、接続を確認し、観測後に計画を見直す |
+| MAM-NODE-0106 | 登録、実行方法、署名済み revision、対象操作などの照合に失敗 | 登録とサイト、実行中の操作を確認し、観測後に再計画する |
+| MAM-NODE-0107 | pull 用のバイナリがない | controlplane.mamelet_binary を指定するか、対象を SSH または Local に設定する |
 | MAM-NODE-0120 | 承認が切れたので、ノードに許可を出さなかった。apply が長く（イメージの取り込みなどで）、承認の期限を過ぎてからノードの操作に着いた | 承認し直して、もう一度 apply する |
 
 `mamela act` は、ほかに MAM-POL-0308（Control Plane のホスト）、MAM-POL-0312（観測だけの名前。引き継ぎの操作のほか。`--policy` のファイルと site の `observe_only` を読む）と、guard の block（何も送らない）で止まる。

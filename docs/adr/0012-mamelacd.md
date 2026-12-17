@@ -104,7 +104,7 @@ mamelacd は、今は同じリポジトリ・同じモジュール（`cmd/mamela
 
 - **権限が分かれる:** GitHub に触れるプロセスは、資格情報も状態も持たない。資格情報を持つプロセスは、GitHub に触れない。
 - **古いマージは apply されない:** main の先頭の宣言だけが apply される。
-- **運用:** `mamela-api.service` と `mamelacd.service` の二つを有効にする（`mamela controlplane bundle` が入れる）。`mamela gitops` は無くなる。
+- **運用:** `mamela-api.service` と `mamelacd.service` の二つを有効にする（[ADR 0025](0025-execution-and-standalone-control-plane.md) で `mamelacd units` に分離）。`mamela gitops` は無くなる。
 - **ADR 0011 との関係:** ADR 0011 の同期（先頭の定期的な plan、手動同期、自動同期、写しの公開）は mamelacd の仕事になる。資格情報なしの確認（`mamela check --view`）は mamela に残る。
 
 ## 追記（0.3.2、2026-11-17）

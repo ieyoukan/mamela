@@ -304,7 +304,7 @@ Ubuntu 24.04 の公式の apt には、kubelet・kubeadm・k3s のどれもな�
   - `cmd/mamela/service.go`: plan・承認・apply の本体。CLI（`plan.go`・`apply.go`）と API が同じ関数を呼ぶ。
   - `internal/tree`: tarball の展開。リンクと、ツリーの外を指すパスと、特殊ファイルを拒む。
 - **本体の DB:** gitops の表は migration 16 で消した。
-- **unit:** `mamela controlplane bundle` が `mamela-api.service` と `mamelacd.service` を入れる。
+- **unit**　GitOps の導入時だけ `mamelacd units` が `mamela-api.service` と `mamelacd.service` を用意する。
 - **試験:**
   - `cmd/mamela/api_test.go`: 偽の GitHub と kv で、PR から apply までを `mamela api` と mamelacd の通しで確かめる。
   - `internal/gitops`: 偽の API で、先頭の扱い（先頭だけを apply する、信頼できない先頭は plan しない、待ち・拒否・前提の違いは plan し直す、API が答えないとき）を確かめる。
