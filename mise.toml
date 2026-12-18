@@ -6,7 +6,7 @@
 #   wasmtime = toolchain.lock
 [tools]
 go = "1.27.3"
-node = "26.13.0" # for `emela test` (the JS target)
+node = "26.15.1" # for `emela test` (the JS target)
 "github:emela-lang/emela" = "0.29.1"
 wasmtime = "50.0.1"
 
