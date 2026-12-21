@@ -503,9 +503,10 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 - **保存した Graph:** 正規形には必ず sha256 があるので、保存した Graph（`internal/store`）を読み直すときに `mamela.sum` は要らない。sha256 のない文書を `mamela.sum` なしで読むと、これまでどおり `MAM-GRAPH-0004`。
 - **古いバイナリ:** sha256 を省略した文書を、この機能より前のバイナリで評価すると `MAM-GRAPH-0004`（メンバーがない）で拒む。黙って違うものを入れることはない。Control Plane を先に更新する。
 - **`mamela pin [--check | --verify] <pome-dir>`:** 宣言を評価して（このときは `mamela.sum` を読まない）、sha256 の要る URL を集める。Graph が正しくなければ、何も取得しない。
-  - 既定: `mamela.sum` にない URL だけを、https だけ（リダイレクトも https だけ、10 回まで）、512 MiB まで、10 分以内で取得し、バイト列の sha256 を書く。GitHub のリリースの asset（`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`）は、GitHub の API が返す asset の `digest` とも照合する（`MAM-PIN-0103`。digest のない古い asset は、そう表示して照合しない）。使われなくなった行は消す。書き込みは、同じディレクトリの一時ファイルと rename で行い、読んだあとに `mamela.sum` が変わっていれば書かない（`MAM-PIN-0201`）。取得の失敗、拒否、照合の食い違いのどれでも、何も書かない。足した行と消した行を表示する。
+  - 既定: `mamela.sum` にない URL だけを対象にする。GitHub のリリースの asset（`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`）は、GitHub の API が返す asset の `digest`（アップロード時に GitHub が計算）と、同じリリースのチェックサムファイル（`sha256sum-amd64.txt`、`SHA256SUMS`、`checksums.txt` など、名前に `sha256sum` か `checksum` を含み、署名や証明書でない asset。8 個まで、1 MiB まで）にある sha256 を読む。両方があって一致すれば、asset を取得せずにその sha256 を書く。食い違えば何も書かない（`MAM-PIN-0103`）。それ以外の URL と、片方しかない asset、署名鍵（`keyUrl`）は、https だけ（リダイレクトも https だけ、10 回まで）、512 MiB まで、10 分以内で取得し、バイト列の sha256 を書く。asset なら、あるほうと照合する（`MAM-PIN-0103`。どちらもない古い asset は、そう表示して照合しない）。使われなくなった行は消す。書き込みは、同じディレクトリの一時ファイルと rename で行い、読んだあとに `mamela.sum` が変わっていれば書かない（`MAM-PIN-0201`）。取得の失敗、拒否、照合の食い違いのどれでも、何も書かない。足した行と消した行を表示する。
   - `--check`: ネットワークを使わない。足りない行と使われていない行を示し、足りなければ終了コード 1（`MAM-PIN-0301`）。何も書かない。
-  - `--verify`: `mamela.sum` のすべての行を取得し直して照合する（`MAM-PIN-0302`）。何も書かない。
+  - `--verify`: `mamela.sum` のすべての行を取得し直して照合する（`MAM-PIN-0302`）。リリースの asset は digest とチェックサムファイルとも照合する。何も書かない。
+  - `--download`: 既定の動きで、追加する URL をすべて取得する（digest とチェックサムファイルが一致する asset も）。
 - **信頼:** `mamela pin` が確かめるのは、取得したときのバイト列だけ（初めて見たものを信じる、TOFU）。守りの中心は、PR で版・URL・sha256 の差分を人が読むこと。署名鍵（`keyUrl`）を新しく固定したときは、`mamela pin` が鍵の指紋を配布元のものと照合するよう案内する。
 - **mamelacd:** `mamela.sum` は宣言の Pome のツリーにあるので、mamelacd が Control Plane に送るツリー（GitHub の tarball）にそのまま入る。版を変えたら、`mamela pin` を実行し、宣言と `mamela.sum` を同じコミットにする（[gitops.md](gitops.md)）。
 

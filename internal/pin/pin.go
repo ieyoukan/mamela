@@ -2,9 +2,12 @@
 // the sha256 of the bytes (`mamela pin`, docs/design/declaration-inputs.md, 2). It is the only part
 // of Mamela that downloads for a declaration on a person's machine; evaluating never does.
 //
-// What it vouches for is the bytes as they were downloaded the first time (trust on first use),
-// cross-checked, for a GitHub release's asset, with the digest GitHub lists for it. The defence is
-// the person who reads the change of the version, the URL and the sha256 in review.
+// What it vouches for is the sha256 as it was published the first time (trust on first use). For a
+// GitHub release's asset, that is the digest GitHub lists for it when the release's checksum file
+// lists the same: then it downloads nothing but that file (github.go). Anything else it downloads,
+// and compares a release's asset with what the release lists. The defence is the person who reads
+// the change of the version, the URL and the sha256 in review; mamelet compares what it downloads
+// with the sha256 before it installs it.
 package pin
 
 import (
@@ -84,6 +87,9 @@ type Pinner struct {
 	Timeout    time.Duration // of one download; 0: DownloadTimeout
 	GitHubHost string        // the host of release downloads; "": github.com
 	GitHubAPI  string        // "": https://api.github.com
+	// Download downloads every URL to pin, even a GitHub release's asset whose digest and checksum
+	// file agree (mamela pin --download).
+	Download bool
 }
 
 // needed is one URL the declaration needs, and who needs it.
@@ -192,7 +198,7 @@ func (p *Pinner) verify(ctx context.Context, dir string, have []sumfile.Entry, m
 	var failed []error
 	differ := 0
 	for _, e := range have {
-		got, note, err := p.sha256(ctx, e.URL)
+		got, note, err := p.sha256(ctx, e.URL, true)
 		switch {
 		case err != nil:
 			fmt.Fprintf(out, "failed   %s: %v\n", e.URL, err)
@@ -236,7 +242,8 @@ func (p *Pinner) update(ctx context.Context, dir string, before []byte, have []s
 	}
 	var adds []added
 	for _, n := range missing {
-		got, note, err := p.sha256(ctx, n.url)
+		// A signing key is downloaded, so that its fingerprint can be shown and compared.
+		got, note, err := p.sha256(ctx, n.url, p.Download || n.key())
 		if err != nil {
 			return wrapNothingWritten(err)
 		}
@@ -344,9 +351,25 @@ func (p *Pinner) client() *http.Client {
 	return c
 }
 
-// sha256 downloads u and returns the sha256 of its bytes, cross-checked with GitHub for a release's
-// asset (note says how).
-func (p *Pinner) sha256(ctx context.Context, u string) (sum, note string, err error) {
+// sha256 returns the sha256 of u. A GitHub release's asset whose digest and checksum file agree is
+// not downloaded unless fetch says so; anything else is downloaded, and a release's asset is
+// compared with what the release lists (note says how).
+func (p *Pinner) sha256(ctx context.Context, u string, fetch bool) (sum, note string, err error) {
+	c := p.client()
+	r, err := p.lookup(ctx, c, u)
+	if err != nil {
+		return "", "", err
+	}
+	var pub published
+	if r != nil {
+		if pub, err = p.published(ctx, c, r); err != nil {
+			return "", "", err
+		}
+		if !fetch && pub.both() {
+			return pub.digest, "; not downloaded: GitHub's release and its checksum file " + pub.file +
+				" list this sha256 (mamela pin --verify downloads it and compares)", nil
+		}
+	}
 	max := p.MaxBytes
 	if max <= 0 {
 		max = MaxDownload
@@ -355,14 +378,13 @@ func (p *Pinner) sha256(ctx context.Context, u string) (sum, note string, err er
 	if timeout <= 0 {
 		timeout = DownloadTimeout
 	}
-	c := p.client()
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	sum, _, err = download.SHA256(dctx, c, u, max)
 	if err != nil {
-		var r *download.Refusal
-		if errors.As(err, &r) {
-			return "", "", &Error{Code: CodeDownloadRefused, Message: r.Reason,
+		var rf *download.Refusal
+		if errors.As(err, &rf) {
+			return "", "", &Error{Code: CodeDownloadRefused, Message: rf.Reason,
 				Hint: fmt.Sprintf("Mamela downloads over https only (a redirect too), at most %d MiB: declare a URL that is", max>>20)}
 		}
 		if dctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
@@ -371,7 +393,10 @@ func (p *Pinner) sha256(ctx context.Context, u string) (sum, note string, err er
 		return "", "", &Error{Code: CodeDownloadFailed, Message: err.Error(),
 			Hint: "check the URL (and the version it is made of) and the network, then run mamela pin again"}
 	}
-	note, err = p.checkGitHub(ctx, c, u, sum)
+	if r == nil {
+		return sum, "", nil
+	}
+	note, err = pub.compare(u, sum)
 	if err != nil {
 		return "", "", err
 	}

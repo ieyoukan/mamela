@@ -419,3 +419,123 @@ func TestPinRefusesAMalformedFile(t *testing.T) {
 		t.Error("downloaded for a malformed mamela.sum")
 	}
 }
+
+// A GitHub release's asset whose digest and checksum file agree is pinned without downloading it:
+// only the checksum file is. --download downloads it, and compares it with both.
+func TestPinTakesAnAssetWhoseDigestAndChecksumFileAgree(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	app := f.file("/o/r/releases/download/v1%2Bx/app", []byte("app"))
+	f.file("/o/r/releases/download/v1%2Bx/sha256sum-amd64.txt",
+		[]byte(hexSum([]byte("other"))+"  other\n"+hexSum([]byte("app"))+"  dist/app\n"))
+	f.file("/o/r/releases/download/v1%2Bx/sha256sum-amd64.txt.sig", []byte("not read"))
+	f.release = map[string]string{
+		"app":                     "sha256:" + hexSum([]byte("app")),
+		"sha256sum-amd64.txt":     "",
+		"sha256sum-amd64.txt.sig": "",
+	}
+	var out bytes.Buffer
+	if err := f.pinner.Run(context.Background(), dir, []graph.Pin{artifactPin(app)}, Update, &out); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := sumfile.Read(dir); func() string { h, _ := s.Lookup(app); return h }() != hexSum([]byte("app")) {
+		t.Errorf("mamela.sum: %s", readSum(t, dir))
+	}
+	if n := f.hits.Load(); n != 1 {
+		t.Errorf("%d downloads, want 1 (the checksum file only)", n)
+	}
+	if !strings.Contains(out.String(), "not downloaded") || !strings.Contains(out.String(), "sha256sum-amd64.txt") {
+		t.Errorf("output:\n%s", out.String())
+	}
+
+	// --download downloads the asset too.
+	dir = t.TempDir()
+	f.hits.Store(0)
+	f.pinner.Download = true
+	out.Reset()
+	if err := f.pinner.Run(context.Background(), dir, []graph.Pin{artifactPin(app)}, Update, &out); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.hits.Load(); n != 2 || !strings.Contains(out.String(), "checksum file sha256sum-amd64.txt list the same sha256") {
+		t.Errorf("%d downloads, output:\n%s", n, out.String())
+	}
+}
+
+// A signing key on a release is downloaded, though its digest and checksum file agree: its
+// fingerprint is shown.
+func TestPinDownloadsAKeyEvenWhenTheReleaseListsIt(t *testing.T) {
+	f := newFixture(t)
+	key := f.file("/o/r/releases/download/v1%2Bx/key.gpg", []byte("key"))
+	f.file("/o/r/releases/download/v1%2Bx/SHA256SUMS", []byte(hexSum([]byte("key"))+" *key.gpg\n"))
+	f.release = map[string]string{"key.gpg": "sha256:" + hexSum([]byte("key")), "SHA256SUMS": ""}
+	if err := f.pinner.Run(context.Background(), t.TempDir(), []graph.Pin{keyPin(key)}, Update, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.hits.Load(); n != 2 {
+		t.Errorf("%d downloads, want 2 (the checksum file and the key)", n)
+	}
+}
+
+// When the sources of a release disagree, or a download differs from the one there is, nothing is
+// written.
+func TestPinRefusesWhatTheReleaseDoesNotList(t *testing.T) {
+	for name, c := range map[string]struct {
+		digest, listed string // "" : none
+		why            string
+		downloads      int32
+	}{
+		"digest and checksum file differ":         {"sha256:" + hexSum([]byte("app")), hexSum([]byte("replaced")), "its checksum file sha256sum.txt lists sha256:" + hexSum([]byte("replaced")), 1},
+		"download differs from the checksum file": {"", hexSum([]byte("built")), "its checksum file sha256sum.txt lists sha256:" + hexSum([]byte("built")), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := t.TempDir()
+			app := f.file("/o/r/releases/download/v1%2Bx/app", []byte("app"))
+			f.file("/o/r/releases/download/v1%2Bx/sha256sum.txt", []byte(c.listed+"  app\n"))
+			f.release = map[string]string{"app": c.digest, "sha256sum.txt": ""}
+			err := f.pinner.Run(context.Background(), dir, []graph.Pin{artifactPin(app)}, Update, &bytes.Buffer{})
+			if codeOf(err) != CodeGitHubMismatch || !strings.Contains(err.Error(), c.why) || !strings.Contains(err.Error(), "was not written") {
+				t.Errorf("err = %v, want %s (%s)", err, CodeGitHubMismatch, c.why)
+			}
+			if _, err := os.Stat(filepath.Join(dir, sumfile.Name)); !errors.Is(err, os.ErrNotExist) {
+				t.Error("mamela.sum was written")
+			}
+			if n := f.hits.Load(); n != c.downloads {
+				t.Errorf("%d downloads, want %d", n, c.downloads)
+			}
+		})
+	}
+}
+
+func TestPinReadsChecksumFiles(t *testing.T) {
+	a, b := hexSum([]byte("a")), hexSum([]byte("b"))
+	for name, c := range map[string]struct {
+		data         string
+		sum          string
+		ok, conflict bool
+	}{
+		"sha256sum":       {b + "  other\n" + a + "  k3s\n", a, true, false},
+		"binary":          {a + " *k3s\n", a, true, false},
+		"directory":       {a + "  ./dist/k3s\n", a, true, false},
+		"upper case":      {strings.ToUpper(a) + "  k3s\n", a, true, false},
+		"bsd":             {"SHA256 (k3s) = " + a + "\n", a, true, false},
+		"crlf":            {a + "  k3s\r\n", a, true, false},
+		"absent":          {a + "  k3s-arm64\n", "", false, false},
+		"not a sha256":    {"abc  k3s\n", "", false, false},
+		"listed twice":    {a + "  k3s\n" + b + "  k3s\n", "", false, true},
+		"same line twice": {a + "  k3s\n" + a + "  k3s\n", a, true, false},
+	} {
+		sum, ok, conflict := checksumOf([]byte(c.data), "k3s")
+		if sum != c.sum || ok != c.ok || conflict != c.conflict {
+			t.Errorf("%s: = %q %v %v", name, sum, ok, conflict)
+		}
+	}
+	for n, want := range map[string]bool{
+		"sha256sum-amd64.txt": true, "SHA256SUMS": true, "checksums.txt": true, "app_1.0_checksums.txt": true,
+		"SHA256SUMS.asc": false, "checksums.txt.sig": false, "checksums.txt.pem": false, "k3s": false, "sbom.json": false,
+	} {
+		if isChecksumFile(n) != want {
+			t.Errorf("isChecksumFile(%s) != %v", n, want)
+		}
+	}
+}
