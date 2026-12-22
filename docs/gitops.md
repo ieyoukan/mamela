@@ -89,7 +89,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
 版を上げるときは、手元で次のようにする。
 
 1. 宣言の版（URL を作る値。k3s の版 `"v1.37.3+k3s1"`、node_exporter の `v`）を書き換える。URL が変わる。
-2. `mamela pin <pome-dir>` を実行する。`mamela.sum` にない URL だけを取得し（https だけ、512 MiB まで）、sha256 を書き、使われなくなった行を消す。GitHub のリリースの asset は、GitHub が示す digest とも照合し、食い違えば何も書かない。足した行と消した行を表示する。
+2. `mamela pin <pome-dir>` を実行する。`mamela.sum` にない URL の sha256 を書き、使われなくなった行を消す。GitHub のリリースの asset は、GitHub が示す digest とリリースのチェックサムファイルが一致すれば、asset を取得せずにその値を書く（k3s のように大きなバイナリでも数秒で終わる）。それ以外は取得し（https だけ、512 MiB まで）、リリースの asset ならあるほうと照合する。食い違えば何も書かない。足した行と消した行を表示する。
 3. 表示と `git diff mamela.sum` を確かめる。署名鍵（APT の `keyUrl`）を新しく固定したときは、`mamela pin` の案内に従って、鍵の指紋を配布元が公開しているものと照合する（`mamela pin` が保証するのは、初めて取得したときのバイト列だけ。TOFU）。
 4. 宣言と `mamela.sum` を **同じコミット** にして PR を出す。mamelacd が plan をコメントする。
 

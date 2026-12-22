@@ -79,12 +79,13 @@ https://github.com/prometheus/node_exporter/releases/download/v1.13.0/node_expor
 - **評価:** `mamela.sum` は Pome のルートに置く。Go が、Graph を検証する前に sha256 を埋める。`mamela.sum` にない URL があれば、URL と「`mamela pin` を実行する」を示して評価を止める（MAM-EVAL の新しい番号）。形の不正、重複、未知の行も拒む。
 - **`mamela pin <pome-dir>`:**
   - 宣言を評価して、sha256 の要る URL を集める。
-  - `mamela.sum` にない URL だけを取得する。https だけ（リダイレクトも）で、大きさと時間の上限がある。
-  - 取得したバイト列の sha256 を書く。GitHub のリリースの asset なら、GitHub が返す asset の digest とも照合し、食い違えば書かない。
+  - `mamela.sum` にない URL だけを対象にする。
+  - GitHub のリリースの asset は、GitHub が返す asset の digest と、リリースのチェックサムファイルが一致すれば、asset を取得せずにその sha256 を書く。食い違えば書かない。
+  - それ以外は取得する。https だけ（リダイレクトも）で、大きさと時間の上限がある。取得したバイト列の sha256 を書き、リリースの asset なら digest かチェックサムファイルのあるほうと照合し、食い違えば書かない。`--download` は、一致する asset も取得する。
   - 使われなくなった行は消す。行は URL の順に並べ、書き換えは一時ファイルと rename で行う。
 - **`mamela pin --check`:** ネットワークを使わない。足りない行と、使われていない行を示して、ファイルは変えない。
 - **`mamela pin --verify`:** 既存の行も取得し直して照合する。
-- **信頼:** pin が確かめるのは、取得した時点のバイト列だけ（初回に見たものを信じる、TOFU）。守りの中心は、PR で版と URL の差分を人が読むこと。署名鍵（`keyUrl`）を新しく固定するときは、`mamela pin` が鍵の sha256 を示し、配布元の指紋と照合するよう案内する。
+- **信頼:** pin が確かめるのは、初めて固定した時点の sha256 だけ（初回に見たものを信じる、TOFU）。リリースの asset では、GitHub がアップロード時に計算した digest と、配布元がビルド時に書いたチェックサムファイルという、互いに依存しない 2 つが一致したものを書く。asset を差し替えれば前者だけが変わり、途中で変わった取得物はどちらとも合わない。手元で asset を取得しても、その 2 つと照合するだけなので、取得を省いても確かめることは減らない。実物は `--verify` と、インストール前に sha256 を照合する mamelet が確かめる。守りの中心は、PR で版と URL の差分を人が読むこと。署名鍵（`keyUrl`）を新しく固定するときは、`mamela pin` が鍵の sha256 を示し、配布元の指紋と照合するよう案内する。
 - **実装（段 2）:** 核は kind の member を知らない。kind の `Decode` が `SpecDecoder.FromSum(member, url, 鍵か, 置き場所)` で「どの URL の sha256 か」を言い（k3s は版からリリースの linux/amd64 のバイナリの URL を作る）、評価器は段 1 と同じ `graph.Files`（`Sum(url)`）で `mamela.sum` を渡す（`graph.DecodeWith`）。`mamela.sum` は `internal/sumfile` が読み書きし、ビルドの前に読む（形の違いは MAM-EVAL-0602）。足りないものは、仮の値で Graph を検証してから MAM-EVAL-0601 で並べる（不正な宣言のために `mamela pin` を勧めない）。`mamela pin` は `Evaluator.Pins`（`mamela.sum` を読まずに評価）で URL を集め、`internal/pin` が取得と書き込みを行う（MAM-PIN）。取得の共通部分（https だけのリダイレクト、`Refusal`）は `internal/download` に移し、mamelet と同じ規則にした。
 
 ## 3. 書きやすくする部品（Mamela Pome 0.4.1）
