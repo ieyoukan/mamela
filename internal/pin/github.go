@@ -14,10 +14,15 @@ import (
 // A release's asset on GitHub has a digest GitHub computed when it was uploaded (the REST API's
 // "digest": "sha256:<hex>", for assets uploaded since mid-2025), and a release often has a checksum
 // file its publisher wrote (sha256sum-amd64.txt, SHA256SUMS, checksums.txt). When both list the
-// asset and agree, mamela pin writes that sha256 without downloading the asset: the two sources
-// are independent of one another, and a download would only be compared with them. Otherwise it
-// downloads the asset and compares it with whichever of them there is, so that a download changed
-// on the way, or by a mirror, is not pinned.
+// asset and agree, mamela pin writes that sha256 without downloading the asset: a download would
+// only be compared with them. Otherwise it downloads the asset and compares it with whichever of
+// them there is, so that a download changed on the way, or by a mirror, is not pinned.
+//
+// Both are on the same release, so whoever can write to the release (the publisher, or someone who
+// took its account) can replace the asset and the checksum file together: neither this nor a
+// download defends against that. What the agreement catches is a wrong value, an asset replaced
+// without its checksum file, and a download changed on the way. Against a release that was taken
+// over, only a signature or provenance checked against a key from elsewhere would help.
 
 // maxGitHubReply bounds an answer of GitHub's API.
 const maxGitHubReply = 8 << 20
@@ -105,10 +110,11 @@ func (p *Pinner) lookup(ctx context.Context, c *http.Client, u string) (*release
 	return r, nil
 }
 
-// published is the sha256 a release says its asset has, from two sources that do not depend on one
-// another: the digest GitHub computed when the asset was uploaded, and the release's checksum file,
-// which its publisher wrote when they built it. Replacing the asset changes the first and not the
-// second; a download changed on the way changes neither.
+// published is the sha256 a release says its asset has, from two sources: the digest GitHub computed
+// when the asset was uploaded, and the release's checksum file, which its publisher wrote when they
+// built it. Replacing the asset alone changes the first and not the second; a download changed on
+// the way matches neither. Both are on the same release, so someone who can write to the release can
+// change both (see above).
 type published struct {
 	digest    string // "": GitHub lists none (an asset uploaded before 2025)
 	file, sum string // the checksum file that lists the asset, and its sha256 there ("": none does)
