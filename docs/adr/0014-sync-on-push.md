@@ -38,3 +38,38 @@ mamelacd の設定に `sync = "push"` を足す。既定は `"approval"`（こ�
 - **評価の失敗の理由:** PR のない先頭（直接の push）で評価に失敗したとき、理由は commit status の description とログと（権限があれば）コミットへのコメントに出る。評価器が一時的に使えないだけなら、宣言のせいにせず、`retry` の間隔で評価し直す。
 - **作者の身元:** コミットの作者は、login に加えて GitHub の数値 ID も、固定した ID と照合する（ADR 0012 の追記）。名前を引き継いだ別のアカウントのコミットは、自動の承認にならない。
 
+## 追記（提案: #91、push の承認範囲を絞る）
+
+- 状態: Proposed（2026-12-22、[#91](https://github.com/ieyoukan/mamela/issues/91)）
+
+### 問題
+
+現在の `sync = "push"` は、`internal/gitops/head.go` の `approveByPush` が plan 全体を `Approve(ctx, p.Digest, "push:"+h.by, ttl)` で承認する。そのため README の 1 行修正のような push でも、すでに承認待ちだった `NodeAptUpgrades` の更新やずれの修復（`self_heal` が有効でない場合でも、新しいコミットとして `h.drift` が `false` になる経路）が同じ plan に入って一緒に適用される。
+
+### 設計（Phase 1: fail-closed な plan 全体のゲート）
+
+承認の digest モデル（plan 全体で 1 承認）は変えず、**push が承認してよいかどうかを、Graph の差分から判定する**。
+
+1. **基準（最後に同期した Revision）の保存:** `mamelacd` の DB に宣言（`repo, dir`）ごとの `base_revision`（最後に apply 成功、または in sync を確認した Head の Revision digest）を保持する。
+   - `heads` は最新コミットの `revision` に上書きされるため、別列（例: `capabilities` 表または `synced_heads` 表）に分ける。
+2. **Graph 差分の計算（`mamela api`）:** `mamela api` に読み取り専用の `POST /v1/graph-diff`（入力 `{base_revision, head_revision}`、出力 `{base_known, changed, added, removed}`）を足す。
+   - 比較は正規化済み Graph のリソース ID 単位で行う（git diff ではない。Emela の定数変更による複数リソースへの波及を正しく拾うため）。
+   - `base_known` が `false`（初回、または CP 側の保持期間切れで `revisions` から消えている）なら、**push では承認しない**（ホスト承認へ回す）。
+3. **plan の対象リソースの明示:** `api.Planned` に `change_resources`（`StatusChange` となるリソース ID の一覧。読み取り用メタデータ）を足す。
+4. **判定規則:**
+   - `p.Changes > 0` であり、かつ `base_known == true`、かつ `change_resources` の**すべて**が `changed ∪ added` に含まれるときだけ、`push:<login>` で承認する。
+   - `base_revision == head_revision`（README 修正など、Graph が変わっていないコミット）なら `changed ∪ added` は空になるため、`p.Changes > 0` の plan は push で承認しない。
+   - `change_resources` に基準から変わっていないリソース（承認待ちの `NodeAptUpgrades`、ドリフト修復など）が 1 件でも含まれていれば、plan 全体は push で承認せず、ホスト承認を待つ。
+   - `commit status` には「push で承認した n 件」または「このコミット外の変更 m 件を含むため保留（ホストで `mamela approve`）」と内訳を出す（新しい理由コードは実装時に `docs/reason-codes.md` に割り当てる）。
+5. **削除との関係:** 削除（`p.Removals > 0`）はこれまでどおり API 自体が承認を拒む（ADR 0013）。
+
+### Phase 2（必要になったら）
+
+同じ plan に「今回のコミットで変わったリソース」と「無関係な承認待ち（apt 更新など）」が混在したとき、前者だけを進めたい需要が強くなれば、対象リソースで絞った別 plan を作る仕組みを検討する。Phase 1 は安全側に倒して保留する。
+
+### 検討すべき論点（レビュー待ち）
+
+- **依存先の波及:** マシンや親リソースを変えたときに、spec 自体は変わっていない子リソース（`NodePackage` 等）の操作が `StatusChange` に出るケースをどう扱うか。まずは直接の Graph 差分だけに絞り、実運用で引っかかるケースが見えたら `node` / `after` の扱いを見直す案を推奨する。
+- **`NodeAptUpgrades` の運用:** 「次の関係ない push で承認される」という暗黙の挙動をやめ、ホストの `mamela approve`（#92）で明示的に承認するか、明示的な更新ポリシーで自動化するかを切り分ける。
+- **初回導入・保持期間切れ:** `base_known == false` を常にホスト承認に倒すことでよいか（設定で選べるようにするか）。
+

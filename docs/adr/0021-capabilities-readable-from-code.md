@@ -167,3 +167,45 @@ operation ...
 - `NodeFile` の `check`・`reload`・`restart` のような、権限の外の波及を capability の行にする（今はノードの provider のマニフェストに無い）。
 - `mamela act` が lock を見ること。
 - `ProxmoxVM`（Mamela が作る VM）の操作の `when`。今は `ProxmoxExistingVM` と `ProxmoxLXC` だけ。
+
+## 追記（提案: #93、k3s の版上げを capability 増加にしない）
+
+- 状態: Proposed（2026-12-22、[#93](https://github.com/ieyoukan/mamela/issues/93)）
+- 関係: §2「入れるもの」、[PR #90](https://github.com/ieyoukan/mamela/pull/90)（digest とチェックサムファイルで防げる範囲）
+
+### 問題
+
+§2 では「ダウンロードするものの版と sha256 は capability に入れる」としたため、`k3s.upgrade-existing` の `action` 行に `{version}` と `mamela:k3s.sha256` が入る（`internal/ext/k3sexisting/existing_node.go`、`internal/ext/k3s/node.go`）。
+
+その結果、k3s の版を上げるたびに `mamela caps --write` とホスト承認（`MAM-GIT-0702`）が要る。しかし実態としてホストで digest を写す人は sha256 を検証しておらず、安全性がほとんど上がらないまま手間だけが増えている。
+
+### コードで確認できた前提
+
+- `internal/ext/k3s/graph.go` と `internal/ext/k3sexisting/existing.go` のどちらも、ダウンロード URL を `k3s.PinnedURL(k.Version)`（`https://github.com/k3s-io/k3s/releases/download/...`）から固定生成する（`sha256` を手書きしても URL は変えられない）。
+- `internal/ext/k3sexisting/existing_plan.go` の `MAM-PLAN-0208` が、ダウングレードと 2 minor 以上のジャンプを拒否する。
+- したがって GitHub 側の変更で起こせるのは「`k3s-io/k3s` のリリースを 1 段上げること」に限られる。`NodeArtifact` のように URL を自由に書けるものは URL 自体が権限なので、§2 の方針をそのまま維持する。
+
+### 設計
+
+1. **`mamela.caps` の行から版と sha256 を外す（`k3s.upgrade-existing`）:**
+   - `Object` を版に依存しない表現にする（例: `k3s release from github.com/k3s-io/k3s of cluster {cluster} (no downgrade, one minor at a time)`）。
+   - `mamela:k3s.sha256` は mamelet 側の実行時検証（`grant` 条件）としては**残し**、capability 行のレンダリングからだけ省く。
+   - **実装時の注意:** `caps.Extension.Content` に `k3s.KeySHA256` をそのまま足すと `NodeK3s`（`k3s.install` / `k3s.upgrade`）の行からも sha256 が消える。両方に適用して揃えるか、別のキー / kind 指定に分けるかを実装 PR で明記する（どちらも `PinnedURL` 固定なので、揃える場合は `NodeK3s` の `Object` からも `{version}` を外す）。
+2. **Control Plane による GitHub 照合（`internal/pin` の再利用）:**
+   - mamelacd が新しい Head を同期したとき（`(url, sha256)` 単位で 1 度だけ）、Control Plane が `internal/pin` と同じロジックで GitHub リリースの digest とチェックサムファイルを照合し、結果を SQLite に保存する。plan のたびにネットワークへは出ない。
+   - 結果は 3 状態に分ける:
+     - `verified`: digest とチェックサムファイルの両方が宣言の `sha256` と一致。
+     - `mismatch`: いずれかが宣言の `sha256` と不一致。**plan を止めるか、push 自動承認を拒否する**（誤値・asset だけの差し替えを検知）。
+     - `unverified`: GitHub API 到達不能・レート制限・digest 非対応の古い asset。`plan` 自体は止めず「未照合」と表示する（適用時は mamelet が `mamela.sum` の sha256 を必ず検証する）。
+3. **移行時の一度きりの差分:**
+   - 新バイナリへの切り替え初回は `action` の文面が変わるため、`mamela.caps` 上は 1 行削除・1 行追加の差分になる。この 1 回だけ `mamela caps --write` とホスト承認が必要になることをリリースノートに書く。
+
+### 割り切り（PR #90 と整合）
+
+- GitHub の digest とチェックサムファイルは同じリリースにあるため、**リリースそのものの乗っ取り（両方の同時差し替え）は防げない**。防げるのは値の誤り、チェックサムファイルを伴わない asset だけの差し替え、途中経路の書き換えである。
+- これは現在のホスト承認でも防げていない（人が sha256 を検証していない）ため、実質的な安全水準は下がらない。
+
+### 検討すべき論点（レビュー待ち）
+
+- **`unverified` 時の `sync = "push"` の扱い:** (a) 再試行・ホスト承認で止める（fail-closed、推奨）か、(b) mamelet の sha256 照合を前提に通すか。
+- **適用範囲:** `k3s.upgrade-existing` だけにするか、`NodeK3s`（`k3s.install` / `k3s.upgrade`）も同時に揃えるか。
