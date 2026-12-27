@@ -6,8 +6,8 @@
   },
   "emela-implement": {
     "repo": "emela-lang/emela",
-    "commit": "5939e13746df8ff0c6647d8dbbe1d6e5ef62c570",
-    "sha256": "85f05d46992be7fe5ecd198966b84ddbc8e97cd3d747b83ec3091733c348dfd2"
+    "commit": "a4fde646cba9d9855f8f3208cc637e5a14446227",
+    "sha256": "9341ebebaf35ce74575f5d3e5b85565ba3366dcf9343046dd830644fbee3cb75"
   },
   "emela-proposal": {
     "repo": "emela-lang/spec",
