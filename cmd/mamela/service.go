@@ -215,6 +215,9 @@ func planDeclaration(ctx context.Context, st *store.Store, dir string, o planOpt
 	if err := st.SavePlanPrograms(ctx, p.Digest, rt.Programs()); err != nil {
 		return nil, err
 	}
+	if err := st.SavePlanCapabilities(ctx, p.Digest, res.Stack, capabilities.Lines()); err != nil {
+		return nil, err
+	}
 	out := &planned{Plan: p, Graph: res.Graph, Policy: pol, Site: site, Programs: rt.Programs(), Manifests: rt.Manifests(),
 		Capabilities: capabilities,
 		// What is not pinned (MAM-PRV-0010, ADR 0015; MAM-PRV-0014, ADR 0018), and the lock (MAM-CAPS-0102, 0104).

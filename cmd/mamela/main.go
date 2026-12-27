@@ -44,7 +44,7 @@ Usage:
                                       download what the declaration leaves to mamela.sum and write its sha256 there
   mamela plan [flags] <pome-dir>      show and save what would change, and what needs approval
   mamela plan --replay <plan-digest>  recompute a saved plan and check it is unchanged
-  mamela approve <plan-digest>        approve exactly that plan
+  mamela approve [plan-digest]        approve exactly that plan (no digest: pick interactively and review)
   mamela revoke <plan-digest>         end the approval of a plan (an apply under way stops before what it has not begun)
   mamela apply <plan-digest>          carry out an approved plan (each provider's guard checks before and after)
   mamela guard <pome-dir>             run the providers' safety checks, as before an apply (read-only)

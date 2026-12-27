@@ -5,6 +5,7 @@ package capset
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -206,4 +207,167 @@ func shortName(id string) string {
 	}
 	first, _, _ := strings.Cut(name, "/")
 	return first
+}
+
+// TargetChange pairs one removed line and one added line that differ only in their target (after
+// " on "). Because the core does not know provider scope hierarchies (ADR 0006), this does NOT
+// claim that the change narrowed or widened access: a reviewer must inspect From and To.
+type TargetChange struct {
+	Section    Section
+	Resource   string
+	Op         string
+	Prefix     string // everything before " on "
+	Conditions string // optional "; ..." suffix, identical on both sides
+	From       string
+	To         string
+	Old        Item
+	New        Item
+}
+
+// ClassifiedDiff groups a Diff into pure additions, unambiguous 1-to-1 target changes, and pure
+// removals. Ambiguous pairings (more than one removed or added line sharing the same prefix and
+// conditions) stay in Added and Removed so nothing is hidden.
+type ClassifiedDiff struct {
+	Added         []Item
+	TargetChanged []TargetChange
+	Removed       []Item
+}
+
+// Empty reports whether there are no differences.
+func (cd ClassifiedDiff) Empty() bool {
+	return len(cd.Added) == 0 && len(cd.TargetChanged) == 0 && len(cd.Removed) == 0
+}
+
+type targetParts struct {
+	key        string
+	prefix     string
+	target     string
+	conditions string
+}
+
+func splitTarget(it Item) (targetParts, bool) {
+	if it.Section != Permission && it.Section != Action {
+		return targetParts{}, false
+	}
+	head, conds, hasConds := strings.Cut(it.Line, "; ")
+	idx := strings.LastIndex(head, " on ")
+	if idx < 0 {
+		return targetParts{}, false
+	}
+	prefix, target := head[:idx], head[idx+len(" on "):]
+	if prefix == "" || target == "" {
+		return targetParts{}, false
+	}
+	fullConds := ""
+	if hasConds {
+		fullConds = "; " + conds
+	}
+	return targetParts{
+		key:        string(it.Section) + "\x00" + prefix + "\x00" + fullConds,
+		prefix:     prefix,
+		target:     target,
+		conditions: fullConds,
+	}, true
+}
+
+// ClassifyDiff separates a Diff into Added, TargetChanged (unambiguous 1-to-1 target changes), and
+// Removed.
+func ClassifyDiff(d Diff) ClassifiedDiff {
+	type indexed struct {
+		item  Item
+		parts targetParts
+	}
+	remByKey := map[string][]indexed{}
+	addByKey := map[string][]indexed{}
+	var added, removed []Item
+
+	for _, it := range d.Removed {
+		if p, ok := splitTarget(it); ok {
+			remByKey[p.key] = append(remByKey[p.key], indexed{it, p})
+		} else {
+			removed = append(removed, it)
+		}
+	}
+	for _, it := range d.Added {
+		if p, ok := splitTarget(it); ok {
+			addByKey[p.key] = append(addByKey[p.key], indexed{it, p})
+		} else {
+			added = append(added, it)
+		}
+	}
+	var changed []TargetChange
+	paired := map[string]bool{}
+	for k, rs := range remByKey {
+		as := addByKey[k]
+		if len(rs) == 1 && len(as) == 1 && rs[0].parts.target != as[0].parts.target {
+			paired[k] = true
+			changed = append(changed, TargetChange{
+				Section:    rs[0].item.Section,
+				Resource:   rs[0].item.Resource,
+				Op:         rs[0].item.Op,
+				Prefix:     rs[0].parts.prefix,
+				Conditions: rs[0].parts.conditions,
+				From:       rs[0].parts.target,
+				To:         as[0].parts.target,
+				Old:        rs[0].item,
+				New:        as[0].item,
+			})
+		} else {
+			for _, r := range rs {
+				removed = append(removed, r.item)
+			}
+		}
+	}
+	for k, as := range addByKey {
+		if paired[k] {
+			continue
+		}
+		for _, a := range as {
+			added = append(added, a.item)
+		}
+	}
+	rank := map[Section]int{}
+	for i, s := range Sections {
+		rank[s] = i
+	}
+	sortItems := func(items []Item) {
+		slices.SortFunc(items, func(a, b Item) int {
+			if a.Section != b.Section {
+				return rank[a.Section] - rank[b.Section]
+			}
+			return strings.Compare(a.Line, b.Line)
+		})
+	}
+	sortItems(added)
+	sortItems(removed)
+	slices.SortFunc(changed, func(a, b TargetChange) int {
+		if a.Section != b.Section {
+			return rank[a.Section] - rank[b.Section]
+		}
+		return strings.Compare(a.Old.Line, b.Old.Line)
+	})
+	return ClassifiedDiff{Added: added, TargetChanged: changed, Removed: removed}
+}
+
+// WriteClassifiedDiff prints a ClassifiedDiff in a fixed order: Added first, then TargetChanged
+// (explicitly asking the reviewer to verify scope), then Removed.
+func WriteClassifiedDiff(w io.Writer, cd ClassifiedDiff) {
+	if len(cd.Added) > 0 {
+		fmt.Fprintf(w, "  Added (%d):\n", len(cd.Added))
+		for _, it := range cd.Added {
+			fmt.Fprintf(w, "    + %s\n", it.Line)
+		}
+	}
+	if len(cd.TargetChanged) > 0 {
+		fmt.Fprintf(w, "  Target changed (%d; verify scope manually):\n", len(cd.TargetChanged))
+		for _, tc := range cd.TargetChanged {
+			fmt.Fprintf(w, "    ~ %s%s\n      from: %s\n      to:   %s\n", tc.Prefix, tc.Conditions, tc.From, tc.To)
+		}
+	}
+	if len(cd.Removed) > 0 {
+		fmt.Fprintf(w, "  Removed (%d):\n", len(cd.Removed))
+		for _, it := range cd.Removed {
+			fmt.Fprintf(w, "    - %s\n", it.Line)
+		}
+	}
 }

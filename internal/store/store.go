@@ -284,6 +284,16 @@ CREATE TABLE meta (
   value TEXT NOT NULL
 );
 `,
+	// 19: the capabilities computed when each plan was made (ADR 0021), so `mamela approve`
+	// shows what changed since the last applied plan of the same stack without starting providers.
+	`
+CREATE TABLE plan_capabilities (
+  plan_digest TEXT PRIMARY KEY REFERENCES plans(digest),
+  stack       TEXT NOT NULL DEFAULT '',
+  lines       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX plan_capabilities_by_stack ON plan_capabilities(stack);
+`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.
