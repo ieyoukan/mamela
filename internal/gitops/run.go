@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,20 +102,106 @@ func (e *Engine) Run(ctx context.Context, reload <-chan struct{}) {
 			return
 		}
 		if reloaded {
-			l.reload()
+			l.reload(ctx)
 		}
 	}
 }
 
-// reload reads the token file again (SIGHUP).
-func (l *loop) reload() {
-	switch changed, err := l.e.ReloadToken(); {
+// ReloadConfig reads mamelacd.toml and its token file again (SIGHUP). Any error or change to
+// connection/identity fields that require a restart (repo, mamela_socket, state_db) leaves the
+// running configuration and token untouched.
+func (e *Engine) ReloadConfig(ctx context.Context) (changed bool, summary string, err error) {
+	if e.configPath == "" {
+		c, err := e.ReloadToken()
+		if err != nil {
+			return false, "", err
+		}
+		if c {
+			return true, "the token file was read again: a new token is in use", nil
+		}
+		return false, "the token file was read again: the token is the same", nil
+	}
+	cfg, err := LoadConfig(e.configPath)
+	if err != nil {
+		return false, "", fmt.Errorf("config reload refused (keeping current config): %w", err)
+	}
+	switch {
+	case cfg.Repo != e.Config.Repo:
+		return false, "", fmt.Errorf("config reload refused: repo changed (%q -> %q); restart mamelacd", e.Config.Repo, cfg.Repo)
+	case cfg.MamelaSocket != e.Config.MamelaSocket:
+		return false, "", fmt.Errorf("config reload refused: mamela_socket changed (%q -> %q); restart mamelacd", e.Config.MamelaSocket, cfg.MamelaSocket)
+	case cfg.StateDB != e.Config.StateDB:
+		return false, "", fmt.Errorf("config reload refused: state_db changed (%q -> %q); restart mamelacd", e.Config.StateDB, cfg.StateDB)
+	}
+	b, err := os.ReadFile(cfg.TokenFile)
+	if err != nil {
+		return false, "", fmt.Errorf("config reload refused: the GitHub token: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	if token == "" {
+		return false, "", fmt.Errorf("config reload refused: the GitHub token file %s is empty", cfg.TokenFile)
+	}
+	dirsFromAPI := len(cfg.Dirs) == 0
+	if dirsFromAPI {
+		dirs, err := fetchDirsFromAPI(ctx, e.Mamela)
+		if err != nil {
+			return false, "", fmt.Errorf("config reload refused (keeping current config): %w", err)
+		}
+		cfg.Dirs = dirs
+	}
+	ghAPI := cfg.API
+	if ghAPI == "" {
+		ghAPI = "https://api.github.com"
+	}
+	tokenChanged := token != e.GitHub.Token
+	dirsChanged := !slices.Equal(cfg.Dirs, e.Config.Dirs)
+	cfgChanged := dirsFromAPI != e.dirsFromAPI || dirsChanged ||
+		cfg.Branch != e.Config.Branch || cfg.Sync != e.Config.Sync ||
+		cfg.TokenFile != e.Config.TokenFile || ghAPI != e.GitHub.API ||
+		!slices.Equal(cfg.Authors, e.Config.Authors) || !slices.Equal(cfg.Approvers, e.Config.Approvers) ||
+		cfg.Interval != e.Config.Interval || cfg.ActiveInterval != e.Config.ActiveInterval ||
+		cfg.Resync != e.Config.Resync || cfg.SelfHeal != e.Config.SelfHeal ||
+		cfg.Retry != e.Config.Retry || cfg.HealthInterval != e.Config.HealthInterval ||
+		cfg.HealthStatus != e.Config.HealthStatus || cfg.CapabilityExpansion != e.Config.CapabilityExpansion ||
+		cfg.ApprovalTTL != e.Config.ApprovalTTL || cfg.NotifyWebhookFile != e.Config.NotifyWebhookFile ||
+		cfg.NotifySettle != e.Config.NotifySettle
+
+	e.Config = cfg
+	e.dirsFromAPI = dirsFromAPI
+	e.GitHub.API = ghAPI
+	e.GitHub.TokenFile = cfg.TokenFile
+	if tokenChanged {
+		e.GitHub.SetToken(token)
+	}
+	if tokenChanged && !cfgChanged {
+		return true, "the token file was read again: a new token is in use", nil
+	}
+	if !cfgChanged {
+		return false, "the token file was read again: the token is the same", nil
+	}
+	var notes []string
+	if cfgChanged {
+		notes = append(notes, "configuration updated")
+	}
+	if dirsChanged {
+		notes = append(notes, "dirs="+strings.Join(cfg.Dirs, ","))
+	}
+	if tokenChanged {
+		notes = append(notes, "a new token is in use")
+	}
+	return true, strings.Join(notes, "; "), nil
+}
+
+// reload reads mamelacd.toml and the token file again (SIGHUP).
+func (l *loop) reload(ctx context.Context) {
+	switch changed, summary, err := l.e.ReloadConfig(ctx); {
 	case err != nil:
 		l.e.logf("mamelacd: SIGHUP: %v", err)
 	case changed:
-		l.e.logf("mamelacd: SIGHUP: the token file was read again: a new token is in use")
+		l.hb.IntervalMs = l.e.Config.IntervalOrDefault().Milliseconds()
+		l.e.logf("mamelacd: SIGHUP: %s", summary)
 	default:
-		l.e.logf("mamelacd: SIGHUP: the token file was read again: the token is the same")
+		l.e.logf("mamelacd: SIGHUP: %s", summary)
 	}
 }
 

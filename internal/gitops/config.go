@@ -124,8 +124,8 @@ func (c Config) Check() error {
 	switch {
 	case !repoRe.MatchString(c.Repo):
 		return fmt.Errorf("repo %q: owner/name", c.Repo)
-	case c.Branch == "" || len(c.Dirs) == 0:
-		return fmt.Errorf("branch and dirs are required")
+	case c.Branch == "":
+		return fmt.Errorf("branch is required")
 	case c.TokenFile == "":
 		return fmt.Errorf("token_file is required (a token limited to %s)", c.Repo)
 	case c.Sync != "" && c.Sync != SyncApproval && c.Sync != SyncPush:
@@ -372,7 +372,13 @@ func Open(ctx context.Context, configPath string, logf func(string, ...any)) (*E
 	if err != nil {
 		return nil, nil, err
 	}
-	e := &Engine{Config: cfg, Store: st, Mamela: client, Logf: logf,
+	e := &Engine{Config: cfg, Store: st, Mamela: client, Logf: logf, configPath: configPath, dirsFromAPI: len(cfg.Dirs) == 0,
 		GitHub: &GitHub{API: ghAPI, Repo: cfg.Repo, Token: strings.TrimSpace(string(token)), TokenFile: cfg.TokenFile}}
+	if e.dirsFromAPI {
+		if err := e.refreshDirs(ctx); err != nil {
+			st.Close()
+			return nil, nil, fmt.Errorf("mamelacd: %w (set dirs in %s, or add dir to [[declaration]] in the site)", err, configPath)
+		}
+	}
 	return e, func() { st.Close() }, nil
 }

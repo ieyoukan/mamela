@@ -38,10 +38,31 @@ import (
 // Version names the API. A client refuses a server of another version.
 const Version = "mamela-api/v1"
 
+// Info is GET /v1/info.
 type Info struct {
 	API    string `json:"api"`
 	Mamela string `json:"mamela"`
 }
+
+// StackEntry is one declaration stack and its repository directory, exposed by GET /v1/stacks
+// (ADR 0012): only names, never site bindings, requirements, credentials or host paths.
+type StackEntry struct {
+	Stack string `json:"stack"`
+	Dir   string `json:"dir"`
+}
+
+// StacksResponse is GET /v1/stacks.
+type StacksResponse struct {
+	Stacks []StackEntry `json:"stacks"`
+}
+
+// StackLister is implemented by backends that expose the site's declared stacks and directories.
+type StackLister interface {
+	Stacks(ctx context.Context) ([]StackEntry, error)
+}
+
+// ErrNoStacks: the Control Plane's API is older than GET /v1/stacks and does not offer it.
+var ErrNoStacks = errors.New("MAM-API-0202: the Control Plane's API does not offer /v1/stacks (mamela is older than mamelacd): update mamela or set dirs in mamelacd.toml")
 
 // Planned is a saved plan, summarized for a pull request.
 type Planned struct {
@@ -151,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, Info{API: Version, Mamela: s.Mamela})
 	})
+	mux.HandleFunc("GET /v1/stacks", s.stacks)
 	mux.HandleFunc("POST /v1/trees", s.locked(tree.MaxTarball, s.trees))
 	mux.HandleFunc("POST /v1/plan", s.locked(maxRequest, s.plan))
 	mux.HandleFunc("POST /v1/revision", s.locked(maxRequest, s.revision))
@@ -256,6 +278,29 @@ func (s *Server) declaration(ref TreeRef) (string, error) {
 		return "", fmt.Errorf("the tree %s has no directory %s (send the tree first)", ref.Tree, ref.Dir)
 	}
 	return dir, nil
+}
+
+// stacks returns the site's declared stacks and repository directories without taking s.mu, so
+// mamelacd can refresh its stack list even while an apply is running.
+func (s *Server) stacks(w http.ResponseWriter, r *http.Request) {
+	if s.stopping.Load() {
+		fail(w, http.StatusServiceUnavailable, errors.New("the Control Plane's API is stopping; send the request again when it is back"))
+		return
+	}
+	lister, ok := s.Backend.(StackLister)
+	if !ok {
+		fail(w, http.StatusNotFound, ErrNoStacks)
+		return
+	}
+	entries, err := lister.Stacks(r.Context())
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if entries == nil {
+		entries = []StackEntry{}
+	}
+	reply(w, StacksResponse{Stacks: entries})
 }
 
 func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
@@ -540,6 +585,20 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 		return i, fmt.Errorf("the Control Plane's API is %q, not %q: update mamela and mamelacd together", i.API, Version)
 	}
 	return i, nil
+}
+
+// Stacks returns the site's declared stack names and repository directories (GET /v1/stacks).
+func (c *Client) Stacks(ctx context.Context) ([]StackEntry, error) {
+	var out StacksResponse
+	err := c.call(ctx, "GET", "/v1/stacks", "", nil, &out)
+	var e *Error
+	if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed) {
+		return nil, ErrNoStacks
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out.Stacks, nil
 }
 
 // Tree sends a commit's tarball; the answer names it for Plan and Revision.

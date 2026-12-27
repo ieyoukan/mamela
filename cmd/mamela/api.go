@@ -220,6 +220,23 @@ func (b *apiBackend) Approved(ctx context.Context, digest string) (bool, error) 
 	return a != nil, nil
 }
 
+// Stacks returns the site's declared stack names and repository directories (GET /v1/stacks),
+// read fresh so edits to site.toml take effect without restarting mamela api.
+func (b *apiBackend) Stacks(_ context.Context) ([]api.StackEntry, error) {
+	if b.sitePath == "" {
+		return nil, nil
+	}
+	site, err := loadSite(b.sitePath)
+	if err != nil {
+		return nil, err
+	}
+	var out []api.StackEntry
+	for _, s := range site.Stacks() {
+		out = append(out, api.StackEntry{Stack: s.Stack, Dir: s.Dir})
+	}
+	return out, nil
+}
+
 // Health is `mamela health` of the declaration: it observes, runs the guards (read-only) and saves
 // nothing. Its reasons are redacted already (internal/health); the declaration's path is hidden from
 // an error, as from a plan.
