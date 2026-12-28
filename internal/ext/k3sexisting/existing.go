@@ -50,6 +50,9 @@ type ExistingSpec struct {
 	Order int
 }
 
+// K3sManifestServer allows a separate NodeK3sManifest to target an existing server.
+func (s *ExistingSpec) K3sManifestServer() bool { return s.Role == RoleServer }
+
 // ExistingOf is the existing-cluster member a resource declares (nil for a resource of another kind).
 func ExistingOf(r graph.Resource) *ExistingSpec { s, _ := r.Ext.(*ExistingSpec); return s }
 

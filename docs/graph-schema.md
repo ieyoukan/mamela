@@ -158,13 +158,14 @@ k3s server の自動適用ディレクトリ（`/var/lib/rancher/k3s/server/mani
 | フィールド | 型 | 規則 |
 |---|---|---|
 | `name` | string | `<node>/manifest/<name>` |
-| `spec.node` | string | 同じ Graph で `NodeK3s` の server として宣言したマシンの名前 |
+| `spec.node` | string | 同じ Graph で `NodeK3s` または `NodeK3sExisting` の server として宣言したマシンの名前（agent は不可） |
 | `spec.name` | string | `[a-z0-9-]`、63 字まで。ファイルは `mamela-<name>.yaml`（k3s 自身のファイルと名前がぶつからない） |
 | `spec.content` | string | YAML（UTF-8、NUL なし、64 KiB まで）。改行 `\n` とタブ `\t` 以外の制御文字（復帰 `\r` を含む）、bidi 制御、ゼロ幅文字は不可（MAM-GRAPH-0109）。宣言の中に書く。取得はしない |
 | `spec.contentFrom` | string | `content` の代わりに、宣言の Pome の中のファイル（`"manifests/argocd.yaml"`）。評価のときに読み、`content` に置き換える（上の「ファイルから取り込む」）。`content` とどちらか一方 |
 
 - **承認:** `write-k3s-manifest`（MAM-POL-0213）。plan の diff に内容の全文（1 行ごとに `+` を付けて。内容の 1 行が plan の行に見えないように）と sha256 が出る。承認したものと別の内容は書かない。内容を変えるのは、新しい承認になる。
 - **書き込み:** mamelet が、承認のあと一度だけ、そのとおりの内容を書く（0600、root。置き換えは原子的）。観測は、ファイルの sha256 だけである。
+- **既存 server:** `nodes.Nodes([server], ["NodeK3sManifest"])` を `K3s.machine` に渡して `r.manifest(...)` だけを宣言する。`r.server*` は呼ばない。書き込み先は同じ固定パスなので、既定の data-dir を使うこと。
 - **消さない:** 宣言から消しても、ファイルは残る（k3s が適用したものも残る）。消すのはサーバー上で手で行う。削除は ADR 0013 の範囲で、このリソースにはまだない。
 - **大きなものは HelmChart で:** 内容が 64 KiB を超えるものは、`HelmChart`（k3s 組み込みの Helm コントローラー）のマニフェストでチャートを指す。
 
