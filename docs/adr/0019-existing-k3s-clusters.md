@@ -103,7 +103,7 @@ k3s の再起動は Pod を止めない（install スクリプトの unit は `K
 
 ### 5. 安全の約束（不変条件）
 
-- Mamela は token を作らず、読まず、書かない。config.yaml と unit を書かない。起動引数を足さない。入れ直さない。ノードを cordon・drain・削除しない（`remove-k3s-node` はこの kind にない）。マニフェストを置かない（`NodeK3sManifest` は `NodeK3s` の server だけ）。
+- `NodeK3sExisting` は token を作らず、読まず、書かない。config.yaml と unit を書かない。起動引数を足さない。入れ直さない。ノードを cordon・drain・削除しない（`remove-k3s-node` はこの kind にない）。server には別の [`NodeK3sManifest`](../graph-schema.md#nodek3smanifest) でマニフェストを宣言できる（ADR 0023）。既存の `write-k3s-manifest` の承認だけを使い、k3s 本体や設定には触れない。
 - 書くのは `/usr/local/bin/k3s`、`/usr/local/bin/k3s.mamela-previous`、mamelet の状態ディレクトリの記録だけ。実行するのは `systemctl show`・`systemctl restart <unit>`、`k3s --version`、`k3s kubectl get`、`k3s etcd-snapshot save` だけ。
 - 1 回の plan で、1 つのクラスタのメンバーを高々 1 台しか上げない。server は全員が健全で etcd が完全なときだけ。k3s の再起動（版上げと戻し）は、server ではいつも、直前にほかの etcd のメンバーが全員 healthy なときだけ。
 - 失敗は、人が見るまで次へ進まない。

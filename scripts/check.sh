@@ -49,7 +49,8 @@ scripts/test-check-pome-versions.sh
 scripts/check-pome-versions.sh
 
 step "go: test (race detector on)"
-go test -race -count=1 ./...
+# cmd/mamela runs many end-to-end tests with Emela/Wasmtime under -race and sits near Go's default 10m timeout.
+go test -race -timeout 20m -count=1 ./...
 
 step "emela: Mamela's Pomes (fmt, check, test on JS and WASM)"
 for dir in pome/*/; do

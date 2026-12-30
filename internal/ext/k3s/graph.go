@@ -257,12 +257,23 @@ func decodeK3sManifest(d *graph.SpecDecoder) any {
 	return &ManifestSpec{Node: *s.Node, Name: *s.Name, Content: *content}
 }
 
-// k3sServers are the nodes the graph declares as k3s servers.
+// k3sServers are the managed servers an agent may join with Mamela's token.
 func k3sServers(g *graph.Graph) map[string]bool {
 	servers := map[string]bool{}
 	for _, r := range g.Resources {
 		if k := SpecOf(r); k != nil && k.Role == RoleServer {
 			servers[k.Node] = true
+		}
+	}
+	return servers
+}
+
+// manifestServers also accepts declared existing servers, but only for manifest placement.
+func manifestServers(g *graph.Graph) map[string]bool {
+	servers := k3sServers(g)
+	for _, r := range g.Resources {
+		if s, ok := r.Ext.(interface{ K3sManifestServer() bool }); ok && s.K3sManifestServer() {
+			servers[r.Node()] = true
 		}
 	}
 	return servers
@@ -298,9 +309,9 @@ func validateK3s(v *graph.Validator, r graph.Resource) {
 func validateK3sManifest(v *graph.Validator, r graph.Resource) {
 	s := ManifestOf(r)
 	v.NodeRef(r, s.Node)
-	if !v.Memo("k3s.servers", func() any { return k3sServers(v.Graph()) }).(map[string]bool)[s.Node] {
+	if !v.Memo("k3s.manifest-servers", func() any { return manifestServers(v.Graph()) }).(map[string]bool)[s.Node] {
 		v.Problem(r, graph.CodeDanglingNode, "spec.node", fmt.Sprintf("%q is not a node declared as a k3s server in this graph", s.Node),
-			"k3s applies manifests on a server: declare the server on that node (k3s.server(...) in K3s.machine), or the manifest on the server's node")
+			"k3s applies manifests on a server: target a node declared as a server by K3s.existing or K3s.machine")
 	}
 	if !names.Manifest(s.Name) {
 		v.Problem(r, graph.CodeInvalidValue, "spec.name", fmt.Sprintf("%q is not a valid manifest name", s.Name),
