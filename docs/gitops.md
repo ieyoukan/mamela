@@ -139,6 +139,7 @@ capability は Control Plane が計算する。リポジトリの `mamela.caps` 
 書く人が一人なら、PR もコメントも要らない。`mamelacd.toml` に `sync = "push"` を書くと、`main` の先頭のコミットの作者が `authors` にいれば、その先頭を plan し、変更があれば作者の名前で承認して、次の poll で apply する。結果は commit status（`mamela/<dir>`）に出る。
 
 - **削除は承認しない:** 削除を含む plan は、status に `mamela approve <digest>` が出る。digest を付けずに `mamela approve` を実行すると、承認待ちの一覧から中身を見て選べる。Control Plane のホストで承認すると、次の poll で apply する。
+- **k3s のマニフェストも承認しない:** k3s が cluster-admin で適用するので、`NodeK3sManifest` の書き込みを含む plan も、削除と同じくホストで承認する。
 - **ブランチ保護:** PR 必須の保護は外す（force push と削除の禁止は残す）。ブランチへ書ける人が、承認する人になる。複数人で運用するなら `sync = "approval"`（既定）にする。
 - **approvers は空でよい:** push では承認のコメントを読まない（PR の承認コメントは、これまでどおり動く）。
 

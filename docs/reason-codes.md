@@ -137,7 +137,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-POL-0208 | ApprovalRequired | プロバイダーの変更に、host のカタログが知らない呼び出しの要求がある（要求をレビューする） |
 | MAM-POL-0210 | ApprovalRequired | k3s（Kubernetes）の導入。GitHub から取得し sha256 で固定したバイナリを、root で動かす |
 | MAM-POL-0212 | ApprovalRequired | 動いている k3s の版上げ。バイナリ（sha256 で固定）を置き換え、そのノードの k3s を再起動する。server の再起動中は API が使えず、agent の再起動中はそのノードが Ready でない |
-| MAM-POL-0213 | ApprovalRequired | k3s の自動適用ディレクトリへのマニフェストの書き込み。k3s は cluster-admin の権限で適用し、変わるたびにまた適用する。plan に全文が出る |
+| MAM-POL-0213 | ApprovalRequired | k3s の自動適用ディレクトリへのマニフェストの書き込み。k3s は cluster-admin の権限で適用し、変わるたびにまた適用する。plan に全文が出る。承認は Control Plane のホストの `mamela approve` だけ（MAM-API-0201） |
 | MAM-POL-0214 | ApprovalRequired | Kubernetes のノードを、クラスタから消す（Ready なら先に drain する）。宣言に無いノードだけ。削除なので、承認は Control Plane のホストだけが行う（`mamela approve`） |
 | MAM-POL-0215 | ApprovalRequired | mamelet 自身を、宣言した sha256 の binary（Control Plane が配る）に置き換えて再起動する。前の binary は残し、新しいものが報告しなければ戻る。ノードは 1 台ずつ |
 | MAM-POL-0216 | ApprovalRequired | 既存の k3s クラスタ（ADR 0019）のメンバーの版上げ（`k3s.upgrade-existing`）。`/usr/local/bin/k3s` を sha256 で固定した版に置き換え（置き換えたものは `/usr/local/bin/k3s.mamela-previous` に残す）、k3s の unit を再起動する。Pod は動き続ける（`KillMode=process` で containerd とコンテナは止まらない）が、ノードはしばらく Ready でなく、server では API server と etcd のメンバーが再起動する。server は先に etcd のスナップショットを取る。token、config.yaml、unit は書かない。時間内に健全にならなければ、クラスタの版上げは止まる（MAM-PLAN-0207）。戻す（前のバイナリでもう一度再起動する）のは、このノードが問題で、ほかの etcd のメンバーが直前に全員 healthy なときだけ。削除を含まないので、push 同期でも承認されうる |
@@ -274,7 +274,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-REC-0004 | 操作が失敗した | 原因を直して apply する（失敗した操作は再試行される） |
 | MAM-REC-0005 | 別の worker がこの操作を実行中 | 終わるのを待つ |
 | MAM-REC-0006 | 操作の一部が効いたあとで失敗した（部分的な成功） | 原因を直して apply する（観測してから、残りを続ける） |
-| MAM-API-0201 | `mamela api` が、物の削除を含む plan の承認を断った（GitHub の側から削除は承認できない）。HTTP 403 | Control Plane のホストで `mamela approve <digest>` を実行する |
+| MAM-API-0201 | `mamela api` が、物の削除か k3s のマニフェストの書き込みを含む plan の承認を断った（GitHub の側からは承認できない）。HTTP 403 | Control Plane のホストで `mamela approve <digest>` を実行する |
 | MAM-API-0202 | `mamela api` が `GET /v1/stacks` を持たない（`mamela` が `mamelacd` より古い）ので、`dirs` を省いた mamelacd が宣言の一覧を取れない | `mamela` を更新するか、`mamelacd.toml` に `dirs` を書く |
 | MAM-REC-0007 | plan を作ったときとプロバイダーの契約が違う（マニフェスト、外部のプロバイダーのプログラム、API の接続先・資格情報・カタログ）。承認はその契約に対するもの。このとき apply は guard も呼ばない | 新しく plan して、レビューと承認をやり直す |
 | MAM-REC-0008 | 削除の直前に世界を観測し直せなかったので、何も消さずに止まった。それより前の操作の結果は残る | プロバイダーが答えるようになってから、もう一度 apply する（観測してから、承認どおりのものだけを消す） |

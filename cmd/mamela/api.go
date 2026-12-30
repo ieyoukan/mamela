@@ -174,8 +174,11 @@ func (b *apiBackend) Plan(ctx context.Context, dir string) (api.Planned, error) 
 		case c.Status == plan.StatusChange:
 			out.Changes++
 		}
-		if c.Deletes() {
+		switch {
+		case c.Deletes():
 			out.Removals++
+		case c.HostOnly():
+			out.HostOnly++
 		}
 	}
 	for _, pr := range res.Programs {

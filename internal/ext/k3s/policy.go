@@ -17,6 +17,7 @@ func init() {
 		"check the release against the k3s release page and that agents are not newer than the server; back up the server's data first"))
 	policy.RegisterOp("k3s", OpWriteManifest, decision("MAM-POL-0213", "puts a manifest in k3s's auto-deploy directory: k3s applies it with cluster-admin rights, and again whenever it changes",
 		"read the whole manifest in this plan; a HelmChart or a workload in it runs with the rights its YAML asks for"))
+	policy.RequireHost(OpWriteManifest) // cluster-admin
 	policy.RegisterOp("k3s", OpRemoveNode, decision("MAM-POL-0214", "deletes a Kubernetes node from the cluster (its pods are drained first when the node is Ready): the node is not declared any more",
 		"check the node's name in this plan; only the Control Plane's host can approve it (mamela approve), as with every deletion"))
 }

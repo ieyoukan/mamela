@@ -313,6 +313,7 @@ func NormalNames(list []string) []string {
 type extOp struct {
 	owner    string
 	decision Decision
+	hostOnly bool
 }
 
 var (
@@ -349,6 +350,20 @@ func RegisterOp(owner string, op Op, d Decision) {
 	}
 	extOps[op] = extOp{owner: owner, decision: d}
 }
+
+// RequireHost has a registered operation approved only on the Control Plane's host, as a deletion is
+// (ADR 0013): a push or a pull request's comment does not approve it.
+func RequireHost(op Op) {
+	e, ok := extOps[op]
+	if !ok {
+		panic(fmt.Sprintf("policy: operation %s is not registered", op))
+	}
+	e.hostOnly = true
+	extOps[op] = e
+}
+
+// HostOnly reports whether only the Control Plane's host approves op.
+func HostOnly(op Op) bool { return extOps[op].hostOnly }
 
 // Ops are every operation the policy knows, the core's and the extensions', sorted.
 func Ops() []Op {
