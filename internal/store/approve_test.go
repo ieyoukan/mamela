@@ -114,8 +114,22 @@ func TestPendingPlansAndCapabilities(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("pending = %v, want %v", got, want)
 	}
-	if pending[1].Superseded != 1 {
-		t.Errorf("beta Superseded = %d, want 1", pending[1].Superseded)
+	if pending[1].Older {
+		t.Error("beta's newest declaration is marked older")
+	}
+
+	// A newer declaration marks the one before it; an approved newest plan leaves nothing pending.
+	now = now.Add(time.Minute)
+	alphaNew := saveTestPlan(t, ctx, s, "alpha", "emacs", now, []string{})
+	pending, err = s.PendingPlans(ctx)
+	if err != nil || len(pending) != 4 || pending[0].Digest != alphaNew.Digest || pending[0].Older || pending[1].Digest != alpha.Digest || !pending[1].Older {
+		t.Fatalf("after a newer declaration of alpha: %+v (%v)", pending, err)
+	}
+	if _, err := s.Approve(ctx, betaNew.Digest, "alice", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err = s.PendingPlans(ctx); err != nil || slices.ContainsFunc(pending, func(p PendingPlan) bool { return p.Stack == "beta" }) {
+		t.Fatalf("beta's older plan is pending though its newest is approved: %+v (%v)", pending, err)
 	}
 
 	// Check LastAppliedCapabilities for beta.
@@ -133,5 +147,39 @@ func TestPendingPlansAndCapabilities(t *testing.T) {
 	}
 	if _, found, err := s.PlanCapabilities(ctx, base.Digest); err != nil || !found {
 		t.Fatalf("expected applied base capabilities kept, got found=%v err=%v", found, err)
+	}
+}
+
+// A drift that went away: the newest plan of the declaration is in sync, so the one before it is not
+// waiting for anyone.
+func TestPendingPlansForgetsAResolvedChange(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	drift := saveTestPlan(t, ctx, s, "beta", "nginx", now, []string{})
+	g, err := s.Revision(ctx, drift.Inputs.RevisionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(10 * time.Minute)
+	snap := state.Snapshot{
+		AsOf:     now,
+		Stack:    "beta",
+		Nodes:    map[string]state.Node{"web": {Provider: "test", Kind: "TestVM", Managed: true, ID: 1, Running: true, ObservedAt: now}},
+		Packages: map[string]state.Package{"web/nginx": {Installed: true, ObservedAt: now}},
+	}
+	p := plan.Build(g, snap, policy.Default)
+	if err := s.SavePlan(ctx, g, snap, policy.Default, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePlanCapabilities(ctx, p.Digest, "beta", nil); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.PendingPlans(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %+v (%v), want none", pending, err)
 	}
 }

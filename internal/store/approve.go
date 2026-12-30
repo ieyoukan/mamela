@@ -74,7 +74,7 @@ type PendingPlan struct {
 	Blocked        int
 	Waiting        int
 	Held           int
-	Superseded     int // older pending plans of the same (stack, revision) omitted from the list
+	Older          bool // a newer declaration of the stack was planned since
 	Deleted        []string
 	Resources      []string
 	Plan           *plan.Plan
@@ -83,64 +83,53 @@ type PendingPlan struct {
 }
 
 // PendingPlans lists saved plans waiting for approval, grouped by stack (unnamed stack last) and
-// ordered newest first within each stack. Multiple pending plans for the same (stack, revision)
-// collapse to the newest one, with Superseded counting the older ones.
+// ordered newest first within each stack. Of the plans of one declaration (stack and revision) only
+// the newest counts, whatever became of it: one that is in sync, approved or applied leaves nothing
+// to approve in those before it.
 func (s *Store) PendingPlans(ctx context.Context) ([]PendingPlan, error) {
-	now := s.nowMs()
-	rows, err := s.db.QueryContext(ctx, `SELECT p.digest, p.revision_digest, p.created_ms
-FROM plans p
-WHERE NOT EXISTS (
+	rows, err := s.db.QueryContext(ctx, `SELECT digest, revision_digest, created_ms, older FROM (
+  SELECT p.digest, p.revision_digest, p.created_ms,
+    ROW_NUMBER() OVER (PARTITION BY COALESCE(c.stack, ''), p.revision_digest ORDER BY p.created_ms DESC, p.digest) AS n,
+    COALESCE(c.stack, '') <> '' AND p.revision_digest <> FIRST_VALUE(p.revision_digest)
+      OVER (PARTITION BY COALESCE(c.stack, '') ORDER BY p.created_ms DESC, p.digest) AS older
+  FROM plans p LEFT JOIN plan_capabilities c ON c.plan_digest = p.digest
+) p
+WHERE n = 1 AND NOT EXISTS (
     SELECT 1 FROM approvals a
     LEFT JOIN approval_revocations r ON r.approval_id = a.id
     WHERE a.plan_digest = p.digest AND r.approval_id IS NULL AND a.expires_ms > ?
 )
 AND NOT EXISTS (
     SELECT 1 FROM operations o WHERE o.plan_digest = p.digest
-)
-ORDER BY p.created_ms DESC, p.digest ASC`, now)
+)`, s.nowMs())
 	if err != nil {
 		return nil, err
 	}
-	type candidate struct {
-		digest, rev string
-		createdMs   int64
-	}
-	var cands []candidate
+	defer rows.Close()
+	var cands []PendingPlan
 	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.digest, &c.rev, &c.createdMs); err != nil {
-			rows.Close()
+		var c PendingPlan
+		var createdMs int64
+		if err := rows.Scan(&c.Digest, &c.RevisionDigest, &createdMs, &c.Older); err != nil {
 			return nil, err
 		}
+		c.CreatedAt = time.UnixMilli(createdMs).UTC()
 		cands = append(cands, c)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	rows.Close() // before LoadPlan reads
 
-	type key struct{ stack, rev string }
-	index := map[key]int{}
 	var out []PendingPlan
-	for _, c := range cands {
-		p, in, err := s.LoadPlan(ctx, c.digest)
+	for _, pp := range cands {
+		p, in, err := s.LoadPlan(ctx, pp.Digest)
 		if err != nil {
-			out = append(out, PendingPlan{
-				Digest:         c.digest,
-				RevisionDigest: c.rev,
-				CreatedAt:      time.UnixMilli(c.createdMs).UTC(),
-				LoadErr:        err,
-			})
+			pp.LoadErr = err
+			out = append(out, pp)
 			continue
 		}
-		pp := PendingPlan{
-			Digest:         c.digest,
-			RevisionDigest: c.rev,
-			Stack:          in.Snapshot.Stack,
-			CreatedAt:      time.UnixMilli(c.createdMs).UTC(),
-			Plan:           p,
-		}
+		pp.Stack, pp.Plan = in.Snapshot.Stack, p
 		for _, ch := range p.Changes {
 			switch {
 			case ch.Held():
@@ -158,16 +147,9 @@ ORDER BY p.created_ms DESC, p.digest ASC`, now)
 				pp.Deleted = append(pp.Deleted, ch.Deleted()...)
 			}
 		}
-		if pp.Changes == 0 && pp.Removals == 0 {
-			continue
+		if pp.Changes > 0 || pp.Removals > 0 {
+			out = append(out, pp)
 		}
-		k := key{stack: pp.Stack, rev: pp.RevisionDigest}
-		if i, seen := index[k]; seen {
-			out[i].Superseded++
-			continue
-		}
-		index[k] = len(out)
-		out = append(out, pp)
 	}
 	slices.SortFunc(out, func(a, b PendingPlan) int {
 		// Unreadable plans go last; unnamed stack goes after named stacks.

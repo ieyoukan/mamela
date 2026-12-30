@@ -218,8 +218,8 @@ func approveInteractive(ctx context.Context, st *store.Store, stdin io.Reader, s
 		if pp.Waiting > 0 {
 			flags = append(flags, fmt.Sprintf("%d waiting", pp.Waiting))
 		}
-		if pp.Superseded > 0 {
-			flags = append(flags, fmt.Sprintf("+%d older plan%s", pp.Superseded, plural(pp.Superseded)))
+		if pp.Older {
+			flags = append(flags, "older declaration: a newer one was planned")
 		}
 		summary := ""
 		if len(pp.Resources) > 0 {
