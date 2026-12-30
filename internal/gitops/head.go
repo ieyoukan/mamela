@@ -311,10 +311,10 @@ func (h *headSync) giveUp(ctx context.Context, rev string, p api.Planned, n int)
 }
 
 // pushApproves says whether a push approves plan p of the head: the head's author is trusted, the plan
-// changes something that is no deletion and is not blocked, and (B7) it is no drift repair unless
-// self_heal says so.
+// changes something, is not blocked and needs no approval on the host (a deletion, a k3s manifest),
+// and (B7) it is no drift repair unless self_heal says so.
 func (h *headSync) pushApproves(p api.Planned) bool {
-	return h.by != "" && p.Changes > 0 && p.Blocked == 0 && p.Removals == 0 && (!h.drift || h.e.Config.SelfHeal) &&
+	return h.by != "" && p.Changes > 0 && p.Blocked == 0 && !p.NeedsHost() && (!h.drift || h.e.Config.SelfHeal) &&
 		!(h.e.Config.ExpansionNeedsHost() && h.caps.expanded())
 }
 
@@ -325,10 +325,10 @@ func (h *headSync) tell(ctx context.Context, body string) error {
 }
 
 // approveByPush approves a plan of the head as the head's author (sync = "push", ADR 0014): the
-// push is the approval. A plan that deletes is not: it is approved on the Control Plane's host (the
-// API refuses it too). A blocked plan is not approved either.
+// push is the approval. A plan that deletes or writes a k3s manifest is not: it is approved on the
+// Control Plane's host (the API refuses it too). A blocked plan is not approved either.
 func (h *headSync) approveByPush(ctx context.Context, p api.Planned) error {
-	if h.by == "" || p.Changes == 0 || p.Blocked > 0 || p.Removals > 0 {
+	if h.by == "" || p.Changes == 0 || p.Blocked > 0 || p.NeedsHost() {
 		return nil
 	}
 	e := h.e

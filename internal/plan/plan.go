@@ -112,6 +112,14 @@ func (c Change) Deletes() bool {
 	return c.Removes || slices.ContainsFunc(c.Operations, func(o Operation) bool { return o.Deletes })
 }
 
+// HostOnly is whether the change has an operation, other than a deletion, that only the Control
+// Plane's host approves (policy.RequireHost). A denied one never runs, so nobody approves it.
+func (c Change) HostOnly() bool {
+	return slices.ContainsFunc(c.Operations, func(o Operation) bool {
+		return policy.HostOnly(o.Op) && o.Decision.Verdict == policy.ApprovalRequired
+	})
+}
+
 // Deleted names what the change deletes, for a person: the object, or the Kubernetes node.
 func (c Change) Deleted() []string {
 	if c.Removes {

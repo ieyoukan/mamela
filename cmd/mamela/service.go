@@ -264,7 +264,11 @@ func approvePlan(ctx context.Context, st *store.Store, digest, by string, ttl ti
 		return approved{}, told{fmt.Sprintf("cannot approve %s: %v", digest, err)}
 	}
 	out := approved{}
+	var hostOnly []string
 	for _, c := range p.Changes {
+		if c.HostOnly() {
+			hostOnly = append(hostOnly, c.ID())
+		}
 		if c.Verdict == policy.Denied {
 			out.Denied++
 		}
@@ -277,6 +281,9 @@ func approvePlan(ctx context.Context, st *store.Store, digest, by string, ttl ti
 	}
 	if len(out.Removed) > 0 && !host {
 		return approved{}, fmt.Errorf("%w: plan %s deletes %s", api.ErrNeedsHost, digest, strings.Join(out.Removed, ", "))
+	}
+	if len(hostOnly) > 0 && !host {
+		return approved{}, fmt.Errorf("%w: plan %s changes %s", api.ErrNeedsHost, digest, strings.Join(hostOnly, ", "))
 	}
 	if out.Approval, err = st.Approve(ctx, p.Digest, by, ttl); err != nil {
 		return approved{}, err

@@ -202,6 +202,8 @@ func (e *Engine) capsMessage(n CapsNotification, p api.Planned, d capset.Diff) s
 		b.WriteString(" Waiting for observations or dependencies.")
 	case p.Removals > 0:
 		b.WriteString(" Deletions require host approval.")
+	case p.HostOnly > 0:
+		b.WriteString(" k3s manifests require host approval.")
 	case e.Config.ExpansionNeedsHost():
 		b.WriteString(" Pushes require host approval for changes with expanded capabilities.")
 	case e.Config.PushSync():

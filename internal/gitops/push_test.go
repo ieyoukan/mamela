@@ -109,6 +109,18 @@ func TestPushDoesNotApproveADeletion(t *testing.T) {
 	}
 }
 
+// Nor is a k3s manifest, which k3s applies with cluster-admin rights.
+func TestPushDoesNotApproveAK3sManifest(t *testing.T) {
+	f := pushFixture(t)
+	f.m.state = func(rev string) api.Planned { return api.Planned{Text: "manifest", Changes: 1, HostOnly: 1} }
+	head := f.push("v1", "alice")
+	f.once()
+	f.once()
+	if s := f.lastStatus(head); len(f.m.approved) != 0 || len(f.m.applied) != 0 || s.State != "pending" || !strings.Contains(s.Description, "on the host, mamela approve sha256:") {
+		t.Fatalf("approved %v, applied %v, status %+v", f.m.approved, f.m.applied, s)
+	}
+}
+
 // A blocked plan is not approved by a push.
 func TestPushDoesNotApproveABlockedPlan(t *testing.T) {
 	f := pushFixture(t)

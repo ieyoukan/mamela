@@ -49,8 +49,11 @@ type Planned struct {
 	Revision string `json:"revision"` // the declaration's digest
 	Changes  int    `json:"changes"`  // changes to make
 	Removals int    `json:"removals"` // of them, the deletions (ADR 0013): approved only on the Control Plane's host
-	Waiting  int    `json:"waiting"`  // waiting for observation or dependencies
-	Blocked  int    `json:"blocked"`  // refused (blocked or denied), but not held
+	// HostOnly are the changes that delete nothing and are still approved only on the Control
+	// Plane's host: a k3s manifest, which k3s applies with cluster-admin rights.
+	HostOnly int `json:"hostOnly,omitempty"`
+	Waiting  int `json:"waiting"` // waiting for observation or dependencies
+	Blocked  int `json:"blocked"` // refused (blocked or denied), but not held
 	// Held are the changes denied only because their names are observe-only (MAM-POL-0312): the
 	// plan shows them, nothing runs them, and they are neither blocked nor to approve.
 	Held int    `json:"held,omitempty"`
@@ -61,6 +64,9 @@ type Planned struct {
 	// evaluated (ADR 0021): the lines of a mamela.caps, in order. nil from an API older than them.
 	Capabilities []string `json:"capabilities"`
 }
+
+// NeedsHost is whether only the Control Plane's host may approve the plan.
+func (p Planned) NeedsHost() bool { return p.Removals+p.HostOnly > 0 }
 
 // Applied is what applying did.
 type Applied struct {
@@ -99,10 +105,10 @@ type (
 	}
 )
 
-// ErrNeedsHost is the refusal to approve a plan that deletes objects (ADR 0013): GitHub's side, which
-// reaches this API, must not be able to delete anything, so a person approves such a plan on the
-// Control Plane's host.
-var ErrNeedsHost = errors.New("MAM-API-0201: this API does not approve a plan that deletes objects")
+// ErrNeedsHost is the refusal to approve a plan that deletes objects (ADR 0013) or writes a k3s
+// manifest: GitHub's side, which reaches this API, must not be able to delete anything or to act as
+// cluster-admin, so a person approves such a plan on the Control Plane's host.
+var ErrNeedsHost = errors.New("MAM-API-0201: only the Control Plane's host approves this plan")
 
 // MaxTTL is the longest approval the API records.
 const MaxTTL = 7 * 24 * time.Hour

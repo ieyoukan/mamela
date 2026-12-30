@@ -163,6 +163,8 @@ func planStatus(p api.Planned) (state, description string) {
 	case p.Removals > 0:
 		// ADR 0013: only the Control Plane's host approves a deletion; the status says how.
 		return "pending", fmt.Sprintf("deletes %d: on the host, mamela approve %s", p.Removals, p.Digest)
+	case p.HostOnly > 0:
+		return "pending", fmt.Sprintf("%d k3s manifest(s): on the host, mamela approve %s", p.HostOnly, p.Digest)
 	case p.Changes > 0:
 		return "pending", fmt.Sprintf("%d changes, approve %s%s", p.Changes, short(p.Digest), held)
 	case p.Waiting > 0:
@@ -196,6 +198,8 @@ func (e *Engine) planComment(p api.Planned, dir, sha string, atHead bool) string
 		if p.Removals > 0 {
 			// ADR 0013: a comment from GitHub's side cannot approve a deletion.
 			fmt.Fprintf(&b, "**This plan deletes %d object(s).** A comment cannot approve it: a person approves it on the Control Plane's host, with\n\n```\nmamela approve %s\n```\n\n", p.Removals, p.Digest)
+		} else if p.HostOnly > 0 {
+			fmt.Fprintf(&b, "**This plan writes %d k3s manifest(s), which k3s applies with cluster-admin rights.** A comment cannot approve it: a person approves it on the Control Plane's host, with\n\n```\nmamela approve %s\n```\n\n", p.HostOnly, p.Digest)
 		} else {
 			fmt.Fprintf(&b, "To approve exactly this plan, an approver comments:\n\n```\n/mamela approve %s\n```\n\n", p.Digest)
 		}
