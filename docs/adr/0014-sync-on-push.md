@@ -50,7 +50,8 @@ mamelacd の設定に `sync = "push"` を足す。既定は `"approval"`（こ�
 
 承認の digest モデル（plan 全体で 1 承認）は変えず、**push が承認してよいかどうかを、Graph の差分から判定する**。
 
-1. **基準（最後に同期した Revision）の保存:** `mamelacd` の DB に宣言（`repo, dir`）ごとの `base_revision`（最後に apply 成功、または in sync を確認した Head の Revision digest）を保持する。
+1. **基準（最後に同期した Revision）の保存:** `mamelacd` の DB に宣言（`repo, dir`）ごとの `base_revision`（最後に in sync を確認した Head の Revision digest）を保持する。
+   - **apply の成功では進めない。** 1 つのコミットの変更は段に分かれる。既存の k3s の版上げは 1 台ずつ別の plan になり、1 台目の apply で基準を進めると、2 台目からは「基準から変わっていない」と判定されて push で承認されず、版が混ざったまま止まる。
    - `heads` は最新コミットの `revision` に上書きされるため、別列（例: `capabilities` 表または `synced_heads` 表）に分ける。
 2. **Graph 差分の計算（`mamela api`）:** `mamela api` に読み取り専用の `POST /v1/graph-diff`（入力 `{base_revision, head_revision}`、出力 `{base_known, changed, added, removed}`）を足す。
    - 比較は正規化済み Graph のリソース ID 単位で行う（git diff ではない。Emela の定数変更による複数リソースへの波及を正しく拾うため）。
