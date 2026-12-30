@@ -18,7 +18,7 @@ Look things up with the tool in `tools/spec`, run from the root of this reposito
 emela run tools/spec -- show effect.handler   # alias it: spec() { emela run tools/spec -- "$@"; }
 ```
 
-The flow is local draft → pull request with the proposal and its changes to `spec/` (review) → two approvals from the Core team (merged) or `/reject` (closed) → emela-bot records the adoption, opens the implementation issue, and copies `spec/` to emela-lang/emela. First find out which stage the proposal is at, and do only that stage.
+The flow is local draft → pull request with the proposal and its changes to `spec/` (review) → two approvals from the Core team or the approval of the language's author (merged) or `/reject` (closed) → emela-bot records the adoption, opens the implementation issue, and copies `spec/` to emela-lang/emela. First find out which stage the proposal is at, and do only that stage.
 
 Discussion may be in Japanese. Talk with the author in the language they use. The changes to `spec/` are in English from the start; the proposal file is in English before the pull request is marked ready for review.
 
@@ -88,7 +88,7 @@ When a member of the Core team asks you to review a proposal's pull request (by 
 
 ## 4. After the decision
 
-Two approvals from the Core team and a merge adopt the proposal (the language's author may also merge it alone, bypassing the ruleset); two `/reject` from the Core team, or one from the language's author, reject it; the language's author may `/veto` an adopted proposal until it is `implemented` (`README.md`). The workflows record each of these. Nothing is left for you to do. Do not approve, reject or veto, and do not set `status` yourself.
+Two approvals from the Core team, or the approval of the language's author, and a merge adopt the proposal (the language's author may also merge it without approvals, bypassing the ruleset); two `/reject` from the Core team, or one from the language's author, reject it; the language's author may `/veto` an adopted proposal until it is `implemented` (`README.md`). The workflows record each of these. Nothing is left for you to do. Do not approve, reject or veto, and do not set `status` yourself.
 
 If recording the adoption failed, tell the person you work for: the `Adopted` workflow is run again with the pull request's number.
 
