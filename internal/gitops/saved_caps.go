@@ -16,7 +16,7 @@ import (
 // with the baseline it keeps. One SQLite read sees both together. Unlike
 // OpenStore this must never create or migrate the daemon's database.
 func ShowCapabilities(ctx context.Context, cfg Config, dir string, w io.Writer) error {
-	if !slices.Contains(cfg.Dirs, dir) {
+	if len(cfg.Dirs) > 0 && !slices.Contains(cfg.Dirs, dir) {
 		return fmt.Errorf(CodeCapsRead+": %q is not configured, choose a directory in dirs", dir)
 	}
 	path, err := filepath.Abs(cfg.StateDB)

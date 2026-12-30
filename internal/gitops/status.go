@@ -65,7 +65,11 @@ func Status(ctx context.Context, cfg Config, now time.Time, w io.Writer) (health
 	ts := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05Z") }
 	ago := func(ms int64) string { return now.Sub(time.UnixMilli(ms)).Round(time.Second).String() }
 
-	fmt.Fprintf(w, "mamelacd status: %s (%s), dirs %s\n", cfg.Repo, cfg.Branch, strings.Join(cfg.Dirs, ", "))
+	dirsText := strings.Join(cfg.Dirs, ", ")
+	if dirsText == "" {
+		dirsText = "(from mamela api)"
+	}
+	fmt.Fprintf(w, "mamelacd status: %s (%s), dirs %s\n", cfg.Repo, cfg.Branch, dirsText)
 	if !hasBeat {
 		fmt.Fprintf(w, "  no poll has been recorded in %s\n", cfg.StateDB)
 		problem("mamelacd has not finished a poll with this database (it was never started, or it is older than 0.3.2, which kept no heartbeat). Start it: systemctl start mamelacd (MAM-GIT-0501)")

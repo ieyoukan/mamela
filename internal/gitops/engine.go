@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -80,6 +81,11 @@ type Engine struct {
 	NotifyCapabilities func(ctx context.Context, n CapsNotification) error
 	// warnedNoCaps: said that the Control Plane's API says nothing of capabilities.
 	warnedNoCaps bool
+
+	// configPath is where mamelacd.toml lives (for SIGHUP full reload). Empty in unit tests.
+	configPath string
+	// dirsFromAPI is true when dirs was omitted in mamelacd.toml and comes from GET /v1/stacks.
+	dirsFromAPI bool
 }
 
 // pollError is what a poll could not do: several things, each in its own words. It is one line.
@@ -149,7 +155,57 @@ func (e *Engine) Once(ctx context.Context) error {
 	return err
 }
 
+// StackLister is the optional part of Mamela that returns declared stacks and directories.
+type StackLister interface {
+	Stacks(ctx context.Context) ([]api.StackEntry, error)
+}
+
+func fetchDirsFromAPI(ctx context.Context, m Mamela) ([]string, error) {
+	lister, ok := m.(StackLister)
+	if !ok {
+		return nil, api.ErrNoStacks
+	}
+	entries, err := lister.Stacks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if !localDir(entry.Dir) {
+			return nil, fmt.Errorf("GET /v1/stacks returned invalid dir %q for stack %q", entry.Dir, entry.Stack)
+		}
+		if !seen[entry.Dir] {
+			seen[entry.Dir] = true
+			dirs = append(dirs, entry.Dir)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil, errors.New("GET /v1/stacks returned no declarations with dir set")
+	}
+	slices.Sort(dirs)
+	return dirs, nil
+}
+
+// refreshDirs updates e.Config.Dirs from GET /v1/stacks, keeping the previous list on error.
+func (e *Engine) refreshDirs(ctx context.Context) error {
+	dirs, err := fetchDirsFromAPI(ctx, e.Mamela)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(e.Config.Dirs, dirs) {
+		e.logf("mamelacd: stacks updated from Control Plane API: %s", strings.Join(dirs, ", "))
+		e.Config.Dirs = dirs
+	}
+	return nil
+}
+
 func (e *Engine) poll(ctx context.Context) error {
+	if e.dirsFromAPI {
+		if err := e.refreshDirs(ctx); err != nil {
+			e.logf("mamelacd: could not refresh stacks from Control Plane API (keeping %s): %v", strings.Join(e.Config.Dirs, ", "), err)
+		}
+	}
 	if err := e.pinAccounts(ctx); err != nil {
 		return err
 	}
