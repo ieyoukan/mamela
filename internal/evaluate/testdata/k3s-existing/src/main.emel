@@ -33,6 +33,14 @@ fn main() {
         )
         K3s.existing_links(k3s, home, K3s.cli_links())
       }
+      with addons = nodes.Nodes([s2], ["NodeK3sManifest"]) {
+        K3s.machine(addons, s2, |r| {
+          r.manifest(
+            "test-addon",
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: test-addon\n",
+          )
+        })
+      }
     }
   })
 }
