@@ -25,6 +25,14 @@ Mamela is an early-stage, safety-first infrastructure controller, not the upstre
 - This repository is public: never commit lab hostnames, addresses, guest inventories or tokens. Site values live in gitignored `mamela.site.toml`, `mamela.providers.toml` (provider endpoints, token IDs and secret file paths) and `lab/local/`.
 - Do not claim conceptual Emela DSL examples in docs are valid syntax or shipped APIs.
 
+## Core/provider boundary
+
+1. Can the target be added by changing only the provider and its Pome/catalog? If so, leave core unchanged.
+2. Does core need to know only who may do what to which target and within what limits? Core enforces that contract; service API and resource/value semantics stay in the provider and its catalog.
+3. Can another implementation of the same provider contract be swapped in without changing declarations or what `mamela caps` means? Preserve both, including what capabilities permit and prohibit.
+
+For a core change, the PR must explain which generic primitive is missing and why the existing provider contract cannot express or enforce it. The bundled node support for k3s, systemd and APT is an exception for enforcing node capabilities, not a precedent for adding service-specific logic to core.
+
 ## Emela skills
 
 The upstream Emela skills are mirrored, unmodified, under `.agents/skills/`:
