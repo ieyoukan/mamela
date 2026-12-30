@@ -14,6 +14,7 @@ mamelacd の設定に `sync = "push"` を足す。既定は `"approval"`（こ�
 
 - **先頭が承認になる:** ブランチの先頭のコミットの作者（GitHub が割り当てる login）が `authors` にいれば、その先頭を plan し、変更がある plan は、その作者の名前（`push:<login>`）で承認する。次の poll で apply する（段階が複数あれば、段ごとに繰り返す）。PR もコメントも要らない。結果は commit status に出る。
 - **削除は承認しない:** 削除を含む plan は push では承認しない（API も断る。ADR 0013）。commit status に `mamela approve <digest>` を出す。Control Plane のホストで承認すると、次の poll で apply する。
+- **k3s のマニフェストも承認しない（2026-12-30 追記）:** `NodeK3sManifest` は k3s が cluster-admin で適用する。push で承認すると、ブランチに書ける人がクラスタの管理者になる。削除と同じく API が断り（MAM-API-0201）、Control Plane のホストの `mamela approve` だけが承認する。ホストに限る操作はこの 2 つで、設定では増減しない。
 - **承認しないもの:** block のある plan、作者でない（または GitHub のユーザーでない）コミットの先頭は、plan も承認もしない（HeadUntrusted）。
 - **PR との関係:** PR の plan とコメントの承認は、これまでどおり動く。`sync = "push"` のときは、作者のマージコミットの先頭も、push と同じに承認される。
 - **変わらないもの:** 本体の policy・guard・カタログ・許可、実物が違えば plan し直す、先頭だけを apply する、は同じである。
@@ -38,6 +39,3 @@ mamelacd の設定に `sync = "push"` を足す。既定は `"approval"`（こ�
 - **評価の失敗の理由:** PR のない先頭（直接の push）で評価に失敗したとき、理由は commit status の description とログと（権限があれば）コミットへのコメントに出る。評価器が一時的に使えないだけなら、宣言のせいにせず、`retry` の間隔で評価し直す。
 - **作者の身元:** コミットの作者は、login に加えて GitHub の数値 ID も、固定した ID と照合する（ADR 0012 の追記）。名前を引き継いだ別のアカウントのコミットは、自動の承認にならない。
 
-## 追記（2026-12-30）
-
-- **k3s のマニフェストも push では承認しない:** `NodeK3sManifest` は k3s が cluster-admin で適用する。push で承認すると、ブランチに書ける人がクラスタの管理者になる。削除と同じく、`mamela api` が承認を断り（MAM-API-0201）、Control Plane のホストの `mamela approve` だけが承認する。ホストに限る操作はこの 2 つで、設定では増減しない。
