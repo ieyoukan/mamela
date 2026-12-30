@@ -34,7 +34,7 @@ fields = ["cpu", "memoryMib", "onboot"]
 node_kinds = ["NodeService"]
 ```
 
-`stack` は Pome.toml の name。サイトのルールは Git 側のファイルと独立して、CLI と API の plan と apply で検査する。保存済みの plan も apply 時点のサイトと保存済みのグラフで検査する。ルールを設定しないサイトと、ファイルのない宣言には従来の挙動が残る。スタック名は申告値であり、認証には使えない。リポジトリへの書き込み権限、プロバイダーの guard と policy は引き続き必要。
+`stack` は Pome.toml の name。任意の `dir` は宣言のリポジトリでのディレクトリで、mamelacd の `dirs` を省いたときに使う（[gitops.md](gitops.md)）。サイトのルールは Git 側のファイルと独立して、CLI と API の plan と apply で検査する。保存済みの plan も apply 時点のサイトと保存済みのグラフで検査する。ルールを設定しないサイトと、ファイルのない宣言には従来の挙動が残る。スタック名は申告値であり、認証には使えない。リポジトリへの書き込み権限、プロバイダーの guard と policy は引き続き必要。
 
 最初は既存の観測値に合わせる。実機の構成を変えるコミットと分け、`mamela check`、`mamela caps --check` と plan で確認する。権限が増えるときは、`mamela caps --write` の差分と実際の権限を確認する。意図的に管理範囲を狭める場合はサイトの条件も明示的に見直す。必須項目の解除は削除の承認にはならない。
 

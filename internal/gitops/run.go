@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -81,7 +82,8 @@ func errKey(err error) string {
 // It does not talk while nothing happens, but it must be told apart from a hang. So each poll leaves
 // a heartbeat in the database (`mamelacd status` shows it); a quiet mamelacd says it is alive every
 // AliveEvery; an error that repeats is said once, summarised at the same rate, and its end is said.
-// A SIGHUP (reload) or a 401 reads the token file again, so a rotated token needs no restart.
+// A SIGHUP (reload) reads mamelacd.toml and the token file again, a 401 the token file, so neither
+// needs a restart.
 func (e *Engine) Run(ctx context.Context, reload <-chan struct{}) {
 	now := e.Store.Now
 	l := &loop{e: e, started: now(), lastLine: now()}
@@ -155,16 +157,7 @@ func (e *Engine) ReloadConfig(ctx context.Context) (changed bool, summary string
 	}
 	tokenChanged := token != e.GitHub.Token
 	dirsChanged := !slices.Equal(cfg.Dirs, e.Config.Dirs)
-	cfgChanged := dirsFromAPI != e.dirsFromAPI || dirsChanged ||
-		cfg.Branch != e.Config.Branch || cfg.Sync != e.Config.Sync ||
-		cfg.TokenFile != e.Config.TokenFile || ghAPI != e.GitHub.API ||
-		!slices.Equal(cfg.Authors, e.Config.Authors) || !slices.Equal(cfg.Approvers, e.Config.Approvers) ||
-		cfg.Interval != e.Config.Interval || cfg.ActiveInterval != e.Config.ActiveInterval ||
-		cfg.Resync != e.Config.Resync || cfg.SelfHeal != e.Config.SelfHeal ||
-		cfg.Retry != e.Config.Retry || cfg.HealthInterval != e.Config.HealthInterval ||
-		cfg.HealthStatus != e.Config.HealthStatus || cfg.CapabilityExpansion != e.Config.CapabilityExpansion ||
-		cfg.ApprovalTTL != e.Config.ApprovalTTL || cfg.NotifyWebhookFile != e.Config.NotifyWebhookFile ||
-		cfg.NotifySettle != e.Config.NotifySettle
+	cfgChanged := dirsFromAPI != e.dirsFromAPI || !reflect.DeepEqual(cfg, e.Config)
 
 	e.Config = cfg
 	e.dirsFromAPI = dirsFromAPI
@@ -177,12 +170,9 @@ func (e *Engine) ReloadConfig(ctx context.Context) (changed bool, summary string
 		return true, "the token file was read again: a new token is in use", nil
 	}
 	if !cfgChanged {
-		return false, "the token file was read again: the token is the same", nil
+		return false, "mamelacd.toml and the token file were read again: nothing changed", nil
 	}
-	var notes []string
-	if cfgChanged {
-		notes = append(notes, "configuration updated")
-	}
+	notes := []string{"configuration updated"}
 	if dirsChanged {
 		notes = append(notes, "dirs="+strings.Join(cfg.Dirs, ","))
 	}

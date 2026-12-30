@@ -126,3 +126,37 @@ state_db = "/var/lib/mamelacd/state.db"
 		t.Fatalf("config/token mutated on bad TOML")
 	}
 }
+
+// Every setting that a reload applies is said to have changed, whichever it is.
+func TestReloadConfigSaysWhatChanged(t *testing.T) {
+	dir := t.TempDir()
+	tokenFile, cfgFile := filepath.Join(dir, "token"), filepath.Join(dir, "mamelacd.toml")
+	base := `repo = "me/infra"
+branch = "main"
+dirs = ["web"]
+sync = "push"
+token_file = "` + tokenFile + `"
+authors = ["alice"]
+mamela_socket = "/run/mamela/api.sock"
+state_db = "/var/lib/mamelacd/state.db"
+`
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(tokenFile, "tok")
+	for extra, want := range map[string]bool{"": false, "retry_max = 0\n": true, "pull_requests = false\n": true, "self_approval = false\n": true} {
+		write(cfgFile, base)
+		cfg, err := LoadConfig(cfgFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &Engine{Config: cfg, GitHub: &GitHub{API: "https://api.github.com", Token: "tok"}, configPath: cfgFile}
+		write(cfgFile, base+extra)
+		if changed, summary, err := e.ReloadConfig(context.Background()); err != nil || changed != want {
+			t.Errorf("%q: changed=%v %q err=%v, want changed=%v", extra, changed, summary, err, want)
+		}
+	}
+}
