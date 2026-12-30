@@ -495,9 +495,13 @@ func TestConfigCheck(t *testing.T) {
 	if err := ok.Check(); err != nil {
 		t.Fatal(err)
 	}
+	noDirs := ok
+	noDirs.Dirs = nil
+	if err := noDirs.Check(); err != nil {
+		t.Fatalf("omitted dirs should be accepted (fetched from GET /v1/stacks): %v", err)
+	}
 	for name, f := range map[string]func(*Config){
 		"repo":      func(c *Config) { c.Repo = "infra" },
-		"dirs":      func(c *Config) { c.Dirs = nil },
 		"escape":    func(c *Config) { c.Dirs = []string{"../x"} },
 		"absolute":  func(c *Config) { c.Dirs = []string{"/etc"} },
 		"dot":       func(c *Config) { c.Dirs = []string{"."} },

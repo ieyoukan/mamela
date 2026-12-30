@@ -18,8 +18,10 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -54,8 +56,36 @@ type Site struct {
 // Declaration is the operator's minimum graph for a stack.
 type Declaration struct {
 	Stack   string             `toml:"stack"`
+	Dir     string             `toml:"dir"` // optional repository directory served by GET /v1/stacks
 	Require graph.Requirements `toml:"require"`
 	Bind    []Binding          `toml:"bind"`
+}
+
+// StackEntry names a declared stack and its directory in the declarations repository.
+type StackEntry struct {
+	Stack string
+	Dir   string
+}
+
+// Stacks returns the declarations that name a repository directory, sorted by Dir.
+func (s *Site) Stacks() []StackEntry {
+	if s == nil {
+		return nil
+	}
+	var out []StackEntry
+	for _, d := range s.Declarations {
+		if d.Dir != "" {
+			out = append(out, StackEntry{Stack: d.Stack, Dir: d.Dir})
+		}
+	}
+	slices.SortFunc(out, func(a, b StackEntry) int {
+		return strings.Compare(a.Dir, b.Dir)
+	})
+	return out
+}
+
+func isLocalDir(d string) bool {
+	return d != "" && !path.IsAbs(d) && !strings.Contains(d, "\\") && path.Clean(d) == d && d != "." && d != ".." && !strings.HasPrefix(d, "../")
 }
 
 // CheckDeclaration holds both new and saved plans to the current site.
@@ -194,11 +224,20 @@ func (s *Site) Validate() error {
 		bad("declaration must list at least one stack")
 	}
 	seenStacks := map[string]bool{}
+	seenDirs := map[string]bool{}
 	for _, d := range s.Declarations {
 		if strings.TrimSpace(d.Stack) == "" || seenStacks[d.Stack] {
 			bad("empty or duplicate declaration stack %q", d.Stack)
 		}
 		seenStacks[d.Stack] = true
+		if d.Dir != "" {
+			if !isLocalDir(d.Dir) {
+				bad("declaration %q: dir %q must be a relative directory inside the repository", d.Stack, d.Dir)
+			} else if seenDirs[d.Dir] {
+				bad("duplicate declaration dir %q", d.Dir)
+			}
+			seenDirs[d.Dir] = true
+		}
 		if err := d.validateBindings(); err != nil {
 			bad("declaration %q: %v", d.Stack, err)
 		}

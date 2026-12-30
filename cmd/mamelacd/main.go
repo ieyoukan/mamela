@@ -40,7 +40,7 @@ the head of the branch. Planning, approving and applying are the Control Plane's
 Every health_interval it also sets each declaration's health as the commit status
 "mamela/health: <dir>" (ADR 0020); health decides nothing.
 
-A SIGHUP makes "run" read the token file again (systemctl kill -s HUP mamelacd); run "status" and "caps" as the
+A SIGHUP makes "run" read mamelacd.toml and the token file again (systemctl kill -s HUP mamelacd); run "status" and "caps" as the
 user mamelacd runs as.
 `
 

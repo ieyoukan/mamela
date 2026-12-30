@@ -34,7 +34,7 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    ```toml
    repo = "you/infra"              # 宣言のリポジトリ
    branch = "main"                 # この先頭の宣言を反映する
-   dirs = ["lab/k3s", "lab/web"]   # 宣言（Pome のディレクトリ）
+   dirs = ["lab/k3s", "lab/web"]   # 宣言（Pome のディレクトリ）。省くと Control Plane の site から取る（下）
    token_file = "/etc/mamelacd/github-token"
    # api_url = "https://api.github.com"   # GitHub Enterprise など、別の API のとき
 # sync = "push"                 # PR なしで、main への push を承認として同期する（下の「push で同期する」）
@@ -58,6 +58,8 @@ GitHub や CI から Control Plane へ入る道は要らない。資格情報と
    state_db = "/var/lib/mamelacd/state.db"
    ```
 
+   - **`dirs` を省く:** site（`mamela.site.toml`）の `[[declaration]]` に `dir = "lab/k3s"` を書いておくと、mamelacd は poll のたびに `mamela api`（`GET /v1/stacks`）から一覧を取る。`dir` のない宣言は同期しない。取れなければ前の一覧を使い続け、起動時に取れなければ起動しない。`[[declaration]]` を書くと、一覧にないスタックはすべて拒否される（[宣言の必須条件](declaration-requirements.md#control-plane-の独立した検査)）。
+   - **設定を変えたら:** `systemctl kill -s HUP mamelacd` で `mamelacd.toml` とトークンを読み直す。誤りがあれば今の設定のまま動き、理由をログに出す。`repo`・`mamela_socket`・`state_db` を変えたときだけ、再起動が要る。
 6. **ツールチェーン:** `/etc/mamela/api.env` で指す（例: `MAMELA_TOOLCHAIN_DIR=/var/lib/mamela/src/.tools/bin`、`EMELA_POME_CACHE=/var/lib/mamela/src/.tools/pomes`）。評価するのは `mamela api` なので、mamelacd には要らない。
 7. **起動:** `systemctl enable --now mamela-api mamelacd`。mamelacd は `mamelacd.toml` がなければ起動しない。起動時に API の版を確かめ、違えば止まる（`mamela` と `mamelacd` は同じ版にそろえる）。
 

@@ -275,6 +275,7 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-REC-0005 | 別の worker がこの操作を実行中 | 終わるのを待つ |
 | MAM-REC-0006 | 操作の一部が効いたあとで失敗した（部分的な成功） | 原因を直して apply する（観測してから、残りを続ける） |
 | MAM-API-0201 | `mamela api` が、物の削除を含む plan の承認を断った（GitHub の側から削除は承認できない）。HTTP 403 | Control Plane のホストで `mamela approve <digest>` を実行する |
+| MAM-API-0202 | `mamela api` が `GET /v1/stacks` を持たない（`mamela` が `mamelacd` より古い）ので、`dirs` を省いた mamelacd が宣言の一覧を取れない | `mamela` を更新するか、`mamelacd.toml` に `dirs` を書く |
 | MAM-REC-0007 | plan を作ったときとプロバイダーの契約が違う（マニフェスト、外部のプロバイダーのプログラム、API の接続先・資格情報・カタログ）。承認はその契約に対するもの。このとき apply は guard も呼ばない | 新しく plan して、レビューと承認をやり直す |
 | MAM-REC-0008 | 削除の直前に世界を観測し直せなかったので、何も消さずに止まった。それより前の操作の結果は残る | プロバイダーが答えるようになってから、もう一度 apply する（観測してから、承認どおりのものだけを消す） |
 | MAM-REC-0009 | この DB に対する別の apply が動いている（CLI の `mamela apply` と `mamela api` など）。apply は 1 つの DB につき 1 つずつ、前の apply のあとの世界を観測して行う。何も実行していない | 終わるのを待って、もう一度 apply する |
