@@ -90,6 +90,7 @@ WHERE p.created_ms < ? AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.plan_di
 		args  []any
 	}{
 		{&n.Events, `DELETE FROM events WHERE plan_digest IN (SELECT digest FROM prune_plans)`, nil},
+		{&discard, `DELETE FROM plan_capabilities WHERE plan_digest IN (SELECT digest FROM prune_plans)`, nil},
 		{&discard, `DELETE FROM plan_catalogs WHERE plan_digest IN (SELECT digest FROM prune_plans)`, nil},
 		{&discard, `DELETE FROM plan_programs WHERE plan_digest IN (SELECT digest FROM prune_plans)`, nil},
 		{&n.Plans, `DELETE FROM plans WHERE digest IN (SELECT digest FROM prune_plans)`, nil},

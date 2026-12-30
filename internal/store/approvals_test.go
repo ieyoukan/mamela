@@ -130,7 +130,7 @@ func TestRevokedApprovalIsNotValid(t *testing.T) {
 func TestMigrationKeepsApprovals(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
-	from := len(migrations) - 1
+	from := 17 // schema before migration 18 rewrote approvals into an append-only table
 	seedAt(t, path, from)
 	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
