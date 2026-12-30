@@ -167,3 +167,34 @@ operation ...
 - `NodeFile` の `check`・`reload`・`restart` のような、権限の外の波及を capability の行にする（今はノードの provider のマニフェストに無い）。
 - `mamela act` が lock を見ること。
 - `ProxmoxVM`（Mamela が作る VM）の操作の `when`。今は `ProxmoxExistingVM` と `ProxmoxLXC` だけ。
+
+## 追記（提案: #93、k3s の版上げを capability 増加にしない）
+
+- 状態: Proposed（2026-12-22、[#93](https://github.com/ieyoukan/mamela/issues/93)）
+- 関係: §2「入れるもの」、[PR #90](https://github.com/ieyoukan/mamela/pull/90)（digest とチェックサムファイルで防げる範囲）
+
+### 問題
+
+§2 では「ダウンロードするものの版と sha256 は capability に入れる」としたため、`k3s.upgrade-existing` の `action` 行に `{version}` と `mamela:k3s.sha256` が入る（`internal/ext/k3sexisting/existing_node.go`、`internal/ext/k3s/node.go`）。
+
+その結果、k3s の版を上げるたびに `mamela caps --write` とホスト承認（`MAM-GIT-0702`）が要る。しかし実態としてホストで digest を写す人は sha256 を検証しておらず、安全性がほとんど上がらないまま手間だけが増えている。
+
+### コードで確認できた前提
+
+- `internal/ext/k3s/graph.go` と `internal/ext/k3sexisting/existing.go` のどちらも、ダウンロード URL を `k3s.PinnedURL(k.Version)`（`https://github.com/k3s-io/k3s/releases/download/...`）から固定生成する（`sha256` を手書きしても URL は変えられない）。
+- `internal/ext/k3sexisting/existing_plan.go` の `MAM-PLAN-0208` が、ダウングレードと 2 minor 以上のジャンプを拒否する。
+- したがって GitHub 側の変更で起こせるのは「`k3s-io/k3s` のリリースを 1 段上げること」に限られる。`NodeArtifact` のように URL を自由に書けるものは URL 自体が権限なので、§2 の方針をそのまま維持する。
+
+### 設計
+
+`mamela.caps` の行から版と sha256 を外す。変えるのは表示する行だけで、確かめる仕組みは足さない。
+
+- **行の形:** `Object` を版に依存しない表現にする（例: `k3s release from github.com/k3s-io/k3s of cluster {cluster} (no downgrade, one minor at a time)`）。
+- **適用範囲:** `k3s.upgrade-existing` と、`NodeK3s` の `k3s.install`・`k3s.upgrade` をそろえる。どれも URL は `PinnedURL` 固定で、`caps.Extension.Content` に `k3s.KeySHA256` を足せば両方の行から sha256 が消える。
+- **sha256 の照合は今のまま:** 書くときに `mamela pin` が GitHub の digest とリリースのチェックサムファイルに照合し、入れる前に mamelet が宣言の sha256（`grant` の条件）に照合する。承認する plan には版と sha256 が出る。Control Plane がもう一度 GitHub に尋ねる仕組みと、その結果の保存は足さない（同じ照合の繰り返しで、守れるものが増えない）。
+- **移行:** 行の文面が変わるので、新しいバイナリに替えた最初の 1 回だけ `mamela caps --write` が要る。リリースノートに書く。
+
+### 割り切り（PR #90 と整合）
+
+- GitHub の digest とチェックサムファイルは同じリリースにあるため、**リリースそのものの乗っ取り（両方の同時差し替え）は防げない**。
+- これは現在のホスト承認でも防げていない（人が sha256 を検証していない）ため、実質的な安全水準は下がらない。
