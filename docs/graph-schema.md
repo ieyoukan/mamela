@@ -437,6 +437,19 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 
 `Mamela.systemd_service` は、unit のファイル（`restart` にそのサービス）と、有効で動いているサービスを宣言し、そのサービスの `Mamela.Service` を返す。artifact の `restart` はそれを使う。
 
+### NodeAptFreeze（既存 APT パッケージの更新を止める）
+
+`nodes.Nodes([node], ["NodeAptFreeze"])` でそのノードだけに渡す独立の拡張 `apt-freeze` v1（mamelet 0.13.0 以降）。例：
+
+```json
+{"kind":"NodeAptFreeze","name":"web/apt-freeze","spec":{"node":"web","pins":["gpu-lib=1:2.0+1"],"excludePrefixes":["gpu-"]}}
+```
+
+- 各ノードに 1 件。`pins` は重複のない `パッケージ名=完全な版`（1〜64 件、アーキテクチャ指定なし）、`excludePrefixes` は `-` で終わる小文字英数字と `-` の接頭辞（1〜16 件、3〜64 文字）。全ての pin に接頭辞が要り、全ての接頭辞が少なくとも 1 件の pin に対応する。正規表現や任意の設定文は受け取らない。
+- 承認するのは `apt-freeze.configure` だけ。まず `/etc/apt/preferences.d/00-mamela-freeze.pref` に各パッケージの全アーキテクチャで指定版を優先度 990、それ以外を -1 にする設定を書く。次に `/etc/apt/apt.conf.d/99mamela-freeze` に接頭辞で始まるパッケージを `Unattended-Upgrade::Package-Blacklist` に足す設定を書く。**接頭辞の範囲は pin より広く、セキュリティ更新も外れる。** 定期的な手動更新が必要。`NodeFile` などにはこの場所を開放しない。
+- どちらも root:root 0644。plan は現在のファイルと比較し、mamelet は両方を再検査してから 1 ファイルずつ置換する。一括のトランザクションではない。途中で止まったら両ファイルを確認して plan し直す。宣言を外してもファイルは残る。解除はホストで行う。
+- 管理するのは更新ポリシーであり、導入済みの版や他の APT 設定は管理しない。導入・更新・ダウングレード、実行中の更新の停止、サービス操作はしない。適用前に `dpkg-query`、適用後に `apt-cache policy` と `apt-config dump` で確かめる。別のインストールやアップグレードと同じ plan に混ぜない。
+
 ## プロバイダーのリソース（`mamela-graph/v2`）
 
 外部のプロバイダーの種類のリソースは、`provider` を持つ。これがある文書は `"schema": "mamela-graph/v2"` にする（v1 の文書にあれば MAM-GRAPH-0011）。v1 の文書は、プロバイダーのリソースがない v2 の文書と同じ意味である。Mamela は両方を読み、プロバイダーのリソースがないときは v1 を書く。

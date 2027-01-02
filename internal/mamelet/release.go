@@ -28,4 +28,6 @@ package mamelet
 // extension at version 2, whose part may have members "links" and "relink". The Control Plane puts
 // them only into the part of a node whose mamelet lists version 2, so a 0.12.1 mamelet keeps getting
 // the part it reads, and only the links of its node are blocked (MAM-PLAN-0122).
-const Release = "0.12.2"
+//
+// 0.13.0 adds apt-freeze v1, negotiated separately from the linux wire.
+const Release = "0.13.0"
