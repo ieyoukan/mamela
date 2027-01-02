@@ -437,18 +437,25 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 
 `Mamela.systemd_service` は、unit のファイル（`restart` にそのサービス）と、有効で動いているサービスを宣言し、そのサービスの `Mamela.Service` を返す。artifact の `restart` はそれを使う。
 
-### NodeAptFreeze（既存 APT パッケージの更新を止める）
+### NodeAptPin と NodeUnattendedUpgradeExclusion
 
-`nodes.Nodes([node], ["NodeAptFreeze"])` でそのノードだけに渡す独立の拡張 `apt-freeze` v1（mamelet 0.13.0 以降）。例：
+それぞれ独立したノードの更新ポリシー。使うものだけ、対象ノードにだけ `nodes.Nodes` で渡す。両方の対象が一致する必要はない。mamelet 0.13.0 の `apt-pin` v1 と `unattended-exclusion` v1 は独立に交渉する。
 
 ```json
-{"kind":"NodeAptFreeze","name":"web/apt-freeze","spec":{"node":"web","pins":["gpu-lib=1:2.0+1"],"excludePrefixes":["gpu-"]}}
+{"kind":"NodeAptPin","name":"web/apt-pin","spec":{"node":"web","pins":["example-client=1:2.0+1"]}}
 ```
 
-- 各ノードに 1 件。`pins` は重複のない `パッケージ名=完全な版`（1〜64 件、アーキテクチャ指定なし）、`excludePrefixes` は `-` で終わる小文字英数字と `-` の接頭辞（1〜16 件、3〜64 文字）。全ての pin に接頭辞が要り、全ての接頭辞が少なくとも 1 件の pin に対応する。正規表現や任意の設定文は受け取らない。
-- 承認するのは `apt-freeze.configure` だけ。まず `/etc/apt/preferences.d/00-mamela-freeze.pref` に各パッケージの全アーキテクチャで指定版を優先度 990、それ以外を -1 にする設定を書く。次に `/etc/apt/apt.conf.d/99mamela-freeze` に接頭辞で始まるパッケージを `Unattended-Upgrade::Package-Blacklist` に足す設定を書く。**接頭辞の範囲は pin より広く、セキュリティ更新も外れる。** 定期的な手動更新が必要。`NodeFile` などにはこの場所を開放しない。
-- どちらも root:root 0644。plan は現在のファイルと比較し、mamelet は両方を再検査してから 1 ファイルずつ置換する。一括のトランザクションではない。途中で止まったら両ファイルを確認して plan し直す。宣言を外してもファイルは残る。解除はホストで行う。
-- 管理するのは更新ポリシーであり、導入済みの版や他の APT 設定は管理しない。導入・更新・ダウングレード、実行中の更新の停止、サービス操作はしない。適用前に `dpkg-query`、適用後に `apt-cache policy` と `apt-config dump` で確かめる。別のインストールやアップグレードと同じ plan に混ぜない。
+`linux.pin-packages`。ノードに 1 件。`pins` は重複のない `パッケージ名=完全な版`（最大 256 件、アーキテクチャ指定なし）。全アーキテクチャで指定版を優先度 990、それ以外を -1 とする `/etc/apt/preferences.d/00-mamela-pin.pref` を生成する。既に入っている版は変更しない。
+
+```json
+{"kind":"NodeUnattendedUpgradeExclusion","name":"web/unattended-exclusion","spec":{"node":"web","prefixes":["vendor-"]}}
+```
+
+`linux.exclude-automatic-upgrades`。ノードに 1 件。`prefixes` は重複のないリテラルの接頭辞（最大 128 件、2〜128 文字の小文字英数字と `-`、先頭は英数字）。`/etc/apt/apt.conf.d/99mamela-exclusions` で `Unattended-Upgrade::Package-Blacklist` に追加する。手動の APT 操作の候補は変えない。任意の正規表現や設定文は受け取らない。
+
+- 操作は別々に承認・実行する。いずれもセキュリティ更新が止まり得る。`NodeFile` の禁止領域は変えない。導入・アップグレード・サービス操作は含まない。APT が動いていない時間帯に反映し、`apt-cache policy` と `apt-config dump` で確認する。
+- 一部の項目を宣言から外すと残りだけで再生成する。空配列またはリソースを外すと、同じノードの直前の成功が記録された専用ファイルだけが削除対象になる。削除は Control Plane ホストでの承認が必要（push では不可）。`removal = "retain"` なら保持する。ノード自体を管理から外す場合は先に解除を完了させる。
+- 記録は Control Plane の操作の成功を基に更新する。既存の管理外ファイルを取り込まない。内容・所有者・モードが変わった場合や危険なリンクは拒否する。削除時も計画と実行で照合する。別の設定ファイルには触れない。
 
 ## プロバイダーのリソース（`mamela-graph/v2`）
 

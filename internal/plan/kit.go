@@ -301,6 +301,9 @@ func (k *Kit) MachineRestarts(name string) bool {
 type Planner struct {
 	// Plan is the change of a resource of the kind. Its warnings come after the declaration's.
 	Plan func(k *Kit, r graph.Resource) Change
+	// Release reconstructs an empty target only for a previously managed, now
+	// absent node policy. Unlike Undeclared, it can only plan a host-approved deletion.
+	Release func(node string, observed state.ExtObservation) *graph.Resource
 	// Reported is whether the node's agent has reported the resource (so the agent is not silent).
 	Reported func(k *Kit, r graph.Resource) bool
 	// Deleted names, for a person, what a change that deletes deletes ("Kubernetes node a2").
@@ -442,6 +445,40 @@ func (b builder) packageGate(node, pkg string) *Note {
 		}
 	}
 	return nil
+}
+
+// Releases reconstructs only the withdrawal of an extension's singleton on a
+// still-declared node, from the same snapshot at plan and apply. These are not
+// declared resources and never enter the graph digest or give a role a grant.
+func Releases(g *graph.Graph, snap state.Snapshot) []graph.Resource {
+	var out []graph.Resource
+	for _, kind := range slices.Sorted(maps.Keys(planners)) {
+		pl := planners[kind]
+		if pl.Release == nil {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, r := range g.Resources {
+			if r.Kind == kind {
+				seen[r.Node()] = true
+			}
+		}
+		for _, m := range g.Sorted() {
+			if m.Provided == nil || seen[m.Name] {
+				continue
+			}
+			seen[m.Name] = true
+			o, ok := snap.Ext[m.Name][pl.extension]
+			if !ok {
+				continue
+			}
+			o.Payload = o.Payload.Clone()
+			if r := pl.Release(m.Name, o); r != nil && r.Kind == kind && r.Node() == m.Name {
+				out = append(out, *r)
+			}
+		}
+	}
+	return out
 }
 
 // extUndeclared are the extensions' changes of what no declaration has any more: kept as they are.

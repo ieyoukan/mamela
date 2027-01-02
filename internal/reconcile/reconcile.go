@@ -211,7 +211,7 @@ func (r *Reconciler) Apply(ctx context.Context, planDigest string) (*Report, err
 	r.event(ctx, planDigest, "", "observed", "observed the world before applying (snapshot "+fresh.Digest()+")")
 	now := plan.BuildFor(in.Revision, fresh, in.Policy, in.Providers)
 	desired := map[string]graph.Resource{}
-	for _, res := range in.Revision.Resources {
+	for _, res := range slices.Concat(in.Revision.Resources, plan.Releases(in.Revision, in.Snapshot)) {
 		desired[res.ID()] = res
 	}
 
