@@ -23,7 +23,16 @@ const (
 
 func applyPolicy(t *testing.T, f *flow, id, op string, release bool) {
 	t.Helper()
-	p := f.planWith(policy.Default)
+	// The CLI snapshots and saves the plan before it publishes new observation targets.
+	snap, err := f.rec.Provider.Observe(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Build(f.g, snap, policy.Default)
+	if err := f.st.SavePlan(f.ctx, f.g, snap, policy.Default, p); err != nil {
+		t.Fatal(err)
+	}
+	f.publish()
 	c := change(t, p, id)
 	if c.Status != plan.StatusChange || c.Verdict != policy.ApprovalRequired || len(c.Operations) != 1 || string(c.Operations[0].Op) != op || c.Deletes() != release {
 		t.Fatalf("unexpected plan: %+v", c)
@@ -95,6 +104,14 @@ APT::Architecture "amd64";
 	f.reported(policy.Default)
 	applyPolicy(t, f, pinID, "linux.pin-packages", false)
 	check(true, false)
+	// Reconcile withdrawal on the very first plan after a successful apply,
+	// without an intervening publish or extra agent round.
+	f.declare()
+	applyPolicy(t, f, pinID, "linux.pin-packages", true)
+	check(false, false)
+	f.declare(pinResource)
+	f.reported(policy.Default)
+	applyPolicy(t, f, pinID, "linux.pin-packages", false)
 	f.declare(pinResource, exclusionResource)
 	f.reported(policy.Default)
 	applyPolicy(t, f, exclusionID, "linux.exclude-automatic-upgrades", false)
