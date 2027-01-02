@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/ieyoukan/mamela/internal/graph"
@@ -8,6 +9,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
 	"github.com/ieyoukan/mamela/internal/state"
+	"github.com/ieyoukan/mamela/internal/store"
 )
 
 type aptObservation struct {
@@ -17,13 +19,18 @@ type aptObservation struct {
 
 // Ownership comes from the Control Plane's journal, never from the agent or
 // the presence of a file with a familiar name.
-func (a aptRule) annotate(_ string, rev *noderev.Revision, e *state.ExtObservation) {
+func (a aptRule) annotate(ctx context.Context, st *store.Store, rev *noderev.Revision, e *state.ExtObservation) error {
 	var o aptObservation
 	if decodeStrict(e.Payload, &o) != nil {
-		return
+		return nil
 	}
-	o.Managed = a.part(rev).Managed
+	p, err := a.confirmed(ctx, st, rev)
+	if err != nil {
+		return err
+	}
+	o.Managed = p.Managed
 	e.Payload = encode(o)
+	return nil
 }
 
 func (a aptRule) release(name string, e state.ExtObservation) *graph.Resource {

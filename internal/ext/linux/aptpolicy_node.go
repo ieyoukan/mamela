@@ -78,31 +78,39 @@ func handAptPolicy(raw jsontext.Value, now time.Time) (jsontext.Value, error) {
 	return encode(p), nil
 }
 
-// Advance ownership only after a successful operation, not when a plan is
-// previewed or a grant is issued. A completed release relinquishes the slot.
-func (a aptRule) publish(ctx context.Context, st *store.Store, g *graph.Graph, name string) (func(*noderev.Revision), error) {
-	rev, err := st.NodeRevision(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	var done string
-	if c := a.part(rev).Change; c != nil {
+// The CLI snapshots before Publish. Both must see the same completed grants,
+// even on the first plan after an apply. A preview or a failed grant owns nothing.
+func (a aptRule) confirmed(ctx context.Context, st *store.Store, rev *noderev.Revision) (aptPolicyPart, error) {
+	p := a.part(rev)
+	if c := p.Change; c != nil {
 		op, err := st.Operation(ctx, c.Grant.Operation)
 		if err != nil {
-			return nil, err
+			return aptPolicyPart{}, err
 		}
 		if op.Stage == store.StageSucceeded && op.Attempt == c.Grant.Attempt {
-			done = op.ID
-		}
-	}
-	return func(r *noderev.Revision) {
-		p := a.part(r)
-		if c := p.Change; c != nil && done != "" && c.Grant.Operation == done {
 			p.Managed = c.Entries
 			if c.Release {
 				p.Managed = nil
 			}
 			p.Change = nil
+		}
+	}
+	return p, nil
+}
+
+func (a aptRule) publish(ctx context.Context, st *store.Store, g *graph.Graph, name string) (func(*noderev.Revision), error) {
+	rev, err := st.NodeRevision(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.confirmed(ctx, st, rev)
+	if err != nil {
+		return nil, err
+	}
+	return func(r *noderev.Revision) {
+		// Do not replace a newer grant issued since we read the journal.
+		if (rev == nil && r.Serial != 0) || (rev != nil && rev.Serial != r.Serial) {
+			return
 		}
 		if a.on(g, name) == nil && len(p.Managed) == 0 && p.Change == nil {
 			if r.Ext[a.name] != nil {

@@ -104,7 +104,9 @@ func (p *Provider) Observe(ctx context.Context) (state.Snapshot, error) {
 		}
 		for _, e := range extensions {
 			if o, ok := snap.Ext[r.Node][e.Name]; ok && e.Annotate != nil {
-				e.Annotate(r.Node, current, &o)
+				if err := e.Annotate(ctx, p.Store, current, &o); err != nil {
+					return state.Snapshot{}, fmt.Errorf("observe %s on %s: %w", e.Name, r.Node, err)
+				}
 				snap.Ext[r.Node][e.Name] = o
 			}
 		}

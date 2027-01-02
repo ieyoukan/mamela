@@ -85,7 +85,9 @@ func TestAptDoesNotAdoptOrTrustReportedOwnership(t *testing.T) {
 		t.Fatalf("adopted a pre-existing file: %+v", c)
 	}
 	e := state.ExtObservation{Payload: encode(aptObservation{Managed: []string{"sample=1.0"}})}
-	pinRule.annotate("web", nil, &e)
+	if err := pinRule.annotate(f.ctx, f.st, nil, &e); err != nil {
+		t.Fatal(err)
+	}
 	if pinRule.release("web", e) != nil {
 		t.Fatal("accepted ownership from a node")
 	}
