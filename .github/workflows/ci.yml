@@ -57,5 +57,8 @@ jobs:
         run: |
           go mod verify
           go mod tidy -diff
+      - name: Test pin and exclusion lifecycles with real APT
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 -v -run '^TestAptPoliciesWithRealAPT$' ./internal/ext/linux
       - name: Check
         run: mise run check
