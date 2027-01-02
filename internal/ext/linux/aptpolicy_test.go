@@ -10,6 +10,7 @@ import (
 	"github.com/ieyoukan/mamela/internal/noderev"
 	"github.com/ieyoukan/mamela/internal/plan"
 	"github.com/ieyoukan/mamela/internal/policy"
+	"github.com/ieyoukan/mamela/internal/reconcile"
 	"github.com/ieyoukan/mamela/internal/state"
 )
 
@@ -70,6 +71,47 @@ func TestAptWithdrawalRequiresOwnershipAndFreshApproval(t *testing.T) {
 	f.node.round()
 	if c := change(t, f.planWith(policy.Default), pinID); c.Status != plan.StatusBlocked {
 		t.Fatal(c)
+	}
+}
+
+// A connection lost during an apply leaves the outcome unknown. mamelet still does it within the
+// grace, and Mamela must recognize its own file: on the same plan, and on one that prunes the grant.
+func TestAptPoliciesAfterALostConnection(t *testing.T) {
+	f := newFlow(t, pinResource)
+	f.reported(policy.Default)
+	lost := func() *plan.Plan {
+		t.Helper()
+		p := f.planWith(policy.Default)
+		f.applyUnknown(p)
+		f.node.round()
+		f.node.round()
+		return p
+	}
+	confirm := func(p *plan.Plan) {
+		t.Helper()
+		if rep := f.apply(p); rep.Stopped != nil || len(rep.Steps) != 1 || rep.Steps[0].Outcome != reconcile.OutcomeAlreadyDone {
+			t.Fatalf("not confirmed: %+v (%+v)", rep, rep.Stopped)
+		}
+	}
+	confirm(lost())
+	f.declare(strings.Replace(pinResource, `"sample=1.0"`, `"sample=1.0","client=1:2.0+1"`, 1))
+	lost()
+	if c := change(t, f.planWith(policy.Default), pinID); c.Status != plan.StatusInSync {
+		t.Fatalf("its own file is not recognized: %+v", c)
+	}
+	f.declare()
+	applyPolicy(t, f, pinID, "linux.pin-packages", true)
+
+	f.declare(pinResource)
+	f.reported(policy.Default)
+	applyPolicy(t, f, pinID, "linux.pin-packages", false)
+	f.declare()
+	confirm(lost())
+	if _, err := os.Stat(filepath.Join(f.node.root, pinRule.path)); !os.IsNotExist(err) {
+		t.Fatal("managed preferences still present")
+	}
+	if p := f.planWith(policy.Default); p.Removals() != 0 {
+		t.Fatal("repeated release")
 	}
 }
 
