@@ -14,7 +14,7 @@ func (a aptRule) check(raw jsontext.Value) error {
 	if err := decodeStrict(raw, &p); err != nil {
 		return err
 	}
-	if p.Managed != nil {
+	if p.Managed != nil || p.Unsettled != nil {
 		return fmt.Errorf("unexpected ownership record")
 	}
 	c := p.Change

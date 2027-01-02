@@ -16,9 +16,11 @@ import (
 
 // Managed is Control Plane bookkeeping, not a continuing permission. An empty
 // part asks only to observe. Even a release names the exact previously managed entries.
+// Unsettled is a write whose grant was taken back before its result was known.
 type aptPolicyPart struct {
-	Managed []string         `json:"managed,omitempty"`
-	Change  *aptPolicyChange `json:"change,omitempty"`
+	Managed   []string         `json:"managed,omitempty"`
+	Unsettled []string         `json:"unsettled,omitempty"`
+	Change    *aptPolicyChange `json:"change,omitempty"`
 }
 type aptPolicyChange struct {
 	Entries []string     `json:"entries"`
@@ -67,7 +69,7 @@ func handAptPolicy(raw jsontext.Value, now time.Time) (jsontext.Value, error) {
 	if err := decodeStrict(raw, &p); err != nil {
 		return nil, err
 	}
-	p.Managed = nil
+	p.Managed, p.Unsettled = nil, nil
 	if c := p.Change; c != nil {
 		if g := noderev.HandOut(&c.Grant, now); g != nil {
 			c.Grant = *g
@@ -92,10 +94,23 @@ func (a aptRule) confirmed(ctx context.Context, st *store.Store, rev *noderev.Re
 			if c.Release {
 				p.Managed = nil
 			}
-			p.Change = nil
+			p.Unsettled, p.Change = nil, nil
 		}
 	}
 	return p, nil
+}
+
+// owned also counts a granted write without a result (the connection was lost), but only while
+// the file is exactly what was granted: the plan is then in sync, and an apply confirms it.
+func (a aptRule) owned(p aptPolicyPart, f FileState) []string {
+	granted := p.Unsettled
+	if c := p.Change; c != nil && !c.Release {
+		granted = c.Entries
+	}
+	if text, err := a.render(granted); err == nil && f.Exists && f.SHA256 == ContentSHA256(text) {
+		return granted
+	}
+	return p.Managed
 }
 
 func (a aptRule) publish(ctx context.Context, st *store.Store, g *graph.Graph, name string) (func(*noderev.Revision), error) {
@@ -112,7 +127,7 @@ func (a aptRule) publish(ctx context.Context, st *store.Store, g *graph.Graph, n
 		if (rev == nil && r.Serial != 0) || (rev != nil && rev.Serial != r.Serial) {
 			return
 		}
-		if a.on(g, name) == nil && len(p.Managed) == 0 && p.Change == nil {
+		if a.on(g, name) == nil && len(p.Managed) == 0 && len(p.Unsettled) == 0 && p.Change == nil {
 			if r.Ext[a.name] != nil {
 				a.put(r, nil)
 			}
@@ -124,6 +139,9 @@ func (a aptRule) publish(ctx context.Context, st *store.Store, g *graph.Graph, n
 
 func (a aptRule) protect(r *noderev.Revision) {
 	if p := a.part(r); p.Change != nil {
+		if !p.Change.Release {
+			p.Unsettled = p.Change.Entries
+		}
 		p.Change = nil
 		a.put(r, &p)
 	}
@@ -162,11 +180,11 @@ func (a aptRule) grant(_ context.Context, q node.GrantRequest) (node.Grant, bool
 	}
 	return node.Grant{Node: s.Node, What: string(a.op) + " on " + s.Node, Put: func(rev *noderev.Revision, once func(string) noderev.Once) error {
 		p := a.part(rev)
-		if !slices.Equal(p.Managed, o.Managed) {
+		if !slices.Equal(a.owned(p, o.File), o.Managed) {
 			return fmt.Errorf("%s ownership changed: plan again", r.ID())
 		}
 		c.Grant = once(string(a.op))
-		p.Change = &c
+		p = aptPolicyPart{Managed: o.Managed, Change: &c}
 		a.put(rev, &p)
 		return nil
 	}}, true, nil

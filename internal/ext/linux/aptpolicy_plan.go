@@ -17,7 +17,7 @@ type aptObservation struct {
 	Managed []string  `json:"managed,omitempty"`
 }
 
-// Ownership comes from the Control Plane's journal, never from the agent or
+// Ownership comes from what the Control Plane granted, never from the agent or
 // the presence of a file with a familiar name.
 func (a aptRule) annotate(ctx context.Context, st *store.Store, rev *noderev.Revision, e *state.ExtObservation) error {
 	var o aptObservation
@@ -28,7 +28,7 @@ func (a aptRule) annotate(ctx context.Context, st *store.Store, rev *noderev.Rev
 	if err != nil {
 		return err
 	}
-	o.Managed = p.Managed
+	o.Managed = a.owned(p, o.File)
 	e.Payload = encode(o)
 	return nil
 }
