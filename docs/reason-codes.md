@@ -150,6 +150,8 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-POL-0225 | ApprovalRequired | `linux.install-artifact`（`NodeArtifact`）。https でダウンロードし、sha256 が plan のものであるときだけ、それ（または `.tar.gz` の 1 つのメンバー）を root として、plan のとおりの mode・owner で置き、挙げたサービスを（動いていれば）再起動する。plan に URL・sha256・メンバーが出る。承認する前に、公開元のリリース（チェックサムファイル）と照らす |
 | MAM-POL-0226 | — | 予約（linux 拡張の操作。NodeArtifact） |
 | MAM-POL-0227 | ApprovalRequired | `linux.upgrade-packages`（`NodeAptUpgrades`）。ノードに入っているパッケージを、plan が示した版に、root として上げる（`apt-get install --only-upgrade <package>=<version> ...`）。maintainer script が動き、パッケージは自分のサービスを再起動する（ライブラリを使うものは、再起動するまで古いものを使い続ける）。plan に、すべてのパッケージの版（前と後）と origin、変更集合の digest が出る。mamelet は直前にもう一度シミュレーションし、承認した変更集合と同じときだけ上げる。削除を含む変更集合は MAM-POL-0304、policy が許さない origin（宣言の `origins` そのものも含む）は MAM-POL-0305 で拒む。カーネルや libc は再起動のあとで効くが、Mamela は再起動しない |
+| MAM-POL-0228 | ApprovalRequired | `linux.pin-packages`（`NodeAptPin`）。パッケージごとの固定版と解除対象を確認する。 |
+| MAM-POL-0229 | ApprovalRequired | `linux.exclude-automatic-upgrades`（`NodeUnattendedUpgradeExclusion`）。自動更新の対象外となる接頭辞を確認する。セキュリティ更新も止まる。 |
 | MAM-POL-0211 | — | 廃止（ADR 0006）。VM の起動。今はプロバイダーの変更（起動は `late` の変更。provider-authoring.md） |
 | MAM-POL-0209 | ApprovalRequired | プロバイダーの変更（効果は host のカタログで分類したもの） |
 | MAM-POL-0310 | ApprovalRequired | 宣言から消えた、その宣言が作った物の削除（ADR 0013）。承認は Control Plane のホストの `mamela approve` だけ。`mamela api`（GitHub 側）は断る（MAM-API-0201） |
@@ -248,6 +250,10 @@ MAM-EVAL-05xx は、Graph の問題として、`contentFrom` の場所（`/resou
 | MAM-PLAN-0231 | `NodeFile` を書いたが、その検査がまだ走っていない（書いたあと、検査の前に mamelet が止まった）。Waiting。mamelet は、次に動き始めたとき（どの周でも、revision がなくても）、状態ディレクトリの記録（`linux-checks.json`。書く前に記録する）から検査をやり直し、失敗すればファイルを元に戻す。終わったことにはしない。次の報告を待つ |
 | MAM-PLAN-0232 | `NodeFile` の検査が失敗したが、mamelet がファイルを元に戻せていない（Blocked。理由を示す。mamelet は周ごとにやり直し、何も reload も再起動もしない）。または、mamelet が検査の記録を読めない、読めずに状態ディレクトリに `linux-checks.json.corrupt` として除けた（検査の途中のものがあったかが分からない。`check` のあるファイルだけ）。原因を直す、またはノードで手で検査（`nginx -t`）し、通らないものを手で戻す。そのあと、除けたファイルを消して plan し直す |
 | MAM-PLAN-0233 | mamelet は、既存の k3s のメンバーの CLI のリンクを作らない（Blocked）。宣言したリンクのパスに、通常のファイル・ディレクトリ・その他、または報告しない行き先のシンボリックリンクがある。または、パスにないが同じコマンドが PATH のほかの所（`/usr/bin/kubectl` など）にあり、作ると隠してしまう（install スクリプトも作らない）。そのメンバーのリンクは 1 つも変えない。人が確かめて動かすか、`K3s.existing_links` の `links` から外す |
+| MAM-PLAN-0234 | `NodeAptPin` の観測待ち。mamelet の報告後に plan し直す。 |
+| MAM-PLAN-0235 | `NodeAptPin` の観測不正・管理外ファイル・外部編集・危険な権限（Blocked）。専用の preferences を確認する。 |
+| MAM-PLAN-0236 | `NodeUnattendedUpgradeExclusion` の観測待ち。mamelet の報告後に plan し直す。 |
+| MAM-PLAN-0237 | `NodeUnattendedUpgradeExclusion` の観測不正・管理外ファイル・外部編集・危険な権限（Blocked）。専用の apt.conf 設定を確認する。 |
 | MAM-PLAN-0203 | プロバイダーの変更が、別の宣言に対して計算されたもの（Blocked。観測し直す） |
 | MAM-PLAN-0301 | 現在の宣言にないため保持する（理由を記録していない既定。0302〜0306・0308 が詳しい） |
 | MAM-PLAN-0302 | 現在の宣言にないが、別の宣言（stack）が作った物なので保持する（ADR 0013）。作った宣言から消す |

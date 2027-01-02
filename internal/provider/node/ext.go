@@ -38,9 +38,9 @@ type Extension struct {
 	Observe func(r noderev.Report, received time.Time, snap *state.Snapshot)
 	// Annotate (an extension of the generic wire) adds to what the snapshot has of the extension's
 	// observation of node (the report's) what the Control Plane's own record of the node says: its
-	// current revision (nil: none for the machine that reported). The plan reads both as one
-	// observation.
-	Annotate func(node string, rev *noderev.Revision, o *state.ExtObservation)
+	// current revision (nil: none for the machine that reported) and operation journal.
+	// The plan reads them as one observation.
+	Annotate func(ctx context.Context, st *store.Store, rev *noderev.Revision, o *state.ExtObservation) error
 	// Publish works out what a node's revision gets from the declaration g, and returns the change
 	// to make to it: it adds what is new and takes away nothing the declaration in force allows.
 	Publish func(ctx context.Context, st *store.Store, g *graph.Graph, node string) (func(r *noderev.Revision), error)

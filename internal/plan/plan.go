@@ -176,6 +176,16 @@ func BuildFor(g *graph.Graph, snap state.Snapshot, pol policy.Policy, providers 
 			p.Changes = append(p.Changes, b.guard(r.Name, b.provided(r)))
 		}
 	}
+	for _, r := range Releases(g, snap) {
+		pl := planners[r.Kind]
+		c := b.onNode(r.Node(), pl.Plan(kits.forPlanner(pl), r))
+		// No extension can use a withdrawal to run a normal operation or an automatic repair.
+		if c.ID() != r.ID() || c.Removes || (c.Status == StatusChange && (!pol.Deletes() ||
+			len(c.Operations) != 1 || !c.Operations[0].Deletes || (c.Verdict != policy.ApprovalRequired && c.Verdict != policy.Denied))) {
+			continue
+		}
+		p.Changes = append(p.Changes, c)
+	}
 	declared := map[string]bool{}
 	for _, r := range g.Resources {
 		declared[r.ID()] = true

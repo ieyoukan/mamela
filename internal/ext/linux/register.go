@@ -135,8 +135,9 @@ func init() {
 		Name:  Name,
 		Wire:  Version,
 		Kinds: manifest,
-		Annotate: func(_ string, rev *noderev.Revision, o *state.ExtObservation) {
+		Annotate: func(_ context.Context, _ *store.Store, rev *noderev.Revision, o *state.ExtObservation) error {
 			annotate(rev, o)
+			return nil
 		},
 		Publish: func(_ context.Context, _ *store.Store, g *graph.Graph, name string) (func(r *noderev.Revision), error) {
 			return func(r *noderev.Revision) {

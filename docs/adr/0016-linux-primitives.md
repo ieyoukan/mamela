@@ -26,11 +26,14 @@ Mamela は、マシンを作り（provider）、そこに APT のパッケージ
 | `NodeAptRepo` | APT のソースと、その鍵 | 0.4 の続き |
 | `NodeArtifact` | sha256 で固定したダウンロード（リリースのバイナリ、`.tar.gz` の 1 つのメンバー）。mamelet が Go のコードで https からダウンロードし、置いたものを自分の状態ディレクトリに記録する | 0.4.0 |
 | `NodeAptUpgrades` | 入っているパッケージの、宣言した APT の origin（Debian のセキュリティ・アーカイブなど）からの保留中の更新を、plan が示した版のとおりに上げる（§9） | 0.4.2（2026-11-23） |
+| `NodeAptPin` | パッケージの版の固定。宣言から外すと固定も外れる | 0.13.0 |
+| `NodeUnattendedUpgradeExclusion` | 自動更新からの除外。固定とは独立に宣言・解除する | 0.13.0 |
 
 - 拡張は、k3s と同じにコンパイル時に組み込む（`internal/ext/linux`、`cmd/mamela` と `cmd/mamelet` の blank import）。実行時に読み込むプラグインはない。
 - `NodePackage` と `NodeService` は核に残す。linux は、パッケージの導入が待つもの（`PackageGate`、NodeAptRepo のため）と、サービスの起動が待つもの（`StartGate`、`restart` に挙げたファイル）で関わる。`PackageGate` は、Blocked にせず待たせることで、apt-get update が一度失敗したあとも mamelacd の push の同期が自分で戻れるようにする（ファイルは揃っているが apt がまだ読んでいないソースは、apt が見つけられないパッケージを待たせ、Blocked にしない）。`ca-certificates` は待たせない（mamelet はソースの鍵を、ノードの証明書で https から取得する。証明書のないノードは、それを入れるまでソースを足せない）。2026-11-19。mamelet は、ノードの証明書（`/etc/ssl/certs/ca-certificates.crt` など、Go が Linux で探す場所）を、ダウンロードのたびに読む。Go の既定は 1 つのプロセスで 1 度しか読まないので、証明書がなくて失敗したあとに `ca-certificates` を入れても、mamelet を再起動するまで使われなかった（2026-11-19 の再レビュー）
 - `apt-get update` は、ソースを取得できなくても 0 で終わる（`W: Failed to fetch` を出すだけ。Debian 12・13 で確かめた）。mamelet は、update のあと、このソースの URI と suite を apt が読んだか（リリースファイル）と、apt がそれについて言ったこと（`Err:`、`E:`、`W: Failed to fetch`、`W: GPG error`）を見て、読めていなければ（前に読んだものを持ち続けるだけなら、それも）失敗として記録する。理由には apt の言葉を、長さを限って入れる。その理由は、grant が revision にあるあいだ報告に入り（`failed`）、plan の MAM-PLAN-0152 が示す（以前は「ran apt-get update」と Done になり、0152 の hint は「前の試みの結果が理由を言う」と言うのに、何も言っていなかった）。`-o APT::Update::Error-Mode=any` は使わない: ほかのソース（ノードのミラー）の失敗でも 100 で終わるので、このソースの追加が、自分のものでない理由で失敗する（古い apt は知らないオプションを無視するので、使うこと自体はできる）。2026-11-19 の再レビュー
 - kind の並び（digest に入る）は、核と k3s と provider のあとに 6〜9。一つの plan の操作は並びの順に走るので、アカウント、ソース、ダウンロード、ファイルの順にした（NodeUser 6、NodeAptRepo 7、NodeArtifact 8、NodeFile 9）。あとから足した NodeAptUpgrades は 10（並びは digest に入るので、ほかを動かさずに最後に足した。2026-11-23）。理由コードの範囲も kind ごとに予約した（`internal/ext/linux/codes.go`。操作の名前は `doc.go`）。
+- 操作（capability）の名前は、許可する操作を表す（`linux.pin-packages`、`linux.write-file`）。実行に使うツールの名前は入れない。実行の方法を替えても、承認する権限の意味は変わらない。
 
 ### 2. 任意のシェルはない
 

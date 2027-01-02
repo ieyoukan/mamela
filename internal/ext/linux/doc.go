@@ -55,13 +55,16 @@
 //	upgrades_node.go   NodeAptUpgrades: the node's revision (publish, prune, protect, grant)
 //	upgrades_mamelet.go NodeAptUpgrades: what mamelet works out (apt-get -s), the upgrade it carries
 //	                   out, and the apt-get update it runs by itself when the lists are old
+//	aptpolicy.go       NodeAptPin and NodeUnattendedUpgradeExclusion, two extensions with their own
+//	                   wire: spec, validation, registration; aptpolicy_plan.go, aptpolicy_node.go
+//	                   and aptpolicy_mamelet.go as above; aptpolicy_fs.go is what carries them out
 //
 // # Reserved for the kinds that follow
 //
 // The canonical order of a kind is part of every graph's digest and never changes. The core's kinds
 // are 1, 2 and 5, k3s's 3 and 4, and the providers' kinds sort at 5 by name; the linux kinds come
 // after all of them, in the order an apply should run them in (the operations of one plan run in
-// canonical order): accounts, sources, downloads, then files. NodeAptUpgrades, added later, is last.
+// canonical order): accounts, sources, downloads, then files. NodeAptUpgrades and the two policies, added later, are last.
 //
 //	kind          order  operations (linux.<verb>-<object>)  resource name
 //	NodeUser      6      linux.create-user, linux.change-user  <node>/user/<name>
@@ -69,6 +72,8 @@
 //	NodeArtifact  8      linux.install-artifact                <node>/artifact/<path>
 //	NodeFile      9      linux.write-file                      <node>/file/<path>
 //	NodeAptUpgrades 10   linux.upgrade-packages                <node>/apt-upgrades
+//	NodeAptPin    13     linux.pin-packages                    <node>/apt-pin
+//	NodeUnattendedUpgradeExclusion 14  linux.exclude-automatic-upgrades  <node>/unattended-exclusion
 //
 // The codes of each kind (its plan notes, graph warnings and policy decisions), and those kept for the
 // kinds that follow, are in one table: reserved, in codes.go. docs/reason-codes.md reserves the same

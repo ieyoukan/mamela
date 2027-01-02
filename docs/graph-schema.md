@@ -437,6 +437,26 @@ pub fn node_exporter(m: use Mamela.Artifacts + Mamela.Files + Mamela.Services) {
 
 `Mamela.systemd_service` は、unit のファイル（`restart` にそのサービス）と、有効で動いているサービスを宣言し、そのサービスの `Mamela.Service` を返す。artifact の `restart` はそれを使う。
 
+### NodeAptPin と NodeUnattendedUpgradeExclusion
+
+それぞれ独立したノードの更新ポリシー。使うものだけ、対象ノードにだけ `nodes.Nodes` で渡す。両方の対象が一致する必要はない。mamelet 0.13.0 の `apt-pin` v1 と `unattended-exclusion` v1 は独立に交渉する。
+
+```json
+{"kind":"NodeAptPin","name":"web/apt-pin","spec":{"node":"web","pins":["example-client=1:2.0+1"]}}
+```
+
+`linux.pin-packages`。ノードに 1 件。`pins` は重複のない `パッケージ名=完全な版`（最大 256 件、アーキテクチャ指定なし）。全アーキテクチャで指定版を優先度 990、それ以外を -1 とする `/etc/apt/preferences.d/00-mamela-pin.pref` を生成する。既に入っている版は変更しない。
+
+```json
+{"kind":"NodeUnattendedUpgradeExclusion","name":"web/unattended-exclusion","spec":{"node":"web","prefixes":["vendor-"]}}
+```
+
+`linux.exclude-automatic-upgrades`。ノードに 1 件。`prefixes` は重複のないリテラルの接頭辞（最大 128 件、2〜128 文字の小文字英数字と `-`、先頭は英数字）。`/etc/apt/apt.conf.d/99mamela-exclusions` で `Unattended-Upgrade::Package-Blacklist` に追加する。手動の APT 操作の候補は変えない。任意の正規表現や設定文は受け取らない。
+
+- 操作は別々に承認・実行する。いずれもセキュリティ更新が止まり得る。`NodeFile` の禁止領域は変えない。導入・アップグレード・サービス操作は含まない。APT が動いていない時間帯に反映し、`apt-cache policy` と `apt-config dump` で確認する。
+- 一部の項目を宣言から外すと残りだけで再生成する。空配列またはリソースを外すと、同じノードの直前の成功が記録された専用ファイルだけが削除対象になる。削除は Control Plane ホストでの承認が必要（push では不可）。`removal = "retain"` なら保持する。ノード自体を管理から外す場合は先に解除を完了させる。
+- 記録は Control Plane の操作の成功を基に更新する。適用中に接続が切れて結果が分からないときは、ファイルが許可した内容と完全に一致する場合だけ自分のものと認め、次の apply が観測で確定する。既存の管理外ファイルを取り込まない。内容・所有者・モードが変わった場合や危険なリンクは拒否する。削除時も計画と実行で照合する。別の設定ファイルには触れない。
+
 ## プロバイダーのリソース（`mamela-graph/v2`）
 
 外部のプロバイダーの種類のリソースは、`provider` を持つ。これがある文書は `"schema": "mamela-graph/v2"` にする（v1 の文書にあれば MAM-GRAPH-0011）。v1 の文書は、プロバイダーのリソースがない v2 の文書と同じ意味である。Mamela は両方を読み、プロバイダーのリソースがないときは v1 を書く。
